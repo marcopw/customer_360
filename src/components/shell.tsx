@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { BookOpenCheck, Boxes, Database, FlaskConical, GitMerge, Home, Layers, Menu, MessageSquareText, Network, ShieldCheck, Sparkles, Target, Users, X } from "lucide-react";
+import { BookOpenCheck, Boxes, Database, FlaskConical, GitMerge, Home, Layers, Menu, MessageSquareText, Network, ShieldCheck, Sparkles, Target, SquareTerminal, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
@@ -15,6 +15,7 @@ const NAV = [
     items: [
       { href: "/sources", label: "Sources and lineage", icon: Database },
       { href: "/models", label: "Data models", icon: Layers },
+      { href: "/sql", label: "SQL console", icon: SquareTerminal },
       { href: "/quality", label: "Data quality", icon: BookOpenCheck },
       { href: "/resolution", label: "Entity resolution", icon: GitMerge },
     ],

@@ -9,6 +9,7 @@ import { buildGoldenSet } from "../src/lib/evals/golden";
 import { runEvals } from "../src/lib/evals/runner";
 import { SHIPPED_VERSIONS } from "../src/lib/ontology/versions";
 import type { DataRow } from "../src/lib/agent/types";
+import { buildWarehouse } from "../src/lib/warehouse/build";
 
 const out = path.resolve("data/artifacts");
 mkdirSync(out, { recursive: true });
@@ -36,6 +37,10 @@ const files = [
   write("golden", golden),
   write("evals", evalRuns),
 ];
+
+const t1 = Date.now();
+const dbTables = await buildWarehouse(r, path.join(out, "kestrel.duckdb"));
+files.push(`kestrel.duckdb ${dbTables.length} tables, ${dbTables.reduce((s, t) => s + t.rows, 0)} rows (${Date.now() - t1} ms)`);
 
 console.log(`Pipeline finished in ${Date.now() - t0} ms`);
 for (const f of files) console.log("  " + f);

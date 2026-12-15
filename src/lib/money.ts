@@ -21,7 +21,7 @@ const fmt = (key: string, opts: Intl.NumberFormatOptions) => {
 export function eur(amount: number, decimals = 0): string {
   return fmt(`eur${decimals}`, { style: "currency", currency: "EUR", minimumFractionDigits: decimals, maximumFractionDigits: decimals })
     .format(decimals === 0 ? Math.round(amount) : amount)
-    .replace(/ /g, " ");
+    .replace(/[\s\u00a0\u202f]/g, "\u00a0"); // never wrap between € and the amount
 }
 
 /** Whole or decimal numbers in Dutch notation: 1.234 and 3,5. */

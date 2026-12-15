@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { answerWithClaude, claudeAvailable } from "@/lib/agent/claude";
 import { answerDeterministic } from "@/lib/agent/planner";
-import { getRows } from "@/lib/server/artifacts";
+import { getRowsFromDb } from "@/lib/server/db";
 import { parseOntology, parseRole } from "@/lib/server/governance";
 
 export const runtime = "nodejs";
@@ -16,9 +16,9 @@ export async function POST(req: Request) {
     const role = parseRole(body.role);
     if (body.engine === "claude") {
       if (!claudeAvailable()) return NextResponse.json({ error: "The Claude engine is not configured on this deployment (no ANTHROPIC_API_KEY)." }, { status: 503 });
-      return NextResponse.json(await answerWithClaude(question, ontology, getRows(), role));
+      return NextResponse.json(await answerWithClaude(question, ontology, await getRowsFromDb(), role));
     }
-    return NextResponse.json(answerDeterministic(question, ontology, getRows(), role));
+    return NextResponse.json(answerDeterministic(question, ontology, await getRowsFromDb(), role));
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "Unexpected error" }, { status: 400 });
   }

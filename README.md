@@ -9,10 +9,11 @@ Everything runs on synthetic data for **Kestrel Outdoor**, a fictional outdoor r
 | | |
 |---|---|
 | Raw source rows | ~50,000 across 8 tables, with 1,900 planted defects |
-| Identity records → golden profiles | 4,986 → 1,619 (1,500 real people in the answer key) |
-| Matching quality | F1 96.6%, precision 99.7%, unsupervised |
-| Agent eval score | 33% → 77% → 98% as the ontology matures (same agent, same data) |
-| Full rebuild | about 2.5 seconds |
+| Identity records → golden profiles | 5,084 → 1,643 (1,500 real people in the answer key) |
+| Matching quality | F1 96.1%, precision 99.4%, unsupervised, on Dutch, Flemish and German names |
+| Warehouse | One DuckDB file: raw, staging, core, marts and masked role views (24 tables, 15 views) |
+| Agent eval score | 33% → 74% → 98% as the ontology matures (same agent, same data) |
+| Full rebuild | about 3 seconds, including the DuckDB file |
 
 ## What's inside
 
@@ -20,7 +21,8 @@ Everything runs on synthetic data for **Kestrel Outdoor**, a fictional outdoor r
 |---|---|
 | **The story** | The business case, computed from the pipeline: wasted mail, overstated email reach, consent conflicts, hidden value |
 | **Sources and lineage** | Six systems with real-world export quirks, their data contracts, raw sample rows (PII masked by role) and survivorship rules |
-| **Data models** | Conceptual (ontology), logical (entities and keys) and physical (every table profiled on each run, with declared versus observed types) models, linked level to level |
+| **Data models** | Conceptual (ontology), logical (entities and keys) and physical (read from the DuckDB catalogue, layer by layer, with inferred versus declared types) models, linked level to level |
+| **SQL console** | Read-only SQL on the DuckDB warehouse, limited to the schemas of your role |
 | **Data quality** | 34 checks across six dimensions, quarantine with reasons, a replayed month of monitoring with robust z-score alerts and four incidents |
 | **Entity resolution** | Fellegi-Sunter matching trained by EM without labels. A live threshold slider re-clusters in the browser; each pair has an evidence waterfall |
 | **Customer profiles** | Golden records with per-attribute lineage, unified timeline, RFM, CLV, churn risk, next best action (with the deterministic rule that chose it) and an ego graph |
@@ -44,8 +46,9 @@ Everything runs on synthetic data for **Kestrel Outdoor**, a fictional outdoor r
                            → execute → cite                segments, policies      consent, households
 ```
 
-* **Build time:** `scripts/pipeline.ts` runs the whole pipeline and writes JSON artifacts to `data/artifacts/`. Pure TypeScript functions in `src/lib/`, no database.
-* **Run time:** Next.js App Router. Server routes read the artifacts and apply governance (masking, consent, minimum group size) before anything reaches the browser.
+* **Build time:** `scripts/pipeline.ts` runs the whole pipeline (pure TypeScript in `src/lib/`), then writes every layer into `data/artifacts/kestrel.duckdb`: `raw` (extracts as delivered), `staging` (rows that passed the contracts, standardised identity records, quarantine), `core` (match pairs, lineage, golden profiles, orders), `marts` (profile summary and summaries), `answer_key`, and one schema of masked views per role. JSON artifacts are still written for the visual pages (charts, graph, linkage explorer).
+* **Run time:** Next.js App Router. The agent, customer list, customer profiles, evals and the SQL console query DuckDB, opened read-only with file access switched off. Governance (masking, consent, minimum group size) is applied on the server before anything reaches the browser.
+* **SQL console:** `/sql` runs one SELECT at a time (500 rows, 5 seconds). DuckDB parses the query and every table it touches is checked against the schemas of the role in the top bar: analysts and marketers only reach their masked views; stewards read every layer.
 * **Agent:** both engines produce a `Plan` that the same executor validates against the ontology and runs under the same policies. Claude never sees raw rows; it gets the ontology catalogue and policy-filtered tool results.
 
 Design decisions are recorded in [`docs/adr`](docs/adr).
@@ -81,6 +84,7 @@ Import the repository in Vercel with default settings. The build command (`npm r
 | Here | In production |
 |---|---|
 | Seeded generator | Fivetran or Airbyte into Snowflake, BigQuery or Databricks |
+| DuckDB file with layer schemas | The same layers as dbt models in Snowflake, BigQuery or Databricks; role views become row and column access policies |
 | Data contracts and checks | dbt tests, Soda or Great Expectations; contracts owned by producers |
 | Monitoring | Monte Carlo, Elementary or Bigeye, alerting the owning team |
 | Fellegi-Sunter in TypeScript | Splink on Spark or DuckDB, or a CDP identity graph |
@@ -94,7 +98,9 @@ Import the repository in Vercel with default settings. The build command (`npm r
 * CLV and churn are transparent RFM heuristics, not trained models.
 * Roles are a dropdown for demonstration; a real deployment uses SSO groups.
 * Custom ontology versions are stored in the browser; in production they would be pull requests gated by `npm run evals`.
-* Nickname and similarity rules are anglocentric; see the model card on the Governance page.
+* Call-name and similarity rules cover common Dutch, Flemish and German cases only; see the model card on the Governance page.
+* The warehouse is rebuilt on every deploy and is read-only; there is no incremental loading.
+* Role views are built from the shipped v3 policies. Policies edited in the browser change the agent and screens, not the views.
 
 ## Licence
 

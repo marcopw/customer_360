@@ -24,7 +24,7 @@ export function maskValue(binding: string, v: unknown): string {
     const [local, domain] = s.split("@");
     return `${local[0]}${"•".repeat(Math.max(2, local.length - 1))}@${domain}`;
   }
-  if (binding === "phone") return `+44 7••• •••${s.slice(-3)}`;
+  if (binding === "phone") return `+${s.slice(0, 2)} ••• •••${s.slice(-3)}`;
   if (binding === "name") {
     const [first, ...rest] = s.split(" ");
     return `${first[0]}. ${rest.map((r) => r[0] + "•••").join(" ")}`;
