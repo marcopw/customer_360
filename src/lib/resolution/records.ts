@@ -1,6 +1,6 @@
 /** Maps each source system's customer shape into one standardised identity record. */
 import type { SourceTables } from "../data/types";
-import { canonicalEmail, normDob, normEmail, normName, normPhone, normPostcode, normStreet, splitFullName } from "./normalize";
+import { canonicalEmail, normCity, normDob, normEmail, normName, normPhone, normPostcode, normStreet, splitFullName } from "./normalize";
 
 export type IdentitySource = "crm" | "shop" | "loyalty" | "support" | "esp";
 
@@ -62,7 +62,7 @@ export function buildIdentityRecords(t: SourceTables): IdentityRecord[] {
     r.lastName = normName(c.last_name);
     r.phone = normPhone(c.phone);
     r.street = normStreet(c.street);
-    r.city = normName(c.city);
+    r.city = normCity(c.city);
     r.postcode = normPostcode(c.postcode);
     r.dob = normDob(c.birth_date);
     out.push(r);
@@ -73,7 +73,7 @@ export function buildIdentityRecords(t: SourceTables): IdentityRecord[] {
     r.lastName = normName(c.last_name);
     r.phone = normPhone(c.phone);
     r.street = normStreet(c.ship_address1);
-    r.city = normName(c.ship_city);
+    r.city = normCity(c.ship_city);
     r.postcode = normPostcode(c.ship_zip);
     r.acceptsMarketing = c.accepts_marketing;
     out.push(r);

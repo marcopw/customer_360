@@ -7,7 +7,7 @@
  */
 import { Rng } from "../data/random";
 import { COMPARISONS, canonicalFirstName, comparisonVector } from "./compare";
-import { postcodeOutward, soundex } from "./normalize";
+import { postcodeArea, soundex, surnameKey } from "./normalize";
 import type { IdentityRecord } from "./records";
 
 export interface BlockingRule {
@@ -21,8 +21,8 @@ export const BLOCKING_RULES: BlockingRule[] = [
   { id: "phone", label: "Same phone", key: (r) => r.phone },
   {
     id: "lastname_postcode",
-    label: "Last name sounds alike + same postcode district",
-    key: (r) => (r.lastName && r.postcode ? `${soundex(r.lastName)}|${postcodeOutward(r.postcode)}` : null),
+    label: "Last name sounds alike (particles ignored) + same postcode area",
+    key: (r) => (r.lastName && r.postcode ? `${soundex(surnameKey(r.lastName))}|${postcodeArea(r.postcode)}` : null),
   },
   {
     id: "firstname_dob",

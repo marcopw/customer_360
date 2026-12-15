@@ -23,7 +23,7 @@ export const viewport: Viewport = { themeColor: "#f7f1e3" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en-GB" className={`${dmsans.variable} ${archivo.variable} ${mono.variable}`}>
+    <html lang="en" className={`${dmsans.variable} ${archivo.variable} ${mono.variable}`}>
       <body className="riso-grain font-sans">
         <Providers>
           <Shell>{children}</Shell>

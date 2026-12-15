@@ -4,7 +4,7 @@
 
 An open-source, end-to-end customer data and AI system you can run in one command and host for free. It takes raw extracts from six fictional source systems through data contracts, quality monitoring, probabilistic identity resolution and golden profiles, then grounds an agent in a versioned, governed ontology whose quality is measured with evals.
 
-Everything runs on synthetic data for **Kestrel Outdoor**, a fictional UK outdoor retailer. No real person is represented.
+Everything runs on synthetic data for **Kestrel Outdoor**, a fictional outdoor retailer in the Netherlands, Belgium and Germany (prices in euro). No real person is represented.
 
 | | |
 |---|---|

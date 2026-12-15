@@ -4,7 +4,9 @@
  */
 import { NBA_RULES } from "./nba-rules";
 import { AS_OF, daysBetween } from "../data/random";
-import { CAMPAIGNS, CATEGORIES, CITIES, STORES } from "../data/reference";
+import { eur } from "../money";
+import { postcodeCountry } from "../resolution/normalize";
+import { CAMPAIGNS, CATEGORIES, CITIES, COUNTRY_NAMES, STORES } from "../data/reference";
 import type { SourceTables } from "../data/types";
 import type { IdentityRecord } from "../resolution/records";
 import { surviveIdentity } from "../resolution/survivorship";
@@ -66,12 +68,12 @@ export function buildProfiles(
     // ---- orders ----
     const orders = shopIds.flatMap((s) => ordersByShop.get(s) ?? []);
     const fulfilled = orders.filter((o) => o.status === "fulfilled");
-    const revenue = round2(fulfilled.reduce((s, o) => s + o.total_gbp - o.discount_gbp, 0));
+    const revenue = round2(fulfilled.reduce((s, o) => s + o.total_eur - o.discount_eur, 0));
     const dates = orders.filter((o) => o.status !== "cancelled").map((o) => o.order_date).sort();
     const byCategory: Record<string, number> = {};
     const byChannel: Record<string, number> = {};
     for (const o of fulfilled) {
-      byCategory[o.category] = round2((byCategory[o.category] ?? 0) + o.total_gbp - o.discount_gbp);
+      byCategory[o.category] = round2((byCategory[o.category] ?? 0) + o.total_eur - o.discount_eur);
       byChannel[o.channel] = (byChannel[o.channel] ?? 0) + 1;
     }
     const orderCount = dates.length;
@@ -142,6 +144,7 @@ export function buildProfiles(
       identity,
       city,
       region: CITIES.find((c) => c.city === city)?.region ?? null,
+      country: CITIES.find((c) => c.city === city)?.country ?? postcodeCountry(identity.postcode.value),
       age: dob ? Math.floor(daysBetween(dob, AS_OF) / 365.25) : null,
       records: recs.map((r) => ({ key: r.key, source: r.source })),
       sources: [...new Set(recs.map((r) => r.source))],
@@ -256,7 +259,7 @@ function buildTimeline(
 ): TimelineEvent[] {
   const ev: TimelineEvent[] = [];
   for (const o of orders)
-    ev.push({ ts: o.order_date, system: "E-commerce", type: o.status === "fulfilled" ? "Order" : `Order ${o.status}`, detail: `${catLabel(o.category)}, £${o.total_gbp.toFixed(2)} via ${o.channel}` });
+    ev.push({ ts: o.order_date, system: "E-commerce", type: o.status === "fulfilled" ? "Order" : `Order ${o.status}`, detail: `${catLabel(o.category)}, ${eur(o.total_eur, 2)} via ${o.channel}` });
   for (const t of tickets) ev.push({ ts: t.created_at, system: "Support", type: "Ticket", detail: `${t.category} by ${t.channel}${t.csat ? `, CSAT ${t.csat}` : ""}` });
   for (const e of emails)
     if (e.type !== "sent")
@@ -276,9 +279,10 @@ function buildTimeline(
 }
 
 function cityFromPostcode(pc: string | null): string | null {
-  if (!pc) return null;
-  const out = pc.split(" ")[0];
-  return CITIES.find((c) => c.postcodeAreas.includes(out))?.city ?? null;
+  const country = postcodeCountry(pc);
+  if (!country) return null;
+  const n = Number(pc!.slice(0, country === "NL" ? 4 : pc!.length));
+  return CITIES.find((c) => c.country === country && n >= c.postcodeRange[0] && n <= c.postcodeRange[1])?.city ?? null;
 }
 
 function minKey(recs: IdentityRecord[]) {
@@ -310,6 +314,7 @@ export function toLite(p: Profile): ProfileLite {
     phone: p.identity.phone.value,
     city: p.city,
     region: p.region,
+    country: p.country ? COUNTRY_NAMES[p.country] : null,
     segment: p.segment,
     orders: p.orders.count,
     revenue: p.orders.revenue,

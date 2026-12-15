@@ -1,6 +1,6 @@
 import { ArrowRight, Boxes, BookOpenCheck, Database, FlaskConical, GitMerge, Layers, MessageSquareText, ShieldCheck, Users } from "lucide-react";
 import Link from "next/link";
-import { Card, gbp, num, pct } from "@/components/ui";
+import { Card, eur, num, pct } from "@/components/ui";
 import { EvalClimb } from "@/components/viz/eval-climb";
 import { getEvalRuns, getImpact, getLinkage, getMeta, getQuality } from "@/lib/server/artifacts";
 
@@ -101,9 +101,9 @@ export default function StoryPage() {
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <ImpactCard
             title="Wasted catalogue mail"
-            value={gbp(impact.annualMailWaste)}
+            value={eur(impact.annualMailWaste)}
             unit="a year"
-            body={`${num(impact.duplicateMailRecipients)} people received more than one catalogue because they existed in several systems. At £${impact.mailCostPerPiece.toFixed(2)} a piece, ${impact.mailingsPerYear} drops a year.`}
+            body={`${num(impact.duplicateMailRecipients)} people received more than one catalogue because they existed in several systems. At ${eur(impact.mailCostPerPiece, 2)} a piece, ${impact.mailingsPerYear} drops a year.`}
           />
           <ImpactCard
             title="Overstated email reach"
@@ -115,11 +115,11 @@ export default function StoryPage() {
             title="Consent conflicts resolved"
             value={num(impact.consentConflicts)}
             unit="profiles"
-            body="People who are opted in on one system and unsubscribed or bounced on another. Marketing them would breach PECR. The golden profile blocks it."
+            body="People who are opted in on one system and unsubscribed or bounced on another. Marketing them would breach GDPR and ePrivacy rules. The golden profile blocks it."
           />
           <ImpactCard
             title="Value hidden by fragmentation"
-            value={gbp(impact.fragmentedRevenue)}
+            value={eur(impact.fragmentedRevenue)}
             unit="revenue across split accounts"
             body={`Spend spread over guest and registered checkouts. ${impact.hiddenHighValue} top-decile customers were invisible until their accounts were merged.`}
           />

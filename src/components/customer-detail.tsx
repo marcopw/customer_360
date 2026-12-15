@@ -10,7 +10,7 @@ import type { AttributeLineage } from "@/lib/resolution/survivorship";
 import { CATEGORIES } from "@/lib/data/reference";
 import { SimpleBars } from "./charts";
 import { useApp } from "./providers";
-import { Badge, Card, gbp, Meter, Stat, Table } from "./ui";
+import { Badge, Card, eur, Meter, num, Stat, Table } from "./ui";
 import { ForceGraph } from "./viz/force-graph";
 
 const SOURCE: Record<string, string> = { crm: "CRM", shop: "E-commerce", loyalty: "Loyalty", support: "Support", esp: "Email platform" };
@@ -97,8 +97,8 @@ export function CustomerDetail({ id }: { id: string }) {
       </header>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat label="Net revenue" value={gbp(p.orders.revenue)} sub={`${p.orders.count} orders · AOV ${gbp(p.orders.aov)}`} />
-        <Stat label="Lifetime value" value={gbp(p.clv.total)} sub={`${gbp(p.clv.historical)} to date + ${gbp(p.clv.predicted12m)} predicted next 12 months`} tone="brand" />
+        <Stat label="Net revenue" value={eur(p.orders.revenue)} sub={`${p.orders.count} orders · AOV ${eur(p.orders.aov)}`} />
+        <Stat label="Lifetime value" value={eur(p.clv.total)} sub={`${eur(p.clv.historical)} to date + ${eur(p.clv.predicted12m)} predicted next 12 months`} tone="brand" />
         <Stat label="Churn risk" value={`${Math.round(p.churnRisk * 100)}%`} sub={p.recencyDays !== null ? `Last order ${p.recencyDays} days ago` : "Never ordered"} tone={p.churnBand === "high" ? "bad" : p.churnBand === "medium" ? "warn" : "good"} />
         <Stat label="RFM" value={`${p.rfm.r}${p.rfm.f}${p.rfm.m}`} sub="Recency, frequency, monetary quintiles (5 is best)" />
       </div>
@@ -193,8 +193,8 @@ export function CustomerDetail({ id }: { id: string }) {
       </div>
 
       <div className="grid gap-6 xl:grid-cols-3">
-        <Card title="Spend by category" subtitle="Net fulfilled revenue, GBP.">
-          {cats.length ? <SimpleBars data={cats} horizontal height={Math.max(140, cats.length * 34)} fmt={(v) => `£${v.toLocaleString("en-GB")}`} name="Net revenue" /> : <p className="text-[13px] text-muted">No orders yet.</p>}
+        <Card title="Spend by category" subtitle="Net fulfilled revenue, in euro.">
+          {cats.length ? <SimpleBars data={cats} horizontal height={Math.max(140, cats.length * 34)} fmt={(v) => eur(v)} name="Net revenue" /> : <p className="text-[13px] text-muted">No orders yet.</p>}
         </Card>
         <Card title="Email engagement">
           <dl className="grid grid-cols-2 gap-y-3 text-[13px]">
@@ -232,7 +232,7 @@ export function CustomerDetail({ id }: { id: string }) {
               {p.web.cartAdds} / {p.web.checkouts}
             </dd>
             <dt className="text-muted">Loyalty</dt>
-            <dd className="text-fg">{p.loyalty ? `${p.loyalty.tier}, ${p.loyalty.points.toLocaleString("en-GB")} points` : "Not a member"}</dd>
+            <dd className="text-fg">{p.loyalty ? `${p.loyalty.tier}, ${num(p.loyalty.points)} points` : "Not a member"}</dd>
           </dl>
         </Card>
       </div>

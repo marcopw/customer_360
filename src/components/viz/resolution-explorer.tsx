@@ -6,6 +6,7 @@ import { clusterPairs, evaluateClusters, weightToProb, type CompactPair, type Gu
 import { axis, ChartTooltip, INK, Legend, SERIES, STATUS } from "../charts";
 import { useApp } from "../providers";
 import { Badge, Pill } from "../ui";
+import { num } from "@/lib/money";
 
 interface LinkagePayload {
   threshold: number;
@@ -105,7 +106,7 @@ export function ResolutionExplorer() {
           <Metric label="Precision" value={`${(metrics.precision * 100).toFixed(1)}%`} hint="Merged pairs that are truly one person" />
           <Metric label="Recall" value={`${(metrics.recall * 100).toFixed(1)}%`} hint="True pairs that were merged" />
           <Metric label="F1" value={`${(metrics.f1 * 100).toFixed(1)}%`} hint="Balance of the two" strong />
-          <Metric label="Profiles" value={metrics.clusters.toLocaleString("en-GB")} hint={`${metrics.truePersons.toLocaleString("en-GB")} real people in the data`} />
+          <Metric label="Profiles" value={num(metrics.clusters)} hint={`${num(metrics.truePersons)} real people in the data`} />
           <Metric label="Wrongly fused" value={String(metrics.overMerged)} hint="Profiles holding two or more people" warn={metrics.overMerged > 5} />
           <Metric label="Merges blocked" value={String(metrics.mergesBlocked)} hint="Stopped by DOB or first-name guardrail" />
         </div>

@@ -7,7 +7,7 @@ import type { ProfileLite, Segment } from "@/lib/profile/types";
 import { SEGMENTS } from "@/lib/profile/types";
 import { SimpleBars } from "./charts";
 import { useApp } from "./providers";
-import { Badge, Card, gbp, Pill, Table } from "./ui";
+import { Badge, Card, eur, num, Pill, Table } from "./ui";
 
 const SOURCE: Record<string, string> = { crm: "CRM", shop: "Shop", loyalty: "Loyalty", support: "Support", esp: "Email" };
 type SortKey = "clv" | "revenue" | "churnRisk" | "records";
@@ -123,8 +123,8 @@ export function CustomerList() {
               ))}
             </span>,
             <span key="o" className="tabular-nums">{r.orders}</span>,
-            <span key="r" className="tabular-nums">{gbp(r.revenue)}</span>,
-            <span key="c" className="tabular-nums">{gbp(r.clv)}</span>,
+            <span key="r" className="tabular-nums">{eur(r.revenue)}</span>,
+            <span key="c" className="tabular-nums">{eur(r.clv)}</span>,
             <span key="ch" className={`tabular-nums ${r.churnBand === "high" ? "text-s8" : r.churnBand === "medium" ? "text-warn" : "text-muted"}`}>
               {Math.round(r.churnRisk * 100)}%
             </span>,
@@ -134,7 +134,7 @@ export function CustomerList() {
         />
         <div className="mt-3 flex items-center justify-between text-[12.5px] text-muted">
           <span>
-            {filtered.length.toLocaleString("en-GB")} profiles · page {page + 1} of {Math.max(1, pages)}
+            {num(filtered.length)} profiles · page {page + 1} of {Math.max(1, pages)}
           </span>
           <span className="flex gap-2">
             <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className="rounded-lg border border-line p-1.5 disabled:opacity-40" aria-label="Previous page">

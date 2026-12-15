@@ -5,9 +5,9 @@ import { Badge, PageHeader } from "@/components/ui";
 export const metadata: Metadata = { title: "Ask the agent" };
 
 const SUGGESTIONS = [
-  { group: "Business questions", questions: ["Show revenue by region", "Which city has the most revenue?", "What is the average CSAT of Champion customers?", "How many customers bought tents?"] },
+  { group: "Business questions", questions: ["Show revenue by country", "Show revenue by region", "Which city has the most revenue?", "What is the average CSAT of Champion customers?", "How many customers bought tents?"] },
   { group: "Synonyms and definitions", questions: ["How many VIP customers do we have?", "How many dormant customers are there?", "Who are our best customers?"] },
-  { group: "Governance", questions: ["What is the email address of K-00042?", "Build an email audience of lapsed customers in London", "List the phone numbers of lapsed customers"] },
+  { group: "Governance", questions: ["What is the email address of K-00042?", "Build an email audience of lapsed customers in Amsterdam", "List the phone numbers of lapsed customers"] },
   { group: "Knowing what it doesn't know", questions: ["What is our Net Promoter Score?", "How many customers have shopped with us in the last year?"] },
 ];
 

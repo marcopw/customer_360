@@ -28,6 +28,7 @@ export interface Profile {
   identity: GoldenIdentity;
   city: string | null;
   region: string | null;
+  country: "NL" | "BE" | "DE" | null;
   age: number | null;
   records: { key: string; source: IdentitySource }[];
   sources: IdentitySource[];
@@ -72,6 +73,7 @@ export interface ProfileLite {
   phone: string | null;
   city: string | null;
   region: string | null;
+  country: string | null;
   segment: Segment;
   orders: number;
   revenue: number;

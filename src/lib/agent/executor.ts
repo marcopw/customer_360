@@ -4,16 +4,17 @@
  * so neither can read a column, join or definition the ontology does not grant.
  */
 import { CATEGORIES } from "../data/reference";
+import { eur, num, pct } from "../money";
 import type { Condition, ElementRef, OntProperty, Ontology, Role } from "../ontology/types";
 import { relationPath } from "../ontology/utils";
 import type { AgentAnswer, DataRow, Plan, TraceStep } from "./types";
 
 const fmtNumber = (v: number, unit?: string) => {
-  if (unit === "gbp") return `£${v.toLocaleString("en-GB", { maximumFractionDigits: 2, minimumFractionDigits: v % 1 ? 2 : 0 })}`;
-  if (unit === "pct") return `${(v * 100).toFixed(1)}%`;
+  if (unit === "eur") return eur(v, v % 1 ? 2 : 0);
+  if (unit === "pct") return pct(v);
   if (unit === "score") return v.toFixed(2);
   if (unit === "number") return v.toFixed(2);
-  return v.toLocaleString("en-GB", { maximumFractionDigits: 2 });
+  return num(v);
 };
 
 export function maskValue(binding: string, v: unknown): string {
@@ -37,7 +38,7 @@ const displayValue = (prop: OntProperty, v: unknown): string => {
   if (v === null || v === undefined) return "—";
   if (prop.binding === "topCategory") return CATEGORIES.find((c) => c.id === v)?.label ?? String(v);
   if (prop.binding === "categories") return (v as string[]).map((c) => CATEGORIES.find((x) => x.id === c)?.label ?? c).join(", ");
-  if (typeof v === "number") return fmtNumber(v, prop.binding === "clv" || prop.binding === "revenue" || prop.binding === "aov" ? "gbp" : prop.binding === "churnRisk" ? "pct" : undefined);
+  if (typeof v === "number") return fmtNumber(v, prop.binding === "clv" || prop.binding === "revenue" || prop.binding === "aov" ? "eur" : prop.binding === "churnRisk" ? "pct" : undefined);
   if (typeof v === "boolean") return v ? "Yes" : "No";
   return String(v);
 };
@@ -211,7 +212,7 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
   for (const { p, c } of conditions) rows = rows.filter((r) => test(r, p, c));
   trace.push({
     step: "Filter",
-    detail: conditions.length ? `${conditions.map(({ p, c }) => `${p.label} ${c.op} ${c.value}`).join(" AND ")} → ${rows.length.toLocaleString("en-GB")} customers` : `No filters → ${rows.length.toLocaleString("en-GB")} customers`,
+    detail: conditions.length ? `${conditions.map(({ p, c }) => `${p.label} ${c.op} ${c.value}`).join(" AND ")} → ${num(rows.length)} customers` : `No filters → ${num(rows.length)} customers`,
   });
 
   const computeMetric = (rs: DataRow[]): number => {
@@ -341,7 +342,7 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
       text:
         plan.intent === "rank"
           ? `Top ${ids.length} customers by ${rankProp!.label.toLowerCase()}${scopeText()}: ${ids.slice(0, 5).join(", ")}${ids.length > 5 ? "…" : ""}.`
-          : `${rows.length.toLocaleString("en-GB")} customers match${scopeText()}${plan.purpose === "activation" ? ", ready to export as an audience" : ""}. Showing ${ids.length}.`,
+          : `${num(rows.length)} customers match${scopeText()}${plan.purpose === "activation" ? ", ready to export as an audience" : ""}. Showing ${ids.length}.`,
       value: plan.intent === "list" ? rows.length : undefined,
       ids,
       table,

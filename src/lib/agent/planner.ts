@@ -54,7 +54,10 @@ const COMPARATORS: [string[], ">" | ">=" | "<" | "<="][] = [
 export function tokenize(q: string): string[] {
   return q
     .toLowerCase()
-    .replace(/£\s?/g, " £ ")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[€£]\s?/g, " € ")
+    .replace(/(\d)\s?(euros?|eur)\b/g, "$1 €")
     .replace(/(\d),(\d{3})/g, "$1$2")
     .replace(/[?!.,;:()"]/g, " ")
     .replace(/'s\b/g, "")
@@ -140,7 +143,7 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
       entity = t.toUpperCase();
       covered[i] = true;
     }
-    if (isNum(t) || t === "£") covered[i] = true;
+    if (isNum(t) || t === "€") covered[i] = true;
   });
 
   const unknown = tokens.filter((t, i) => !covered[i] && !STRUCTURAL.has(t));
@@ -156,13 +159,13 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
   const plan: Plan = { intent: "aggregate", segments: [], filters: [], fields: [], purpose: "analysis" };
   if (tokens.some((t) => ACTIVATION_WORDS.has(t))) plan.purpose = "activation";
 
-  // comparators: "more than 5 orders", "lifetime value over £2000"
+  // comparators: "more than 5 orders", "lifetime value over €2000"
   const consumed = new Set<number>();
   for (let i = 0; i < tokens.length; i++) {
     for (const [words, op] of COMPARATORS) {
       if (words.some((w, k) => tokens[i + k] !== w)) continue;
       let j = i + words.length;
-      if (tokens[j] === "£") j++;
+      if (tokens[j] === "€") j++;
       if (!isNum(tokens[j] ?? "")) continue;
       const value = num(tokens[j]);
       const after = linkAt(j + 1);

@@ -4,7 +4,7 @@
  */
 import { FIRST_NAMES } from "../data/reference";
 import type { IdentityRecord } from "./records";
-import { jaroWinkler, postcodeOutward, tokenJaccard } from "./normalize";
+import { foldAscii, jaroWinkler, postcodeArea, surnameKey, tokenJaccard } from "./normalize";
 
 export interface ComparisonDef {
   id: string;
@@ -15,17 +15,17 @@ export interface ComparisonDef {
 
 const NICK_TO_CANON = new Map<string, string>();
 for (const [canon, nicks] of Object.entries(FIRST_NAMES)) {
-  NICK_TO_CANON.set(canon.toLowerCase(), canon.toLowerCase());
-  for (const n of nicks) if (!NICK_TO_CANON.has(n.toLowerCase())) NICK_TO_CANON.set(n.toLowerCase(), canon.toLowerCase());
+  NICK_TO_CANON.set(foldAscii(canon), foldAscii(canon));
+  for (const n of nicks) if (!NICK_TO_CANON.has(foldAscii(n))) NICK_TO_CANON.set(foldAscii(n), foldAscii(canon));
 }
 export function canonicalFirstName(name: string | null): string | null {
   if (!name) return null;
-  const n = name.toLowerCase().split(" ")[0];
+  const n = foldAscii(name).split(" ")[0];
   return NICK_TO_CANON.get(n) ?? n;
 }
 export function isNickname(name: string | null): boolean {
   if (!name) return false;
-  const n = name.toLowerCase();
+  const n = foldAscii(name);
   return NICK_TO_CANON.has(n) && NICK_TO_CANON.get(n) !== n;
 }
 
@@ -36,8 +36,8 @@ export const COMPARISONS: ComparisonDef[] = [
     levels: ["Exact", "Nickname of", "Very similar", "Similar", "Different"],
     compare: (a, b) => {
       if (!a.firstName || !b.firstName) return -1;
-      const x = a.firstName.toLowerCase();
-      const y = b.firstName.toLowerCase();
+      const x = foldAscii(a.firstName);
+      const y = foldAscii(b.firstName);
       if (x === y) return 0;
       if (canonicalFirstName(x) === canonicalFirstName(y)) return 1;
       const jw = jaroWinkler(x, y);
@@ -49,9 +49,12 @@ export const COMPARISONS: ComparisonDef[] = [
     label: "Last name",
     levels: ["Exact", "Very similar", "Similar", "Different"],
     compare: (a, b) => {
-      if (!a.lastName || !b.lastName) return -1;
-      if (a.lastName.toLowerCase() === b.lastName.toLowerCase()) return 0;
-      const jw = jaroWinkler(a.lastName, b.lastName);
+      // Compared on the surname key, so "van der Meer", "Meer, van der" and "Vandermeer" agree.
+      const x = surnameKey(a.lastName);
+      const y = surnameKey(b.lastName);
+      if (!x || !y) return -1;
+      if (x === y) return 0;
+      const jw = jaroWinkler(x, y);
       return jw >= 0.92 ? 1 : jw >= 0.8 ? 2 : 3;
     },
   },
@@ -78,7 +81,7 @@ export const COMPARISONS: ComparisonDef[] = [
   {
     id: "address",
     label: "Address",
-    levels: ["Same street and postcode", "Same postcode", "Same district", "Different"],
+    levels: ["Same street and postcode", "Same postcode", "Same postcode area", "Different"],
     // Street and postcode are combined into one comparison: scoring them separately
     // double-counts the same evidence and over-links people who share a home.
     compare: (a, b) => {
@@ -87,7 +90,7 @@ export const COMPARISONS: ComparisonDef[] = [
         if (a.street && b.street && tokenJaccard(a.street, b.street) >= 0.8) return 0;
         return 1;
       }
-      return postcodeOutward(a.postcode) === postcodeOutward(b.postcode) ? 2 : 3;
+      return postcodeArea(a.postcode) === postcodeArea(b.postcode) ? 2 : 3;
     },
   },
   {

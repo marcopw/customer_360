@@ -64,7 +64,7 @@ describe("ontology-grounded agent", () => {
   });
 
   it("applies consent to activation audiences", () => {
-    const a = answerDeterministic("Build an email audience of lapsed customers in London", V3, rows, "marketer");
+    const a = answerDeterministic("Build an email audience of lapsed customers in Amsterdam", V3, rows, "marketer");
     expect(a.policies).toContain("consent_for_activation");
   });
 
