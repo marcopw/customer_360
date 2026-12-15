@@ -140,7 +140,7 @@ export function CustomerDetail({ id }: { id: string }) {
           )}
         </Card>
         <Card className="xl:col-span-2" title="Knowledge graph" subtitle={`What the active ontology (${ontology.label.split(" · ")[0]}) lets the agent see around this customer. Hover a node; click another customer to jump.`}>
-          {graph ? <ForceGraph graph={graph} focusId={p.id} width={480} height={460} /> : <div className="h-[420px] animate-pulse rounded-xl bg-panel-2/40" />}
+          {graph ? <ForceGraph graph={graph} focusId={p.id} width={480} height={540} /> : <div className="h-[420px] animate-pulse rounded-xl bg-panel-2/40" />}
         </Card>
       </div>
 
