@@ -1,19 +1,31 @@
-import { ArrowRight, Boxes, BookOpenCheck, Database, FlaskConical, GitMerge, Layers, MessageSquareText, ShieldCheck, Users } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { Card, eur, num, pct } from "@/components/ui";
 import { EvalClimb } from "@/components/viz/eval-climb";
-import { getEvalRuns, getImpact, getLinkage, getMeta, getQuality } from "@/lib/server/artifacts";
+import { QUESTIONS, SCREENS, type QuestionId } from "@/lib/architecture";
+
+const INKS = ["bg-pink", "bg-teal", "bg-yellow"];
+import { getEvalRuns, getImpact, getLinkage, getMeta } from "@/lib/server/artifacts";
 
 export default function StoryPage() {
   const meta = getMeta();
   const impact = getImpact();
-  const quality = getQuality();
   const linkage = getLinkage();
   const evals = getEvalRuns();
   const sourceRows = Object.values(meta.tables).reduce((s, n) => s + n, 0);
   const defects = Object.values(meta.plantedDefects).reduce((s, n) => s + n, 0);
   const totalMs = meta.stages.reduce((s, x) => s + x.ms, 0);
   const v3 = evals[evals.length - 1];
+  const v1 = evals[0];
+  const today: Record<QuestionId, string> = {
+    Q1: `${num(defects)} defects across ${num(sourceRows)} source rows: placeholder phones, test accounts, dates in three formats.`,
+    Q2: `${num(impact.identityRecords)} customer records for ${num(impact.truePersons)} real people, with no shared key between systems.`,
+    Q3: `${eur(impact.fragmentedRevenue)} of revenue is split over several accounts; ${impact.hiddenHighValue} top-10% customers were invisible.`,
+    Q4: `Counting opt-ins per system gives ${num(impact.emailableBefore)} contactable people; the real number is ${num(impact.emailableAfter)}. ${num(impact.consentConflicts)} people opted in on one system and out on another.`,
+    Q5: `Duplicate catalogues cost ${eur(impact.annualMailWaste)} a year, and each channel picks actions without the full picture.`,
+    Q6: `Every question is a ticket for the data team, and teams define "active customer" differently. With only the warehouse schema, the agent gets ${pct(v1.score, 0)} right.`,
+    Q7: "Logic sits in spreadsheets and scripts nobody can trace back to a source.",
+  };
 
   return (
     <div className="flex flex-col gap-14">
@@ -35,23 +47,108 @@ export default function StoryPage() {
             <span className="text-pink">{num(impact.goldenProfiles)}</span> humans.
           </h1>
           <p className="mt-8 max-w-[560px] text-[20px] font-medium leading-snug text-fg">
-            Kestrel Outdoor B.V., a fictional outdoor retailer with shops and a webshop in the Netherlands, Belgium and Germany, runs six systems that each have their own idea of who the customer is. This app untangles them into one trusted profile per person, then grounds an AI
-            agent in a versioned ontology, so every answer is traceable, governed and measured.
+            Kestrel Outdoor B.V. is a fictional outdoor retailer with 12 shops and a webshop in the Netherlands, Belgium and Germany. Each channel bought its own system, and each system keeps its own version of the same customer.
+          </p>
+          <p className="mt-4 max-w-[560px] text-[17px] font-medium leading-snug text-muted">
+            So marketing sends catalogues twice, emails people who opted out elsewhere and misses its best customers, and nobody can say where a number comes from. This app shows what it takes to answer the business&apos;s questions in a way it can trust.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <Link href="/ask" className="inline-flex items-center gap-2 rounded-full border-2 border-fg bg-fg px-5 py-2.5 text-[15px] font-bold text-paper transition hover:bg-pink hover:text-fg">
-              Ask the agent <ArrowRight size={16} aria-hidden />
+            <a href="#questions" className="inline-flex items-center gap-2 rounded-full border-2 border-fg bg-fg px-5 py-2.5 text-[15px] font-bold text-paper transition hover:bg-pink hover:text-fg">
+              Start with the questions <ArrowRight size={16} aria-hidden />
+            </a>
+            <Link href="/architecture" className="inline-flex items-center gap-2 rounded-full border-2 border-fg bg-panel px-5 py-2.5 text-[15px] font-bold text-fg transition hover:bg-yellow">
+              See how it&apos;s built
             </Link>
-            <Link href="/resolution" className="inline-flex items-center gap-2 rounded-full border-2 border-fg bg-panel px-5 py-2.5 text-[15px] font-bold text-fg transition hover:bg-yellow">
-              See identity resolution
-            </Link>
-            <Link href="/ontology" className="inline-flex items-center gap-2 rounded-full border-2 border-fg bg-panel px-5 py-2.5 text-[15px] font-bold text-fg transition hover:bg-teal">
-              Edit the ontology
+            <Link href="/ask" className="inline-flex items-center gap-2 rounded-full border-2 border-fg bg-panel px-5 py-2.5 text-[15px] font-bold text-fg transition hover:bg-teal">
+              Ask the agent
             </Link>
           </div>
         </div>
 
-        <dl className="relative mt-16 grid grid-cols-2 gap-6 md:grid-cols-4">
+      </section>
+
+      {/* Business questions */}
+      <section id="questions" className="scroll-mt-24">
+        <SectionTitle
+          eyebrow="The problem"
+          title="Seven questions Kestrel cannot answer today"
+          lead="Every part of this app exists to answer one of these questions. They run in the order the work has to happen: data you can trust, then one customer, then decisions, then self-service with AI."
+        />
+        <ol className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {QUESTIONS.map((q, i) => (
+            <li key={q.id} id={q.id.toLowerCase()} className="riso-card flex scroll-mt-24 flex-col rounded-[24px] p-5">
+              <p className="flex items-center gap-2">
+                <span className={`rounded-full px-2.5 py-0.5 font-display text-[15px] text-fg ${INKS[i % INKS.length]}`}>{q.id}</span>
+                <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-muted">{q.asker}</span>
+              </p>
+              <p className="mt-3 font-display text-[19px] leading-tight text-fg">{q.question}</p>
+              <p className="mt-3 text-[13.5px] leading-snug text-fg">
+                <span className="font-bold">Today: </span>
+                {today[q.id]}
+              </p>
+              <p className="mt-2 text-[13.5px] leading-snug text-muted">
+                <span className="font-bold text-fg">In this app: </span>
+                {q.answer}
+              </p>
+              <p className="mt-auto flex flex-wrap gap-x-3 gap-y-1 pt-4 text-[13px] font-bold">
+                {SCREENS.filter((s) => s.answers.includes(q.id)).map((s) => (
+                  <Link key={s.href} href={s.href} className="inline-flex items-center gap-1 text-brand hover:underline">
+                    {s.label} <ArrowRight size={13} aria-hidden />
+                  </Link>
+                ))}
+              </p>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      {/* Impact */}
+      <section>
+        <SectionTitle
+          eyebrow="What it costs"
+          title="What the fragmented view was costing"
+          lead="The business case is computed from the same pipeline output. The numbers are small because the company is small; the ratios are what a real retailer would recognise."
+        />
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <ImpactCard
+            title="Wasted catalogue mail"
+            value={eur(impact.annualMailWaste)}
+            unit="a year"
+            body={`${num(impact.duplicateMailRecipients)} people received more than one catalogue because they existed in several systems. At ${eur(impact.mailCostPerPiece, 2)} a piece, ${impact.mailingsPerYear} drops a year.`}
+          />
+          <ImpactCard
+            title="Overstated email reach"
+            value={`${num(impact.emailableBefore)} → ${num(impact.emailableAfter)}`}
+            unit="contactable people"
+            body="Counting opt-ins system by system double counts people and ignores unsubscribes held elsewhere. One person, one consent decision, most restrictive wins."
+          />
+          <ImpactCard
+            title="Consent conflicts resolved"
+            value={num(impact.consentConflicts)}
+            unit="profiles"
+            body="People who are opted in on one system and unsubscribed or bounced on another. Marketing them would breach GDPR and ePrivacy rules. The golden profile blocks it."
+          />
+          <ImpactCard
+            title="Value hidden by fragmentation"
+            value={eur(impact.fragmentedRevenue)}
+            unit="revenue across split accounts"
+            body={`Spend spread over guest and registered checkouts. ${impact.hiddenHighValue} top-decile customers were invisible until their accounts were merged.`}
+          />
+        </div>
+      </section>
+
+
+      {/* How it works */}
+      <section>
+        <SectionTitle
+          eyebrow="How it works"
+          title="From six systems to one trusted answer"
+          lead="The technical view. The same parts, grouped by capability and layer, are on the architecture page."
+        />
+        <Link href="/architecture" className="mb-8 inline-flex items-center gap-1.5 rounded-full border-2 border-fg px-4 py-2 text-[14px] font-bold text-fg hover:bg-yellow">
+          See how it&apos;s built <ArrowRight size={15} aria-hidden />
+        </Link>
+        <dl className="grid grid-cols-2 gap-6 md:grid-cols-4">
           {[
             { k: "raw source rows", v: num(sourceRows), s: `${num(defects)} realistic defects planted`, c: "bg-pink" },
             { k: "golden profiles", v: num(impact.goldenProfiles), s: `from ${num(impact.identityRecords)} identity records of ${num(impact.truePersons)} real people`, c: "bg-teal" },
@@ -91,41 +188,6 @@ export default function StoryPage() {
         </ol>
       </section>
 
-      {/* Impact */}
-      <section>
-        <SectionTitle
-          eyebrow="Why it matters"
-          title="What the fragmented view was costing"
-          lead="The business case is computed from the same pipeline output. The numbers are small because the company is small; the ratios are what a real retailer would recognise."
-        />
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <ImpactCard
-            title="Wasted catalogue mail"
-            value={eur(impact.annualMailWaste)}
-            unit="a year"
-            body={`${num(impact.duplicateMailRecipients)} people received more than one catalogue because they existed in several systems. At ${eur(impact.mailCostPerPiece, 2)} a piece, ${impact.mailingsPerYear} drops a year.`}
-          />
-          <ImpactCard
-            title="Overstated email reach"
-            value={`${num(impact.emailableBefore)} → ${num(impact.emailableAfter)}`}
-            unit="contactable people"
-            body="Counting opt-ins system by system double counts people and ignores unsubscribes held elsewhere. One person, one consent decision, most restrictive wins."
-          />
-          <ImpactCard
-            title="Consent conflicts resolved"
-            value={num(impact.consentConflicts)}
-            unit="profiles"
-            body="People who are opted in on one system and unsubscribed or bounced on another. Marketing them would breach GDPR and ePrivacy rules. The golden profile blocks it."
-          />
-          <ImpactCard
-            title="Value hidden by fragmentation"
-            value={eur(impact.fragmentedRevenue)}
-            unit="revenue across split accounts"
-            body={`Spend spread over guest and registered checkouts. ${impact.hiddenHighValue} top-decile customers were invisible until their accounts were merged.`}
-          />
-        </div>
-      </section>
-
       {/* Ontology climb */}
       <section className="grid gap-6 lg:grid-cols-5">
         <div className="lg:col-span-2">
@@ -151,33 +213,6 @@ export default function StoryPage() {
         <Card className="lg:col-span-3" title="Golden questions answered correctly, by ontology version" subtitle="Deterministic engine. Reference answers are computed independently of the agent.">
           <EvalClimb data={evals.map((r) => ({ label: r.ontologyLabel.split(" · ")[1], value: r.score }))} />
         </Card>
-      </section>
-
-      {/* Tour */}
-      <section>
-        <SectionTitle eyebrow="Guided tour" title="Nine stops, about fifteen minutes" lead="Each page explains what it shows, why it matters and what the production equivalent would be." />
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {[
-            { href: "/sources", icon: Database, title: "Sources and lineage", body: "Six systems, their contracts, sample rows and where every golden attribute comes from." },
-            { href: "/models", icon: Layers, title: "Data models", body: "The ontology, the logical entities and the physical tables, linked level to level and profiled on every run." },
-            { href: "/quality", icon: BookOpenCheck, title: "Data quality", body: `${quality.results.length} contract checks across six dimensions, quarantine, and a month of monitoring with four real incidents.` },
-            { href: "/resolution", icon: GitMerge, title: "Entity resolution", body: "Fellegi-Sunter matching trained without labels. Drag the threshold and watch precision and recall move." },
-            { href: "/customers", icon: Users, title: "Customer 360", body: "Golden profiles with lineage per attribute, a unified timeline, CLV, churn risk and next best action." },
-            { href: "/ontology", icon: Boxes, title: "Ontology studio", body: "Edit synonyms, definitions and policies. Save a version and see which eval questions it fixes or breaks." },
-            { href: "/ask", icon: MessageSquareText, title: "Ask the agent", body: "Plain-English questions, answered with a plan, a trace and citations to ontology elements. Switch role to see masking." },
-            { href: "/evals", icon: FlaskConical, title: "Evals", body: "43 golden questions across eight capability areas, run as a CI gate on every ontology change." },
-            { href: "/governance", icon: ShieldCheck, title: "Governance", body: "PII catalogue, role matrix, policies, a data card and a model card. Trust is a feature, not a footnote." },
-          ].map((t) => (
-            <Link key={t.href} href={t.href} className="group riso-card rounded-[24px] p-5 transition hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[6px_6px_0_0_var(--color-pink)]">
-              <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-pink/90 mix-blend-multiply"><t.icon size={19} strokeWidth={2.25} className="text-fg" aria-hidden /></span>
-              <p className="mt-3 font-display text-[18px] text-fg">{t.title}</p>
-              <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted">{t.body}</p>
-              <p className="mt-3 inline-flex items-center gap-1 text-[13px] font-bold text-brand">
-                Open <ArrowRight size={14} aria-hidden />
-              </p>
-            </Link>
-          ))}
-        </div>
       </section>
 
       {/* Production mapping */}
