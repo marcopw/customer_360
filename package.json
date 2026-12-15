@@ -1,0 +1,48 @@
+{
+  "name": "customer-360-engine",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Open-source customer deduplication, data quality and ontology-grounded AI agent showcase",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "pipeline": "tsx scripts/pipeline.ts",
+    "dev": "next dev",
+    "build": "npm run pipeline && next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "evals": "tsx scripts/eval-gate.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "clsx": "^2.1.1",
+    "d3-force": "^3.0.1",
+    "lucide-react": "^1.91.0",
+    "next": "^15.5.29",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3",
+    "server-only": "^0.0.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3.3.7",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/d3-force": "^3.0.10",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^15.5.29",
+    "postcss": "^8.5.35",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20.11"
+  }
+}

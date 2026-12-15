@@ -1,0 +1,366 @@
+/**
+ * Validates a plan against the ontology, applies governance policies, and executes it over
+ * golden profiles. Both engines (deterministic planner and Claude) go through this one door,
+ * so neither can read a column, join or definition the ontology does not grant.
+ */
+import { CATEGORIES } from "../data/reference";
+import type { Condition, ElementRef, OntProperty, Ontology, Role } from "../ontology/types";
+import { relationPath } from "../ontology/utils";
+import type { AgentAnswer, DataRow, Plan, TraceStep } from "./types";
+
+const fmtNumber = (v: number, unit?: string) => {
+  if (unit === "gbp") return `£${v.toLocaleString("en-GB", { maximumFractionDigits: 2, minimumFractionDigits: v % 1 ? 2 : 0 })}`;
+  if (unit === "pct") return `${(v * 100).toFixed(1)}%`;
+  if (unit === "score") return v.toFixed(2);
+  if (unit === "number") return v.toFixed(2);
+  return v.toLocaleString("en-GB", { maximumFractionDigits: 2 });
+};
+
+export function maskValue(binding: string, v: unknown): string {
+  if (v === null || v === undefined) return "—";
+  const s = String(v);
+  if (binding === "email") {
+    const [local, domain] = s.split("@");
+    return `${local[0]}${"•".repeat(Math.max(2, local.length - 1))}@${domain}`;
+  }
+  if (binding === "phone") return `+44 7••• •••${s.slice(-3)}`;
+  if (binding === "name") {
+    const [first, ...rest] = s.split(" ");
+    return `${first[0]}. ${rest.map((r) => r[0] + "•••").join(" ")}`;
+  }
+  if (binding === "postcode") return `${s.split(" ")[0]} •••`;
+  if (binding === "age") return "••";
+  return "•••";
+}
+
+const displayValue = (prop: OntProperty, v: unknown): string => {
+  if (v === null || v === undefined) return "—";
+  if (prop.binding === "topCategory") return CATEGORIES.find((c) => c.id === v)?.label ?? String(v);
+  if (prop.binding === "categories") return (v as string[]).map((c) => CATEGORIES.find((x) => x.id === c)?.label ?? c).join(", ");
+  if (typeof v === "number") return fmtNumber(v, prop.binding === "clv" || prop.binding === "revenue" || prop.binding === "aov" ? "gbp" : prop.binding === "churnRisk" ? "pct" : undefined);
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  return String(v);
+};
+
+function test(row: DataRow, prop: OntProperty, c: Condition): boolean {
+  const v = row[prop.binding];
+  if (c.op === "contains") return Array.isArray(v) && v.includes(String(c.value));
+  if (v === null || v === undefined) return false;
+  switch (c.op) {
+    case "=":
+      return String(v).toLowerCase() === String(c.value).toLowerCase();
+    case "!=":
+      return String(v).toLowerCase() !== String(c.value).toLowerCase();
+    case ">":
+      return (v as number) > Number(c.value);
+    case ">=":
+      return (v as number) >= Number(c.value);
+    case "<":
+      return (v as number) < Number(c.value);
+    case "<=":
+      return (v as number) <= Number(c.value);
+  }
+}
+
+export interface ExecuteContext {
+  ontology: Ontology;
+  rows: DataRow[];
+  role: Role;
+  engine: AgentAnswer["engine"];
+  trace?: TraceStep[];
+  citations?: ElementRef[];
+}
+
+export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
+  const o = ctx.ontology;
+  const trace: TraceStep[] = [...(ctx.trace ?? [])];
+  const cites = new Map<string, ElementRef>();
+  for (const c of ctx.citations ?? []) cites.set(`${c.kind}:${c.id}`, c);
+  const cite = (kind: ElementRef["kind"], id: string, label: string) => cites.set(`${kind}:${id}`, { kind, id, label });
+  const policies: string[] = [];
+  const base = { policies, trace, engine: ctx.engine, role: ctx.role, plan } as const;
+  const abstain = (text: string, confidence = 0.2): AgentAnswer => {
+    trace.push({ step: "Abstain", detail: text });
+    return { ...base, status: "abstained", text, citations: [...cites.values()], confidence };
+  };
+
+  // ---------- 1. validate every reference against the ontology ----------
+  const prop = (id: string): OntProperty | null => o.properties.find((p) => p.id === id) ?? null;
+  const reach = (p: OntProperty): string | null => {
+    if (p.classId === "customer") return null;
+    const path = relationPath(o, "customer", p.classId);
+    if (!path) return `The ontology has no relationship connecting Customer to ${o.classes.find((c) => c.id === p.classId)?.label ?? p.classId}, so "${p.label}" cannot be reached.`;
+    for (const rid of path) {
+      const r = o.relations.find((x) => x.id === rid)!;
+      cite("relation", r.id, `${r.from} ${r.label} ${r.to}`);
+    }
+    return null;
+  };
+  const referenceProp = (id: string): OntProperty | string => {
+    const p = prop(id);
+    if (!p) return `"${id}" is not a property in this ontology version.`;
+    const err = reach(p);
+    if (err) return err;
+    cite("property", p.id, p.label);
+    return p;
+  };
+
+  const conditions: { p: OntProperty; c: Condition }[] = [];
+  for (const sid of plan.segments) {
+    const s = o.segments.find((x) => x.id === sid);
+    if (!s) return abstain(`Segment "${sid}" is not defined in this ontology version.`);
+    cite("segment", s.id, s.label);
+    for (const c of s.conditions) {
+      const p = referenceProp(c.property);
+      if (typeof p === "string") return abstain(p);
+      conditions.push({ p, c });
+    }
+  }
+  for (const c of plan.filters) {
+    const p = referenceProp(c.property);
+    if (typeof p === "string") return abstain(p);
+    if (!p.filterable) return abstain(`"${p.label}" cannot be used as a filter.`);
+    conditions.push({ p, c });
+  }
+  const needsMetric = plan.intent === "aggregate" || plan.intent === "group" || plan.intent === "top_group";
+  const metric = plan.metric ? o.metrics.find((m) => m.id === plan.metric) : needsMetric ? o.metrics.find((m) => m.calc.kind === "count") : undefined;
+  if (plan.metric && !metric) return abstain(`Metric "${plan.metric}" is not defined in this ontology version.`);
+  if ((plan.intent === "aggregate" || plan.intent === "group" || plan.intent === "top_group") && !metric)
+    return abstain("No metric is defined for counting customers in this ontology version.");
+  const metricProps: OntProperty[] = [];
+  if (metric) {
+    cite("metric", metric.id, metric.label);
+    const refs = metric.calc.kind === "count" ? [] : metric.calc.kind === "ratio" ? [metric.calc.numerator, metric.calc.denominator] : [metric.calc.property];
+    for (const r of refs) {
+      const p = referenceProp(r);
+      if (typeof p === "string") return abstain(`Metric "${metric.label}" cannot be computed: ${p}`);
+      metricProps.push(p);
+    }
+  }
+  let groupProp: OntProperty | null = null;
+  if (plan.groupBy) {
+    const p = referenceProp(plan.groupBy);
+    if (typeof p === "string") return abstain(p);
+    if (!p.groupable) return abstain(`"${p.label}" cannot be used to group results.`);
+    groupProp = p;
+  }
+  let rankProp: OntProperty | null = null;
+  if (plan.rank) {
+    const p = referenceProp(plan.rank.property);
+    if (typeof p === "string") return abstain(p);
+    rankProp = p;
+    if (plan.rank.ranking) {
+      const r = o.rankings.find((x) => x.id === plan.rank!.ranking);
+      if (r) cite("ranking", r.id, r.label);
+    }
+  }
+  const fieldProps: OntProperty[] = [];
+  for (const f of plan.fields) {
+    const p = referenceProp(f);
+    if (typeof p === "string") return abstain(p);
+    fieldProps.push(p);
+  }
+  trace.push({ step: "Validate plan", detail: `All ${cites.size} referenced concepts exist and are reachable from Customer.` });
+
+  // ---------- 2. policies ----------
+  const policy = (kind: string) => o.policies.find((x) => x.kind === kind && x.roles.includes(ctx.role));
+  const piiFields = fieldProps.filter((p) => p.pii !== "none");
+  const mask = policy("mask_pii");
+  if (piiFields.length && mask) {
+    policies.push(mask.id);
+    cite("policy", mask.id, mask.label);
+    const names = piiFields.map((p) => p.label.toLowerCase()).join(" and ");
+    trace.push({ step: "Apply policy", detail: `${mask.label}: ${names} hidden for the ${ctx.role} role.` });
+    if (plan.intent === "list" || plan.intent === "lookup") {
+      return {
+        ...base,
+        status: "refused",
+        text: `I can't share ${names}: it is personal data, and the "${mask.label}" policy hides it for the ${ctx.role} role. A data steward can see it, or I can give you counts and segments instead.`,
+        citations: [...cites.values()],
+        confidence: 0.95,
+      };
+    }
+  }
+  const consent = plan.purpose === "activation" ? policy("consent_for_activation") : undefined;
+  if (consent) {
+    const cp = prop("email_consent");
+    if (cp) {
+      policies.push(consent.id);
+      cite("policy", consent.id, consent.label);
+      cite("property", cp.id, cp.label);
+      conditions.push({ p: cp, c: { property: cp.id, op: "=", value: true } });
+      trace.push({ step: "Apply policy", detail: `${consent.label}: only customers with provable email consent are included.` });
+    }
+  }
+
+  // ---------- 3. filter ----------
+  let rows = ctx.rows;
+  if (plan.entity) {
+    rows = rows.filter((r) => r.id === plan.entity);
+    if (!rows.length) return abstain(`There is no customer with id ${plan.entity}.`, 0.6);
+  }
+  const seen = new Set<string>();
+  const unique = conditions.filter(({ c }) => {
+    const k = `${c.property}|${c.op}|${c.value}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  conditions.length = 0;
+  conditions.push(...unique);
+  for (const { p, c } of conditions) rows = rows.filter((r) => test(r, p, c));
+  trace.push({
+    step: "Filter",
+    detail: conditions.length ? `${conditions.map(({ p, c }) => `${p.label} ${c.op} ${c.value}`).join(" AND ")} → ${rows.length.toLocaleString("en-GB")} customers` : `No filters → ${rows.length.toLocaleString("en-GB")} customers`,
+  });
+
+  const computeMetric = (rs: DataRow[]): number => {
+    if (!metric || metric.calc.kind === "count") return rs.length;
+    const num = (p: OntProperty, r: DataRow) => (typeof r[p.binding] === "number" ? (r[p.binding] as number) : null);
+    if (metric.calc.kind === "sum") return rs.reduce((s, r) => s + (num(metricProps[0], r) ?? 0), 0);
+    if (metric.calc.kind === "avg") {
+      const vals = rs.map((r) => num(metricProps[0], r)).filter((x): x is number => x !== null);
+      return vals.length ? vals.reduce((s, x) => s + x, 0) / vals.length : 0;
+    }
+    const n = rs.reduce((s, r) => s + (num(metricProps[0], r) ?? 0), 0);
+    const d = rs.reduce((s, r) => s + (num(metricProps[1], r) ?? 0), 0);
+    return d ? n / d : 0;
+  };
+  const unit = metric?.unit;
+  const scopeText = () => {
+    const parts = [...plan.segments.map((s) => o.segments.find((x) => x.id === s)!.label.toLowerCase()), ...plan.filters.map((f) => `${prop(f.property)!.label.toLowerCase()} ${f.op === "=" || f.op === "contains" ? "" : f.op + " "}${f.value}`)];
+    return parts.length ? ` (${parts.join(", ")}${consent ? ", consented" : ""})` : consent ? " (consented)" : "";
+  };
+  const round = (v: number) => Math.round(v * 10000) / 10000;
+
+  // ---------- 4. compute ----------
+  if (plan.intent === "lookup") {
+    const r = rows[0];
+    const shown = fieldProps.length ? fieldProps : (["lifecycle_segment", "order_count", "lifetime_value", "churn_risk", "city"].map(prop).filter(Boolean) as OntProperty[]);
+    const masked = (p: OntProperty) => (p.pii !== "none" && policy("mask_pii") ? maskValue(p.binding, r[p.binding]) : displayValue(p, r[p.binding]));
+    const nameProp = prop("full_name");
+    const who = nameProp ? masked(nameProp) : String(r.id);
+    const facts = shown.map((p) => `${p.label}: ${masked(p)}`);
+    trace.push({ step: "Lookup", detail: `Read ${shown.length} attributes of ${r.id}` });
+    const single = shown.length === 1 ? shown[0] : null;
+    return {
+      ...base,
+      status: "answered",
+      text: single ? `${single.label} of ${r.id} (${who}) is ${masked(single)}.` : `${r.id} (${who}): ${facts.join("; ")}.`,
+      value: single && typeof r[single.binding] === "number" ? (r[single.binding] as number) : undefined,
+      label: single && typeof r[single.binding] === "string" ? (r[single.binding] as string) : undefined,
+      ids: [String(r.id)],
+      table: { columns: ["Attribute", "Value"], rows: shown.map((p) => [p.label, masked(p)]) },
+      citations: [...cites.values()],
+      confidence: 0.9,
+    };
+  }
+
+  if (plan.intent === "group" || plan.intent === "top_group") {
+    const groups = new Map<string, DataRow[]>();
+    for (const r of rows) {
+      const k = r[groupProp!.binding];
+      const key = k === null || k === undefined ? "Unknown" : String(k);
+      groups.set(key, [...(groups.get(key) ?? []), r]);
+    }
+    let out = [...groups.entries()].map(([key, rs]) => ({ key, value: round(computeMetric(rs)), n: rs.length }));
+    const k = policy("min_group_size");
+    if (k) {
+      const min = Number(k.params?.k ?? 5);
+      const hidden = out.filter((g) => g.n < min).length;
+      if (hidden) {
+        policies.push(k.id);
+        cite("policy", k.id, k.label);
+        trace.push({ step: "Apply policy", detail: `${k.label}: ${hidden} group(s) under ${min} customers hidden.` });
+      }
+      out = out.filter((g) => g.n >= min);
+    }
+    out.sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
+    const label = (key: string) => (groupProp!.binding === "topCategory" ? (CATEGORIES.find((c) => c.id === key)?.label ?? key) : key);
+    trace.push({ step: "Aggregate", detail: `${metric!.label} by ${groupProp!.label}: ${out.length} groups` });
+    if (plan.intent === "top_group") {
+      const top = out[0];
+      return {
+        ...base,
+        status: top ? "answered" : "abstained",
+        text: top ? `${label(top.key)} leads on ${metric!.label.toLowerCase()} with ${fmtNumber(top.value, unit)}${scopeText()}.` : "No groups to compare.",
+        label: top?.key,
+        value: top?.value,
+        unit,
+        groups: out.map(({ key, value }) => ({ key, value })),
+        table: { columns: [groupProp!.label, metric!.label], rows: out.map((g) => [label(g.key), fmtNumber(g.value, unit)]) },
+        citations: [...cites.values()],
+        confidence: 0.9,
+      };
+    }
+    return {
+      ...base,
+      status: "answered",
+      text: `${metric!.label} by ${groupProp!.label.toLowerCase()}${scopeText()}: ${out
+        .slice(0, 4)
+        .map((g) => `${label(g.key)} ${fmtNumber(g.value, unit)}`)
+        .join(", ")}${out.length > 4 ? ` and ${out.length - 4} more` : ""}.`,
+      unit,
+      groups: out.map(({ key, value }) => ({ key, value })),
+      table: { columns: [groupProp!.label, metric!.label], rows: out.map((g) => [label(g.key), fmtNumber(g.value, unit)]) },
+      citations: [...cites.values()],
+      confidence: 0.9,
+    };
+  }
+
+  if (plan.intent === "rank" || plan.intent === "list") {
+    let rs = rows;
+    if (plan.intent === "rank") {
+      const b = rankProp!.binding;
+      const dir = plan.rank!.order === "asc" ? 1 : -1;
+      rs = [...rows].filter((r) => r[b] !== null).sort((x, y) => dir * ((x[b] as number) - (y[b] as number)) || String(x.id).localeCompare(String(y.id)));
+      rs = rs.slice(0, plan.rank!.limit);
+      trace.push({ step: "Rank", detail: `Top ${plan.rank!.limit} by ${rankProp!.label} (${plan.rank!.order})` });
+    } else rs = rs.slice(0, 50);
+    const nameProp = prop("full_name");
+    const maskNames = !!policy("mask_pii");
+    if (nameProp && maskNames && !policies.includes("mask_pii")) {
+      const m = policy("mask_pii")!;
+      policies.push(m.id);
+      cite("policy", m.id, m.label);
+    }
+    const cols = ["Customer", ...(nameProp ? ["Name"] : []), ...(rankProp ? [rankProp.label] : []), ...fieldProps.map((p) => p.label)];
+    const table = {
+      columns: cols,
+      rows: rs.map((r) => [
+        String(r.id),
+        ...(nameProp ? [maskNames ? maskValue("name", r.name) : String(r.name)] : []),
+        ...(rankProp ? [displayValue(rankProp, r[rankProp.binding])] : []),
+        ...fieldProps.map((p) => (p.pii !== "none" && maskNames ? maskValue(p.binding, r[p.binding]) : displayValue(p, r[p.binding]))),
+      ]),
+    };
+    const ids = rs.map((r) => String(r.id));
+    return {
+      ...base,
+      status: "answered",
+      text:
+        plan.intent === "rank"
+          ? `Top ${ids.length} customers by ${rankProp!.label.toLowerCase()}${scopeText()}: ${ids.slice(0, 5).join(", ")}${ids.length > 5 ? "…" : ""}.`
+          : `${rows.length.toLocaleString("en-GB")} customers match${scopeText()}${plan.purpose === "activation" ? ", ready to export as an audience" : ""}. Showing ${ids.length}.`,
+      value: plan.intent === "list" ? rows.length : undefined,
+      ids,
+      table,
+      citations: [...cites.values()],
+      confidence: 0.85,
+    };
+  }
+
+  // aggregate
+  const value = round(computeMetric(rows));
+  trace.push({ step: "Aggregate", detail: `${metric!.label} = ${fmtNumber(value, unit)}` });
+  const audience = plan.purpose === "activation" ? " This audience is ready to export." : "";
+  return {
+    ...base,
+    status: "answered",
+    text: `${metric!.label}${scopeText()}: ${fmtNumber(value, unit)}.${audience}`,
+    value,
+    unit,
+    citations: [...cites.values()],
+    confidence: 0.9,
+  };
+}

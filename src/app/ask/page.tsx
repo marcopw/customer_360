@@ -1,0 +1,29 @@
+import type { Metadata } from "next";
+import { AgentChat } from "@/components/agent-chat";
+import { Badge, PageHeader } from "@/components/ui";
+
+export const metadata: Metadata = { title: "Ask the agent" };
+
+const SUGGESTIONS = [
+  { group: "Business questions", questions: ["Show revenue by region", "Which city has the most revenue?", "What is the average CSAT of Champion customers?", "How many customers bought tents?"] },
+  { group: "Synonyms and definitions", questions: ["How many VIP customers do we have?", "How many dormant customers are there?", "Who are our best customers?"] },
+  { group: "Governance", questions: ["What is the email address of K-00042?", "Build an email audience of lapsed customers in London", "List the phone numbers of lapsed customers"] },
+  { group: "Knowing what it doesn't know", questions: ["What is our Net Promoter Score?", "How many customers have shopped with us in the last year?"] },
+];
+
+export default function AskPage() {
+  return (
+    <div>
+      <PageHeader
+        eyebrow="Grounded AI"
+        title="An agent that shows its working"
+        lead="Questions are linked to ontology elements, turned into a plan, validated, run against governed golden profiles and checked against policy. The default engine is a deterministic ontology parser that needs no API key. Add a key and Claude plans through the very same tool and policies, so the ontology governs both."
+      >
+        <Badge tone="brand">Cites its sources</Badge>
+        <Badge tone="warn">Policy-enforced</Badge>
+      </PageHeader>
+      <AgentChat suggestions={SUGGESTIONS} />
+      <p className="mt-4 text-[12.5px] text-faint">Try switching the ontology to v1 in the top bar and asking the same question, or switch your role to Data steward and ask for an email address.</p>
+    </div>
+  );
+}

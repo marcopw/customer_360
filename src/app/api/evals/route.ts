@@ -1,0 +1,18 @@
+import { NextResponse } from "next/server";
+import { runEvals } from "@/lib/evals/runner";
+import { validateOntology } from "@/lib/ontology/utils";
+import { getGolden, getRows } from "@/lib/server/artifacts";
+import { parseOntology, parseRole } from "@/lib/server/governance";
+
+export const runtime = "nodejs";
+
+export async function POST(req: Request) {
+  try {
+    const body = await req.json();
+    const ontology = parseOntology(body.ontology);
+    const run = runEvals(getGolden(), ontology, getRows(), parseRole(body.role));
+    return NextResponse.json({ run, issues: validateOntology(ontology) });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : "Unexpected error" }, { status: 400 });
+  }
+}

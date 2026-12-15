@@ -1,0 +1,44 @@
+/**
+ * Build-time pipeline. Writes versioned JSON artifacts to data/artifacts, which the app
+ * reads server-side. Runs in a few seconds and is fully deterministic for a given seed.
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { runPipeline } from "../src/lib/pipeline";
+import { buildGoldenSet } from "../src/lib/evals/golden";
+import { runEvals } from "../src/lib/evals/runner";
+import { SHIPPED_VERSIONS } from "../src/lib/ontology/versions";
+import type { DataRow } from "../src/lib/agent/types";
+
+const out = path.resolve("data/artifacts");
+mkdirSync(out, { recursive: true });
+
+const t0 = Date.now();
+const r = runPipeline();
+const golden = buildGoldenSet(r.lite);
+const evalRuns = SHIPPED_VERSIONS.map((o) => runEvals(golden, o, r.lite as unknown as DataRow[]));
+
+const write = (name: string, data: unknown) => {
+  const file = path.join(out, `${name}.json`);
+  writeFileSync(file, JSON.stringify(data));
+  return `${name}.json ${(JSON.stringify(data).length / 1024).toFixed(0)} KB`;
+};
+
+const files = [
+  write("meta", r.meta),
+  write("quality", r.quality),
+  write("monitor", r.monitor),
+  write("linkage", r.linkage),
+  write("profiles", r.profiles),
+  write("lite", r.lite),
+  write("impact", r.impact),
+  write("samples", r.samples),
+  write("golden", golden),
+  write("evals", evalRuns),
+];
+
+console.log(`Pipeline finished in ${Date.now() - t0} ms`);
+for (const f of files) console.log("  " + f);
+console.log(`Linkage F1 ${r.linkage.metrics.f1.toFixed(3)} (precision ${r.linkage.metrics.precision.toFixed(3)}, recall ${r.linkage.metrics.recall.toFixed(3)})`);
+console.log(`Golden profiles ${r.profiles.length} from ${r.linkage.records.length} identity records (${r.meta.truePersons} real people)`);
+for (const e of evalRuns) console.log(`Eval ${e.ontologyLabel}: ${e.passed}/${e.total} (${(e.score * 100).toFixed(0)}%)`);

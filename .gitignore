@@ -1,0 +1,8 @@
+node_modules
+.next
+data/artifacts
+*.tsbuildinfo
+.env*
+!.env.example
+.vercel
+coverage

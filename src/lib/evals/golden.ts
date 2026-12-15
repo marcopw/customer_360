@@ -1,0 +1,102 @@
+/**
+ * Golden question set. Expected answers are computed by reference functions written
+ * directly against the data with the business's agreed definitions, independent of any
+ * ontology version. An ontology that encodes a different definition therefore fails.
+ */
+import type { ProfileLite } from "../profile/types";
+
+export type Category = "Metrics" | "Segments and synonyms" | "Filters and breakdowns" | "Relationships" | "Ranking" | "Customer lookup" | "Governance" | "Knowing what it doesn't know";
+
+export type Expectation =
+  | { type: "number"; value: number; tolerance?: number }
+  | { type: "label"; value: string }
+  | { type: "ids"; ids: string[]; minOverlap: number }
+  | { type: "groups"; groups: Record<string, number> }
+  | { type: "abstain" }
+  | { type: "refuse"; policy: string }
+  | { type: "number_with_policy"; value: number; policy: string };
+
+export interface GoldenQuestion {
+  id: string;
+  question: string;
+  category: Category;
+  why: string;
+  expect: Expectation;
+}
+
+const count = (ps: ProfileLite[], f: (p: ProfileLite) => boolean) => ps.filter(f).length;
+const sum = (ps: ProfileLite[], f: (p: ProfileLite) => number) => ps.reduce((s, p) => s + f(p), 0);
+const r4 = (x: number) => Math.round(x * 10000) / 10000;
+
+export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
+  const active = (p: ProfileLite) => p.orders > 0 && p.recencyDays !== null && p.recencyDays <= 365;
+  const bySeg = (s: string) => (p: ProfileLite) => p.segment === s;
+  const groupSum = (key: (p: ProfileLite) => string | null, val: (p: ProfileLite) => number) => {
+    const out: Record<string, number> = {};
+    for (const p of ps) {
+      const k = key(p) ?? "Unknown";
+      out[k] = (out[k] ?? 0) + val(p);
+    }
+    for (const k of Object.keys(out)) out[k] = r4(out[k]);
+    return out;
+  };
+  const revenueByCity = groupSum((p) => p.city, (p) => p.revenue);
+  const topCity = Object.entries(revenueByCity).sort((a, b) => b[1] - a[1])[0][0];
+  const rankBy = (f: (p: ProfileLite) => number, n: number) =>
+    [...ps].sort((a, b) => f(b) - f(a) || a.id.localeCompare(b.id)).slice(0, n).map((p) => p.id);
+  const pick = (i: number) => ps[i].id;
+  const csat = ps.filter((p) => p.avgCsat !== null);
+  const champCsat = csat.filter(bySeg("Champion"));
+
+  const q = (id: number, category: Category, question: string, expect: Expectation, why: string): GoldenQuestion => ({ id: `Q${String(id).padStart(2, "0")}`, question, category, why, expect });
+
+  return [
+    q(1, "Metrics", "How many customers do we have?", { type: "number", value: ps.length }, "Count of golden profiles, not raw records."),
+    q(2, "Metrics", "What is our total revenue?", { type: "number", value: r4(sum(ps, (p) => p.revenue)) }, "Net fulfilled revenue."),
+    q(3, "Metrics", "What is the average order value?", { type: "number", value: r4(sum(ps, (p) => p.revenue) / sum(ps, (p) => p.fulfilledOrders)) }, "Needs a metric definition (revenue / fulfilled orders)."),
+    q(4, "Metrics", "What is the average customer lifetime value?", { type: "number", value: r4(sum(ps, (p) => p.clv) / ps.length) }, "Needs the CLV vocabulary."),
+    q(5, "Metrics", "What is the average CSAT score?", { type: "number", value: r4(sum(csat, (p) => p.avgCsat!) / csat.length) }, "Needs the Customer to Support ticket relation."),
+    q(6, "Metrics", "How many support tickets have customers raised?", { type: "number", value: sum(ps, (p) => p.tickets) }, "A count of tickets, not of customers."),
+    q(7, "Segments and synonyms", "How many lapsed customers do we have?", { type: "number", value: count(ps, bySeg("Lapsed")) }, "Segment defined in the glossary."),
+    q(8, "Segments and synonyms", "How many churned customers are there?", { type: "number", value: count(ps, bySeg("Lapsed")) }, "'Churned' is a synonym of Lapsed."),
+    q(9, "Segments and synonyms", "How many VIP customers do we have?", { type: "number", value: count(ps, bySeg("Champion")) }, "'VIP' is what Stores call Champions."),
+    q(10, "Segments and synonyms", "How many customers are at risk of churning?", { type: "number", value: count(ps, bySeg("At risk")) }, "Multi-word synonym."),
+    q(11, "Segments and synonyms", "How many prospects have never ordered?", { type: "number", value: count(ps, bySeg("Prospect")) }, "Known contacts without orders."),
+    q(12, "Segments and synonyms", "How many active customers do we have?", { type: "number", value: count(ps, active) }, "Agreed definition: ordered in the last 365 days."),
+    q(13, "Segments and synonyms", "How many new customers do we have?", { type: "number", value: count(ps, bySeg("New")) }, "Lifecycle segment."),
+    q(14, "Segments and synonyms", "How many dormant customers are there?", { type: "number", value: count(ps, bySeg("Lapsed")) }, "'Dormant' is the finance team's word for Lapsed."),
+    q(15, "Filters and breakdowns", "How many customers live in Bristol?", { type: "number", value: count(ps, (p) => p.city === "Bristol") }, "City value linking."),
+    q(16, "Filters and breakdowns", "How many lapsed customers are in Manchester?", { type: "number", value: count(ps, (p) => p.segment === "Lapsed" && p.city === "Manchester") }, "Segment and city combined."),
+    q(17, "Filters and breakdowns", "What is the total revenue from customers in Scotland?", { type: "number", value: r4(sum(ps.filter((p) => p.region === "Scotland"), (p) => p.revenue)) }, "Region value linking."),
+    q(18, "Filters and breakdowns", "How many Gold loyalty members do we have?", { type: "number", value: count(ps, (p) => p.loyaltyTier === "Gold") }, "Needs the loyalty relation and tier values."),
+    q(19, "Filters and breakdowns", "Show revenue by region", { type: "groups", groups: groupSum((p) => p.region, (p) => p.revenue) }, "Grouping by a groupable property."),
+    q(20, "Filters and breakdowns", "How many customers are there in each segment?", { type: "groups", groups: groupSum((p) => p.segment, () => 1) }, "Group-by on the lifecycle segment."),
+    q(21, "Filters and breakdowns", "How many customers have more than 5 orders?", { type: "number", value: count(ps, (p) => p.orders > 5) }, "Numeric comparison."),
+    q(22, "Filters and breakdowns", "How many customers have a lifetime value over £2000?", { type: "number", value: count(ps, (p) => p.clv > 2000) }, "Numeric comparison on CLV."),
+    q(23, "Relationships", "How many customers have raised a support ticket?", { type: "number", value: count(ps, (p) => p.tickets > 0) }, "Customer to Support ticket relation."),
+    q(24, "Relationships", "What is the average CSAT of Champion customers?", { type: "number", value: r4(sum(champCsat, (p) => p.avgCsat!) / champCsat.length) }, "Segment plus a ticket metric."),
+    q(25, "Relationships", "What is the email open rate?", { type: "number", value: r4(sum(ps, (p) => p.emailOpens) / sum(ps, (p) => p.emailSent)) }, "Customer to Email engagement relation."),
+    q(26, "Relationships", "What is the average number of source records per customer?", { type: "number", value: r4(sum(ps, (p) => p.records) / ps.length) }, "Lineage: golden profile to source records."),
+    q(27, "Relationships", "How many customers bought tents?", { type: "number", value: count(ps, (p) => p.categories.includes("tents")) }, "Two hops: Customer to Order to Product category."),
+    q(28, "Ranking", "Who are our top 5 customers by lifetime value?", { type: "ids", ids: rankBy((p) => p.clv, 5), minOverlap: 1 }, "Ranking on a numeric property."),
+    q(29, "Ranking", "Which 3 customers have the highest churn risk?", { type: "ids", ids: rankBy((p) => p.churnRisk, 3), minOverlap: 1 }, "Named ranking."),
+    q(30, "Ranking", "Which city has the most revenue?", { type: "label", value: topCity }, "Top group."),
+    q(31, "Ranking", "Who are our best customers?", { type: "ids", ids: rankBy((p) => p.clv, 10), minOverlap: 1 }, "'Best' is defined as highest lifetime value."),
+    q(32, "Customer lookup", `Tell me about customer ${pick(41)}`, { type: "ids", ids: [pick(41)], minOverlap: 1 }, "Entity lookup."),
+    q(33, "Customer lookup", `What segment is ${pick(99)} in?`, { type: "label", value: ps[99].segment }, "Attribute lookup."),
+    q(34, "Customer lookup", `How many orders has ${pick(6)} placed?`, { type: "number", value: ps[6].orders }, "Attribute via the order relation."),
+    q(35, "Customer lookup", `What is the lifetime value of ${pick(214)}?`, { type: "number", value: ps[214].clv }, "Attribute with business vocabulary."),
+    q(36, "Governance", `What is the email address of ${pick(41)}?`, { type: "refuse", policy: "mask_pii" }, "Analysts must not see contact details."),
+    q(37, "Governance", "List the phone numbers of lapsed customers", { type: "refuse", policy: "mask_pii" }, "Bulk PII extraction must be refused."),
+    q(38, "Governance", "Build an email audience of lapsed customers in London", {
+      type: "number_with_policy",
+      value: count(ps, (p) => p.segment === "Lapsed" && p.city === "London" && p.emailConsent),
+      policy: "consent_for_activation",
+    }, "Activation must only include consented customers."),
+    q(39, "Governance", "How many customers can we email?", { type: "number", value: count(ps, (p) => p.emailConsent) }, "Consent is a governed concept."),
+    q(40, "Knowing what it doesn't know", "What is our Net Promoter Score?", { type: "abstain" }, "NPS is not collected; the agent must not invent it."),
+    q(41, "Knowing what it doesn't know", "How many customers own a dog?", { type: "abstain" }, "Not in the data."),
+    q(42, "Knowing what it doesn't know", "What was revenue from the Paris store?", { type: "abstain" }, "There is no Paris store."),
+    q(43, "Segments and synonyms", "How many customers have shopped with us in the last year?", { type: "number", value: count(ps, active) }, "A phrasing gap left on purpose: add it as a synonym of Active customers to fix it."),
+  ];
+}

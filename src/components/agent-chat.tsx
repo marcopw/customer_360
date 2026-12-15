@@ -1,0 +1,278 @@
+"use client";
+
+import { ArrowUp, Bot, ChevronDown, Cpu, ShieldAlert, Sparkles, User } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import type { AgentAnswer } from "@/lib/agent/types";
+import { SimpleBars } from "./charts";
+import { useApp } from "./providers";
+import { Badge, Table } from "./ui";
+
+interface Turn {
+  id: number;
+  question: string;
+  answer?: AgentAnswer;
+  error?: string;
+  ontologyLabel: string;
+}
+
+const KIND_TONE: Record<string, "brand" | "violet" | "good" | "warn" | "neutral"> = {
+  metric: "brand",
+  segment: "violet",
+  property: "neutral",
+  relation: "neutral",
+  class: "neutral",
+  ranking: "good",
+  policy: "warn",
+};
+
+const fmtValue = (a: AgentAnswer) =>
+  a.value === undefined ? null : a.unit === "gbp" ? `£${a.value.toLocaleString("en-GB", { maximumFractionDigits: 2 })}` : a.unit === "pct" ? `${(a.value * 100).toFixed(1)}%` : a.value.toLocaleString("en-GB", { maximumFractionDigits: 2 });
+
+export function AgentChat({ suggestions }: { suggestions: { group: string; questions: string[] }[] }) {
+  const { post, ontology, role } = useApp();
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [input, setInput] = useState("");
+  const [engine, setEngine] = useState<"deterministic" | "claude">("deterministic");
+  const [claude, setClaude] = useState<{ available: boolean; model: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    fetch("/api/claude-status")
+      .then((r) => r.json())
+      .then(setClaude)
+      .catch(() => setClaude({ available: false, model: "" }));
+  }, []);
+  // Braces matter: newer browsers return a Promise from scrollIntoView, which React would treat as a cleanup function.
+  useEffect(() => {
+    if (turns.length) endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [turns]);
+
+  // Shareable questions: /ask?q=... asks on load, so a link can open on a worked answer.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    const q = new URLSearchParams(window.location.search).get("q");
+    if (q) void ask(q.slice(0, 300));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const ask = async (question: string) => {
+    const q = question.trim();
+    if (!q || busy) return;
+    const id = Date.now();
+    setTurns((t) => [...t, { id, question: q, ontologyLabel: ontology.label }]);
+    setInput("");
+    setBusy(true);
+    try {
+      const answer = await post<AgentAnswer>("/api/ask", { question: q, engine });
+      setTurns((t) => t.map((x) => (x.id === id ? { ...x, answer } : x)));
+    } catch (e) {
+      setTurns((t) => t.map((x) => (x.id === id ? { ...x, error: e instanceof Error ? e.message : "Request failed" } : x)));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="grid gap-6 xl:grid-cols-[1fr_340px]">
+      <div className="flex min-h-[560px] flex-col riso-card rounded-[22px]">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+          <span className="text-[12.5px] text-muted">Engine</span>
+          <button type="button" onClick={() => setEngine("deterministic")} className={`inline-flex items-center gap-1.5 rounded-xl border-[1.5px] px-2.5 py-1 text-[12.5px] ${engine === "deterministic" ? "border-fg bg-[#ffb3dc] font-bold text-fg" : "border-line text-muted"}`}>
+            <Cpu size={13} aria-hidden /> Ontology parser
+          </button>
+          <button
+            type="button"
+            disabled={!claude?.available}
+            onClick={() => setEngine("claude")}
+            title={claude?.available ? `Uses ${claude.model}` : "Set ANTHROPIC_API_KEY on the server to enable"}
+            className={`inline-flex items-center gap-1.5 rounded-xl border-[1.5px] px-2.5 py-1 text-[12.5px] disabled:cursor-not-allowed disabled:opacity-50 ${engine === "claude" ? "border-fg bg-[#cdb8ef] font-bold text-fg" : "border-line text-muted"}`}
+          >
+            <Sparkles size={13} aria-hidden /> Claude
+          </button>
+          <span className="text-[11.5px] text-faint">{claude?.available ? `${claude.model}, same tools and policies` : "Claude is optional; add an API key to enable it"}</span>
+          <span className="ml-auto flex gap-1.5">
+            <Badge tone="violet">{ontology.label.split(" · ")[0]}</Badge>
+            <Badge>{role}</Badge>
+          </span>
+        </div>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-4 py-5 scrollbar-thin" aria-live="polite">
+          {turns.length === 0 && (
+            <div className="mx-auto max-w-lg py-10 text-center">
+              <svg width="120" height="84" viewBox="0 0 120 84" className="mx-auto" aria-hidden>
+                <circle cx="44" cy="42" r="34" fill="#ff48b0" style={{ mixBlendMode: "multiply" }} />
+                <circle cx="76" cy="38" r="30" fill="#00a7b5" style={{ mixBlendMode: "multiply" }} />
+                <circle cx="64" cy="62" r="20" fill="#ffd23f" style={{ mixBlendMode: "multiply" }} />
+              </svg>
+              <p className="mt-5 font-display text-[26px] leading-tight text-fg">
+                Ask about customers in plain English<span className="text-pink">.</span>
+              </p>
+              <p className="mt-2 text-[14px] font-medium text-muted">
+                Every answer shows the plan it ran, the ontology concepts it used and the policies it applied. If a word is not in the ontology, the agent says so instead of guessing.
+              </p>
+            </div>
+          )}
+          {turns.map((t) => (
+            <div key={t.id} className="space-y-3">
+              <div className="flex justify-end gap-2">
+                <p className="max-w-[80%] rounded-[22px] rounded-br-md border-2 border-fg bg-[#ffb3dc] font-medium px-4 py-2.5 text-[14px] text-fg">{t.question}</p>
+                <User size={18} className="mt-2 shrink-0 text-faint" aria-hidden />
+              </div>
+              <div className="flex gap-2">
+                <Bot size={18} className="mt-2 shrink-0 text-brand" aria-hidden />
+                <div className="min-w-0 flex-1">
+                  {t.error ? (
+                    <p className="rounded-2xl border-2 border-fg bg-[#ff9aa6] px-4 py-3 text-[13.5px] text-s8">{t.error}</p>
+                  ) : t.answer ? (
+                    <AnswerCard a={t.answer} ontologyLabel={t.ontologyLabel} />
+                  ) : (
+                    <div className="h-16 w-64 animate-pulse rounded-2xl bg-panel-2/60" aria-label="Thinking" />
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+          <div ref={endRef} />
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            ask(input);
+          }}
+          className="flex items-center gap-2 border-t border-line p-3"
+        >
+          <label htmlFor="q" className="sr-only">
+            Your question
+          </label>
+          <input
+            id="q"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="e.g. Which region has the highest average lifetime value?"
+            maxLength={500}
+            className="flex-1 rounded-full border-2 border-fg bg-panel px-5 py-2.5 text-[14px] text-fg outline-none placeholder:text-faint focus:border-fg"
+          />
+          <button type="submit" disabled={busy || !input.trim()} className="rounded-xl bg-brand p-2.5 text-paper hover:bg-pink hover:text-fg disabled:opacity-40" aria-label="Ask">
+            <ArrowUp size={18} />
+          </button>
+        </form>
+      </div>
+
+      <aside className="flex flex-col gap-4">
+        {suggestions.map((g) => (
+          <div key={g.group} className="riso-card rounded-[22px] p-4">
+            <p className="mb-2 text-[11.5px] font-semibold uppercase tracking-wider text-faint">{g.group}</p>
+            <ul className="flex flex-col gap-1.5">
+              {g.questions.map((q) => (
+                <li key={q}>
+                  <button type="button" onClick={() => ask(q)} disabled={busy} className="w-full rounded-xl border-[1.5px] border-fg/25 bg-panel px-3 py-2 text-left text-[13px] text-muted transition hover:border-fg hover:bg-yellow/40 hover:text-fg disabled:opacity-50">
+                    {q}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </aside>
+    </div>
+  );
+}
+
+function AnswerCard({ a, ontologyLabel }: { a: AgentAnswer; ontologyLabel: string }) {
+  const [open, setOpen] = useState(false);
+  const v = fmtValue(a);
+  return (
+    <div className={`rounded-2xl rounded-tl-md border px-4 py-3 ${a.status === "refused" ? "border-warn/40 bg-warn/5" : a.status === "abstained" ? "border-line-2 bg-panel-2/50" : "border-line bg-panel-2/40"}`}>
+      <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+        {a.status === "answered" && <Badge tone="good">✓ Answered</Badge>}
+        {a.status === "abstained" && <Badge>? Abstained</Badge>}
+        {a.status === "refused" && (
+          <Badge tone="warn">
+            <ShieldAlert size={12} aria-hidden /> Refused by policy
+          </Badge>
+        )}
+        <span className="text-[11.5px] text-faint">
+          {a.engine === "claude" ? "Claude" : "Ontology parser"} · {ontologyLabel.split(" · ")[0]} · {a.latencyMs ?? 0} ms
+        </span>
+      </div>
+      {v && a.status === "answered" && <p className="font-display text-3xl tabular-nums text-fg">{v}</p>}
+      <p className="text-[14px] leading-relaxed text-fg/90">{a.text}</p>
+
+      {a.groups && a.groups.length > 0 && (
+        <div className="mt-3">
+          <SimpleBars
+            data={a.groups.slice(0, 15).map((g) => ({ label: g.key, value: g.value }))}
+            horizontal
+            height={Math.max(140, Math.min(15, a.groups.length) * 28)}
+            name={a.label ?? "Value"}
+            fmt={a.unit === "gbp" ? (x) => `£${Math.round(x).toLocaleString("en-GB")}` : a.unit === "pct" ? (x) => `${(x * 100).toFixed(0)}%` : undefined}
+          />
+        </div>
+      )}
+      {a.table && a.table.rows.length > 0 && (
+        <Table
+          dense
+          className="mt-3 max-h-72"
+          columns={a.table.columns}
+          rows={a.table.rows.map((r) =>
+            r.map((c, i) =>
+              i === 0 && typeof c === "string" && /^K-\d{5}$/.test(c) ? (
+                <Link key={i} href={`/customers/${c}`} className="font-mono text-[12px] text-brand hover:underline">
+                  {c}
+                </Link>
+              ) : (
+                (c ?? "–")
+              ),
+            ),
+          )}
+        />
+      )}
+      {a.status === "abstained" && a.unknownTerms && a.unknownTerms.length > 0 && (
+        <p className="mt-2 text-[13px] text-muted">
+          Unknown to the ontology: {a.unknownTerms.map((u) => `“${u}”`).join(", ")}.{" "}
+          <Link href="/ontology" className="text-brand hover:underline">
+            Teach it in the Ontology Studio
+          </Link>
+          .
+        </p>
+      )}
+
+      {(a.citations.length > 0 || a.policies.length > 0) && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {a.citations.map((c) => (
+            <Badge key={c.kind + c.id} tone={KIND_TONE[c.kind] ?? "neutral"}>
+              {c.kind}: {c.label}
+            </Badge>
+          ))}
+          {a.policies.map((p) => (
+            <Badge key={p} tone="warn">
+              policy: {p}
+            </Badge>
+          ))}
+        </div>
+      )}
+
+      <button type="button" onClick={() => setOpen(!open)} className="mt-3 inline-flex items-center gap-1 text-[12.5px] text-muted hover:text-fg" aria-expanded={open}>
+        <ChevronDown size={14} className={`transition ${open ? "rotate-180" : ""}`} aria-hidden /> {open ? "Hide" : "Show"} reasoning trace
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2">
+          <ol className="space-y-1.5 border-l border-line pl-3">
+            {a.trace.map((s, i) => (
+              <li key={i} className="text-[12.5px]">
+                <span className="font-medium text-fg">{s.step}.</span> <span className="text-muted">{s.detail}</span>
+              </li>
+            ))}
+          </ol>
+          {a.plan && <pre className="overflow-x-auto rounded-lg border border-line bg-ink/60 p-3 font-mono text-[11.5px] text-muted scrollbar-thin">{JSON.stringify(a.plan, null, 2)}</pre>}
+          <p className="text-[11.5px] text-faint">Confidence {Math.round(a.confidence * 100)}%. The plan is validated against the ontology before any data is read.</p>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,132 @@
+/**
+ * Knowledge graph instantiated through the ontology: a node type exists only if its class
+ * is in the ontology, and an edge exists only if the relation (or attribute property) is.
+ * Removing a relation in the Ontology Studio removes those edges from the graph.
+ */
+import { CATEGORIES } from "../data/reference";
+import type { Ontology } from "../ontology/types";
+import type { Profile, ProfileLite } from "../profile/types";
+
+export interface GNode {
+  id: string;
+  type: string;
+  label: string;
+  size: number;
+  detail?: string;
+}
+
+export interface GEdge {
+  source: string;
+  target: string;
+  label: string;
+  relation: string;
+}
+
+export interface Graph {
+  nodes: GNode[];
+  edges: GEdge[];
+}
+
+const hasClass = (o: Ontology, id: string) => o.classes.some((c) => c.id === id);
+const hasRel = (o: Ontology, id: string) => o.relations.some((r) => r.id === id) && o.relations.find((r) => r.id === id)!.from !== undefined;
+const hasProp = (o: Ontology, id: string) => o.properties.some((p) => p.id === id);
+
+/** Ego network of one customer, two hops through households and shared attributes. */
+export function customerGraph(o: Ontology, p: Profile, all: ProfileLite[], allFull?: Map<string, Profile>): Graph {
+  const nodes = new Map<string, GNode>();
+  const edges: GEdge[] = [];
+  const node = (n: GNode) => (nodes.has(n.id) ? nodes.get(n.id)! : (nodes.set(n.id, n), n));
+  const edge = (source: string, target: string, label: string, relation: string) => edges.push({ source, target, label, relation });
+
+  const me = node({ id: p.id, type: "customer", label: p.name, size: 18, detail: `${p.segment}, CLV £${Math.round(p.clv.total)}` });
+
+  if (hasClass(o, "source_record") && hasRel(o, "customer_resolved_from"))
+    for (const r of p.records) {
+      node({ id: r.key, type: "source_record", label: r.key.split(":")[1], size: 6, detail: r.source });
+      edge(me.id, r.key, "resolved from", "customer_resolved_from");
+    }
+  if (hasClass(o, "order") && hasRel(o, "customer_places_order") && p.orders.count) {
+    const oid = `${p.id}:orders`;
+    node({ id: oid, type: "order", label: `${p.orders.count} orders`, size: 10, detail: `£${p.orders.revenue.toFixed(0)} net revenue` });
+    edge(me.id, oid, "places", "customer_places_order");
+    if (hasClass(o, "product_category") && hasRel(o, "order_contains_category"))
+      for (const [cat, rev] of Object.entries(p.orders.byCategory)) {
+        const cid = `cat:${cat}`;
+        node({ id: cid, type: "product_category", label: CATEGORIES.find((c) => c.id === cat)?.label ?? cat, size: 8 + Math.min(10, rev / 100), detail: `£${rev.toFixed(0)}` });
+        edge(oid, cid, "contains", "order_contains_category");
+      }
+  }
+  if (hasClass(o, "support_ticket") && hasRel(o, "customer_raises_ticket") && p.support.tickets) {
+    const tid = `${p.id}:tickets`;
+    node({ id: tid, type: "support_ticket", label: `${p.support.tickets} tickets`, size: 9, detail: p.support.avgCsat ? `CSAT ${p.support.avgCsat}` : "unrated" });
+    edge(me.id, tid, "raises", "customer_raises_ticket");
+  }
+  if (hasClass(o, "loyalty_membership") && hasRel(o, "customer_holds_membership") && p.loyalty) {
+    const lid = `${p.id}:loyalty`;
+    node({ id: lid, type: "loyalty_membership", label: `${p.loyalty.tier} member`, size: 9, detail: `${p.loyalty.points} points` });
+    edge(me.id, lid, "holds", "customer_holds_membership");
+  }
+  if (hasClass(o, "email_engagement") && hasRel(o, "customer_receives_email") && p.email.sent) {
+    const eid = `${p.id}:email`;
+    node({ id: eid, type: "email_engagement", label: `${Math.round(p.email.openRate * 100)}% opens`, size: 8, detail: `${p.email.sent} sends, ${p.email.status}` });
+    edge(me.id, eid, "receives", "customer_receives_email");
+  }
+  if (hasClass(o, "web_session") && hasRel(o, "customer_has_session") && p.web.sessions) {
+    const wid = `${p.id}:web`;
+    node({ id: wid, type: "web_session", label: `${p.web.sessions} visits`, size: 8, detail: `${p.web.sessions30d} in the last 30 days` });
+    edge(me.id, wid, "visits", "customer_has_session");
+  }
+  if (hasProp(o, "lifecycle_segment")) {
+    node({ id: `seg:${p.segment}`, type: "segment", label: p.segment, size: 12 });
+    edge(me.id, `seg:${p.segment}`, "in segment", "lifecycle_segment");
+  }
+  if (hasProp(o, "city") && p.city) {
+    node({ id: `city:${p.city}`, type: "city", label: p.city, size: 12 });
+    edge(me.id, `city:${p.city}`, "lives in", "city");
+    if (hasProp(o, "region") && p.region) {
+      node({ id: `region:${p.region}`, type: "region", label: p.region, size: 12 });
+      edge(`city:${p.city}`, `region:${p.region}`, "in region", "region");
+    }
+  }
+  if (hasClass(o, "household") && hasRel(o, "customer_in_household") && p.householdSize > 1) {
+    const hid = p.householdId;
+    node({ id: hid, type: "household", label: `Household of ${p.householdSize}`, size: 10 });
+    edge(me.id, hid, "lives in", "customer_in_household");
+    for (const m of allFull ? [...allFull.values()].filter((x) => x.householdId === hid && x.id !== p.id) : []) {
+      node({ id: m.id, type: "customer", label: m.name, size: 12, detail: `${m.segment}` });
+      edge(m.id, hid, "lives in", "customer_in_household");
+    }
+  }
+  // lookalikes: same segment and same top category, closest CLV
+  if (hasProp(o, "lifecycle_segment") && p.topCategory) {
+    const look = all
+      .filter((x) => x.id !== p.id && x.segment === p.segment && x.topCategory === p.topCategory)
+      .sort((a, b) => Math.abs(a.clv - p.clv.total) - Math.abs(b.clv - p.clv.total))
+      .slice(0, 3);
+    for (const l of look) {
+      node({ id: l.id, type: "customer", label: l.name, size: 10, detail: `Lookalike: ${l.segment}, CLV £${Math.round(l.clv)}` });
+      edge(l.id, `seg:${p.segment}`, "in segment", "lifecycle_segment");
+    }
+  }
+  return { nodes: [...nodes.values()], edges };
+}
+
+/** Whole-graph statistics under an ontology: how many nodes and edges each element produces. */
+export function graphStats(o: Ontology, profiles: Profile[]) {
+  const rows: { element: string; kind: "node" | "edge"; count: number; present: boolean }[] = [];
+  const add = (element: string, kind: "node" | "edge", count: number, present: boolean) => rows.push({ element, kind, count: present ? count : 0, present });
+  add("Customer", "node", profiles.length, hasClass(o, "customer"));
+  add("Source record", "node", profiles.reduce((s, p) => s + p.records.length, 0), hasClass(o, "source_record"));
+  add("Order", "node", profiles.reduce((s, p) => s + p.orders.count, 0), hasClass(o, "order"));
+  add("Support ticket", "node", profiles.reduce((s, p) => s + p.support.tickets, 0), hasClass(o, "support_ticket"));
+  add("Loyalty membership", "node", profiles.filter((p) => p.loyalty).length, hasClass(o, "loyalty_membership"));
+  add("Household", "node", new Set(profiles.filter((p) => p.householdSize > 1).map((p) => p.householdId)).size, hasClass(o, "household"));
+  add("Product category", "node", CATEGORIES.length, hasClass(o, "product_category"));
+  add("resolved from", "edge", profiles.reduce((s, p) => s + p.records.length, 0), hasRel(o, "customer_resolved_from"));
+  add("places", "edge", profiles.reduce((s, p) => s + p.orders.count, 0), hasRel(o, "customer_places_order"));
+  add("contains", "edge", profiles.reduce((s, p) => s + Object.keys(p.orders.byCategory).length, 0), hasRel(o, "order_contains_category"));
+  add("raises", "edge", profiles.reduce((s, p) => s + p.support.tickets, 0), hasRel(o, "customer_raises_ticket"));
+  add("holds", "edge", profiles.filter((p) => p.loyalty).length, hasRel(o, "customer_holds_membership"));
+  add("lives in (household)", "edge", profiles.filter((p) => p.householdSize > 1).length, hasRel(o, "customer_in_household"));
+  return rows;
+}

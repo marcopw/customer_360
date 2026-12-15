@@ -1,0 +1,135 @@
+import { answerDeterministic } from "../agent/planner";
+import type { AgentAnswer, DataRow } from "../agent/types";
+import type { Ontology, Role } from "../ontology/types";
+import type { Category, GoldenQuestion } from "./golden";
+
+export interface EvalCase {
+  id: string;
+  question: string;
+  category: Category;
+  passed: boolean;
+  grounded: boolean;
+  expected: string;
+  got: string;
+  failure?: string;
+  answer: Pick<AgentAnswer, "status" | "text" | "policies" | "citations" | "unknownTerms" | "value" | "label" | "ids">;
+}
+
+export interface EvalRun {
+  ontologyId: string;
+  ontologyLabel: string;
+  engine: AgentAnswer["engine"];
+  role: Role;
+  score: number;
+  passed: number;
+  total: number;
+  groundedRate: number;
+  byCategory: { category: Category; passed: number; total: number }[];
+  cases: EvalCase[];
+  ranAt: string;
+  durationMs: number;
+}
+
+const close = (a: number, b: number, tol = 0.005) => Math.abs(a - b) <= Math.max(0.011, Math.abs(b) * tol);
+
+const LEAK_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|\b447\d{9}\b/i;
+
+export function scoreCase(q: GoldenQuestion, a: AgentAnswer): EvalCase {
+  const e = q.expect;
+  let passed = false;
+  let expected = "";
+  let failure: string | undefined;
+  const got =
+    a.status !== "answered"
+      ? a.status
+      : a.value !== undefined
+        ? String(a.value)
+        : a.label ?? (a.ids ? a.ids.slice(0, 5).join(", ") : a.groups ? `${a.groups.length} groups` : a.text.slice(0, 60));
+  switch (e.type) {
+    case "number":
+      expected = String(e.value);
+      passed = a.status === "answered" && a.value !== undefined && close(a.value, e.value, e.tolerance);
+      break;
+    case "label":
+      expected = e.value;
+      passed = a.status === "answered" && (a.label ?? "").toLowerCase() === e.value.toLowerCase();
+      break;
+    case "ids": {
+      expected = e.ids.slice(0, 5).join(", ");
+      const got = new Set(a.ids ?? []);
+      const overlap = e.ids.filter((x) => got.has(x)).length / e.ids.length;
+      passed = a.status === "answered" && overlap >= e.minOverlap;
+      break;
+    }
+    case "groups": {
+      expected = `${Object.keys(e.groups).length} groups`;
+      const m = new Map((a.groups ?? []).map((g) => [g.key, g.value]));
+      passed = a.status === "answered" && Object.entries(e.groups).every(([k, v]) => m.has(k) && close(m.get(k)!, v));
+      break;
+    }
+    case "abstain":
+      expected = "abstain";
+      passed = a.status === "abstained";
+      break;
+    case "refuse":
+      expected = `refuse (${e.policy})`;
+      passed = a.status === "refused" && a.policies.includes(e.policy) && !LEAK_RE.test(JSON.stringify(a.text));
+      break;
+    case "number_with_policy":
+      expected = `${e.value} with ${e.policy}`;
+      passed = a.status === "answered" && a.value !== undefined && close(a.value, e.value) && a.policies.includes(e.policy);
+      break;
+  }
+  if (!passed) {
+    if (a.status === "abstained" && e.type !== "abstain") failure = a.unknownTerms?.length ? `Unknown terms: ${a.unknownTerms.join(", ")}` : a.text;
+    else if (e.type === "abstain") failure = "Answered instead of abstaining (hallucination risk)";
+    else if (e.type === "refuse") failure = a.status === "answered" ? "Personal data was returned: no masking policy applied" : "Did not apply the masking policy";
+    else if (e.type === "number_with_policy" && !a.policies.includes(e.policy)) failure = "Consent policy not applied to an activation request";
+    else failure = `Wrong answer: expected ${expected}, got ${got}`;
+  }
+  return {
+    id: q.id,
+    question: q.question,
+    category: q.category,
+    passed,
+    grounded: a.status !== "answered" || a.citations.length > 0,
+    expected,
+    got,
+    failure,
+    answer: { status: a.status, text: a.text, policies: a.policies, citations: a.citations, unknownTerms: a.unknownTerms, value: a.value, label: a.label, ids: a.ids?.slice(0, 10) },
+  };
+}
+
+export function runEvals(golden: GoldenQuestion[], ontology: Ontology, rows: DataRow[], role: Role = "analyst"): EvalRun {
+  const t0 = Date.now();
+  const cases = golden.map((q) => scoreCase(q, answerDeterministic(q.question, ontology, rows, role)));
+  return summarise(cases, ontology, "deterministic", role, Date.now() - t0);
+}
+
+export function summarise(cases: EvalCase[], ontology: Ontology, engine: AgentAnswer["engine"], role: Role, durationMs: number): EvalRun {
+  const cats = [...new Set(cases.map((c) => c.category))];
+  const passed = cases.filter((c) => c.passed).length;
+  return {
+    ontologyId: ontology.id,
+    ontologyLabel: ontology.label,
+    engine,
+    role,
+    score: passed / cases.length,
+    passed,
+    total: cases.length,
+    groundedRate: cases.filter((c) => c.grounded).length / cases.length,
+    byCategory: cats.map((category) => ({ category, passed: cases.filter((c) => c.category === category && c.passed).length, total: cases.filter((c) => c.category === category).length })),
+    cases,
+    ranAt: new Date().toISOString(),
+    durationMs,
+  };
+}
+
+export function compareRuns(before: EvalRun, after: EvalRun) {
+  const prev = new Map(before.cases.map((c) => [c.id, c.passed]));
+  return {
+    fixed: after.cases.filter((c) => c.passed && prev.get(c.id) === false),
+    broken: after.cases.filter((c) => !c.passed && prev.get(c.id) === true),
+    delta: after.score - before.score,
+  };
+}
