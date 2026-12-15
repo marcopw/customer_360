@@ -9,7 +9,7 @@ const archivo = Archivo_Black({ subsets: ["latin"], variable: "--font-archivo", 
 const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jbmono", display: "swap" });
 
 export const metadata: Metadata = {
-  title: { default: "Customer 360 Engine · Kestrel Outdoor", template: "%s · Customer 360 Engine" },
+  title: { default: "Customer 360 Engine · Kestrel Outdoor B.V.", template: "%s · Customer 360 Engine" },
   description:
     "An end-to-end, open-source customer data and AI system: data contracts, quality monitoring, probabilistic identity resolution, golden profiles, a governed ontology and an agent grounded in it, with evals.",
   openGraph: {

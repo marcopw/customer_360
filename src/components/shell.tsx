@@ -132,7 +132,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </header>
         <main className="mx-auto max-w-[1400px] px-4 py-8 md:px-8 md:py-10">{children}</main>
         <footer className="mx-auto max-w-[1400px] px-4 pb-10 text-[12px] font-medium text-muted md:px-8">
-          All data is synthetic and generated from a fixed seed. Kestrel Outdoor is a fictional company. MIT licensed.
+          All data is synthetic and generated from a fixed seed. Kestrel Outdoor B.V. is a fictional company. MIT licensed.
         </footer>
       </div>
     </div>
@@ -152,7 +152,7 @@ function Brand({ compact }: { compact?: boolean }) {
           <span className="block font-display text-[17px] text-fg">
             one customer<span className="text-pink">.</span>
           </span>
-          <span className="block text-[11.5px] font-medium text-muted">Customer 360 Engine · Kestrel Outdoor</span>
+          <span className="block text-[11.5px] font-medium text-muted">Customer 360 Engine · Kestrel Outdoor B.V.</span>
         </span>
       )}
     </Link>

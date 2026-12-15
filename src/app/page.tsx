@@ -35,7 +35,7 @@ export default function StoryPage() {
             <span className="text-pink">{num(impact.goldenProfiles)}</span> humans.
           </h1>
           <p className="mt-8 max-w-[560px] text-[20px] font-medium leading-snug text-fg">
-            Kestrel Outdoor runs six systems that each have their own idea of who the customer is. This app untangles them into one trusted profile per person, then grounds an AI
+            Kestrel Outdoor B.V., a fictional outdoor retailer with shops and a webshop in the Netherlands, Belgium and Germany, runs six systems that each have their own idea of who the customer is. This app untangles them into one trusted profile per person, then grounds an AI
             agent in a versioned ontology, so every answer is traceable, governed and measured.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
