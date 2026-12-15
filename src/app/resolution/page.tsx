@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Badge, Card, num, PageHeader, Stat, Table } from "@/components/ui";
-import { ResolutionExplorer } from "@/components/viz/resolution-explorer";
+import { MatchWorkbench } from "@/components/match-workbench";
 import { SweepChart } from "@/components/viz/sweep-chart";
 import { getLinkage } from "@/lib/server/artifacts";
 import { pct, fixed } from "@/lib/money";
@@ -29,9 +29,9 @@ export default function ResolutionPage() {
         <Stat label="People wrongly fused" value={l.metrics.overMerged} sub={`${off.overMerged} without guardrails`} tone="good" />
       </div>
 
-      <Card className="mt-6" title="Live threshold explorer" subtitle="Clustering re-runs in your browser on every move of the slider. The guardrail keys arrive pseudonymised, so no birth date or name reaches the page unless you are a steward.">
-        <ResolutionExplorer />
-      </Card>
+      <div className="mt-6">
+        <MatchWorkbench />
+      </div>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-2">
         <Card title="Precision and recall across thresholds" subtitle="Guardrails buy precision at almost no cost in recall. That is the difference between a household getting one catalogue and a mother receiving her son's order history.">
