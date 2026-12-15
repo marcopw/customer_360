@@ -3,6 +3,7 @@
  * is in the ontology, and an edge exists only if the relation (or attribute property) is.
  * Removing a relation in the Ontology Studio removes those edges from the graph.
  */
+import { eur } from "../money";
 import { CATEGORIES } from "../data/reference";
 import type { Ontology } from "../ontology/types";
 import type { Profile, ProfileLite } from "../profile/types";
@@ -38,7 +39,7 @@ export function customerGraph(o: Ontology, p: Profile, all: ProfileLite[], allFu
   const node = (n: GNode) => (nodes.has(n.id) ? nodes.get(n.id)! : (nodes.set(n.id, n), n));
   const edge = (source: string, target: string, label: string, relation: string) => edges.push({ source, target, label, relation });
 
-  const me = node({ id: p.id, type: "customer", label: p.name, size: 18, detail: `${p.segment}, CLV £${Math.round(p.clv.total)}` });
+  const me = node({ id: p.id, type: "customer", label: p.name, size: 18, detail: `${p.segment}, CLV ${eur(p.clv.total)}` });
 
   if (hasClass(o, "source_record") && hasRel(o, "customer_resolved_from"))
     for (const r of p.records) {
@@ -47,12 +48,12 @@ export function customerGraph(o: Ontology, p: Profile, all: ProfileLite[], allFu
     }
   if (hasClass(o, "order") && hasRel(o, "customer_places_order") && p.orders.count) {
     const oid = `${p.id}:orders`;
-    node({ id: oid, type: "order", label: `${p.orders.count} orders`, size: 10, detail: `£${p.orders.revenue.toFixed(0)} net revenue` });
+    node({ id: oid, type: "order", label: `${p.orders.count} orders`, size: 10, detail: `${eur(p.orders.revenue)} net revenue` });
     edge(me.id, oid, "places", "customer_places_order");
     if (hasClass(o, "product_category") && hasRel(o, "order_contains_category"))
       for (const [cat, rev] of Object.entries(p.orders.byCategory)) {
         const cid = `cat:${cat}`;
-        node({ id: cid, type: "product_category", label: CATEGORIES.find((c) => c.id === cat)?.label ?? cat, size: 8 + Math.min(10, rev / 100), detail: `£${rev.toFixed(0)}` });
+        node({ id: cid, type: "product_category", label: CATEGORIES.find((c) => c.id === cat)?.label ?? cat, size: 8 + Math.min(10, rev / 100), detail: eur(rev) });
         edge(oid, cid, "contains", "order_contains_category");
       }
   }
@@ -104,7 +105,7 @@ export function customerGraph(o: Ontology, p: Profile, all: ProfileLite[], allFu
       .sort((a, b) => Math.abs(a.clv - p.clv.total) - Math.abs(b.clv - p.clv.total))
       .slice(0, 3);
     for (const l of look) {
-      node({ id: l.id, type: "customer", label: l.name, size: 10, detail: `Lookalike: ${l.segment}, CLV £${Math.round(l.clv)}` });
+      node({ id: l.id, type: "customer", label: l.name, size: 10, detail: `Lookalike: ${l.segment}, CLV ${eur(l.clv)}` });
       edge(l.id, `seg:${p.segment}`, "in segment", "lifecycle_segment");
     }
   }

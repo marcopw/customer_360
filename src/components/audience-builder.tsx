@@ -9,11 +9,11 @@ import { NBA_RULES } from "@/lib/profile/nba-rules";
 import type { ProfileLite } from "@/lib/profile/types";
 import { SimpleBars } from "./charts";
 import { useApp } from "./providers";
-import { Badge, Card, gbp, num, Pill, Stat, Table } from "./ui";
+import { Badge, Card, eur, num, Pill, Stat, Table } from "./ui";
 
 type Channel = "email" | "paid_social" | "direct_mail";
 const CHANNELS: { id: Channel; label: string; note: string }[] = [
-  { id: "email", label: "Email", note: "Requires provable email consent (PECR)." },
+  { id: "email", label: "Email", note: "Requires provable email consent (GDPR and ePrivacy rules)." },
   { id: "paid_social", label: "Paid social", note: "Hashed-email customer match; legitimate interest with opt-out." },
   { id: "direct_mail", label: "Direct mail", note: "Needs a postcode; one piece per household." },
 ];
@@ -120,7 +120,7 @@ export function AudienceBuilder() {
     return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
   };
   const exportCsv = () => {
-    const header = ["customer_id", "segment", "region", "lifetime_value_gbp", "next_best_action_rule", "next_best_action"];
+    const header = ["customer_id", "segment", "region", "lifetime_value_eur", "next_best_action_rule", "next_best_action"];
     const lines = result.final.map((r) => [r.id, r.segment, r.region ?? "", Math.round(r.clv), r.nbaRule, r.nba].map(csvCell).join(","));
     const file = `audience-${channel}-${new Date().toISOString().slice(0, 10)}.csv`;
     const blob = new Blob([[header.join(","), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
@@ -178,7 +178,7 @@ export function AudienceBuilder() {
             </div>
           </fieldset>
           <label className="block">
-            <span className="mb-2 block text-[12px] font-semibold uppercase tracking-wider text-faint">Minimum lifetime value: {gbp(minClv)}</span>
+            <span className="mb-2 block text-[12px] font-semibold uppercase tracking-wider text-faint">Minimum lifetime value: {eur(minClv)}</span>
             <input type="range" min={0} max={3000} step={100} value={minClv} onChange={(e) => setMinClv(Number(e.target.value))} className="w-full accent-[#e5218f]" />
           </label>
           <fieldset>
@@ -202,7 +202,7 @@ export function AudienceBuilder() {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Stat label="Matching profiles" value={num(result.base.length)} sub={`${num(result.sourceRecords)} source records behind the eligible ones`} />
           <Stat label="Ready to activate" value={num(finalSize)} sub={channel === "email" ? `${num(result.removedConsent)} removed for consent` : channel === "direct_mail" ? `${num(result.householdsMerged)} household duplicates folded` : "with a matchable email"} tone="brand" />
-          <Stat label="Audience lifetime value" value={gbp(result.value)} sub="Sum of CLV across the eligible audience" />
+          <Stat label="Audience lifetime value" value={eur(result.value)} sub="Sum of CLV across the eligible audience" />
           <Stat label="Consent conflicts caught" value={num(result.conflicts)} sub="Opted in somewhere, opted out elsewhere" tone={result.conflicts ? "warn" : undefined} />
         </div>
 
@@ -278,7 +278,7 @@ export function AudienceBuilder() {
                     <span key="s">{r.segment}</span>,
                     <span key="r">{r.region ?? "Unknown"}</span>,
                     <span key="c" className="tabular-nums">
-                      {gbp(r.clv)}
+                      {eur(r.clv)}
                     </span>,
                     <span key="a" className="block min-w-[180px] text-muted">
                       <span className="mr-1 font-bold text-fg">{r.nbaRule}</span>

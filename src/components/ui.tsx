@@ -121,6 +121,4 @@ export function Meter({ value, tone = "brand" }: { value: number; tone?: "brand"
   );
 }
 
-export const pct = (x: number, d = 1) => `${(x * 100).toFixed(d)}%`;
-export const gbp = (x: number) => `£${Math.round(x).toLocaleString("en-GB")}`;
-export const num = (x: number) => x.toLocaleString("en-GB");
+export { eur, num, pct } from "@/lib/money";

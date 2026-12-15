@@ -5,11 +5,13 @@
  *      and no governance policies
  *  v3  curated and governed (corrected definitions, richer vocabulary, PII and consent policies)
  */
-import { CATEGORIES, CITIES } from "../data/reference";
+import { CATEGORIES, CITIES, COUNTRY_NAMES, PLACE_SYNONYMS } from "../data/reference";
 import type { OntClass, OntMetric, OntPolicy, OntProperty, OntRanking, OntRelation, OntSegment, Ontology } from "./types";
 
 const REGIONS = [...new Set(CITIES.map((c) => c.region))];
 const CITY_NAMES = CITIES.map((c) => c.city);
+const COUNTRIES = Object.values(COUNTRY_NAMES);
+const placeSynonyms = (names: string[]) => Object.fromEntries(names.filter((n) => PLACE_SYNONYMS[n]).map((n) => [n, PLACE_SYNONYMS[n]]));
 
 const classes: OntClass[] = [
   { id: "customer", label: "Customer", synonyms: ["customers", "clients", "shoppers", "people", "buyers"], description: "A real person, resolved from one or more source records into a golden profile.", owner: "Customer Data Platform team", sourceTables: ["golden_profiles"] },
@@ -31,30 +33,31 @@ const properties: OntProperty[] = [
   p({ id: "email_address", classId: "customer", label: "Email address", synonyms: ["email", "email address", "email addresses", "emails", "e-mail"], description: "Survived contact email.", binding: "email", datatype: "string", pii: "pii", filterable: false }),
   p({ id: "phone_number", classId: "customer", label: "Phone number", synonyms: ["phone", "phone number", "phone numbers", "mobile", "mobile number", "telephone"], description: "Survived mobile number in E.164.", binding: "phone", datatype: "string", pii: "pii", filterable: false }),
   p({ id: "postcode", classId: "customer", label: "Postcode", synonyms: ["postcode", "address", "addresses", "home address"], description: "Survived postcode.", binding: "postcode", datatype: "string", pii: "pii", filterable: false }),
-  p({ id: "city", classId: "customer", label: "City", synonyms: ["city", "cities", "town", "location"], description: "City of the survived address.", binding: "city", datatype: "enum", pii: "none", groupable: true, values: CITY_NAMES }),
+  p({ id: "city", classId: "customer", label: "City", synonyms: ["city", "cities", "town", "location"], description: "City of the survived address.", binding: "city", datatype: "enum", pii: "none", groupable: true, values: CITY_NAMES, valueSynonyms: placeSynonyms(CITY_NAMES) }),
+  p({ id: "country", classId: "customer", label: "Country", synonyms: ["country", "countries"], description: "Country of the survived address (Netherlands, Belgium or Germany).", binding: "country", datatype: "enum", pii: "none", groupable: true, values: COUNTRIES, valueSynonyms: placeSynonyms(COUNTRIES) }),
   p({
     id: "region",
     classId: "customer",
     label: "Region",
-    synonyms: ["region", "regions", "nation", "area"],
-    description: "UK region or nation.",
+    synonyms: ["region", "regions", "province", "provinces", "state", "area"],
+    description: "Province (Netherlands, Belgium) or federal state (Germany).",
     binding: "region",
     datatype: "enum",
     pii: "none",
     groupable: true,
     values: REGIONS,
-    valueSynonyms: { Scotland: ["scottish"], Wales: ["welsh"], "South West": ["southwest"], "North West": ["northwest"] },
+    valueSynonyms: placeSynonyms(REGIONS),
   }),
   p({ id: "lifecycle_segment", classId: "customer", label: "Lifecycle segment", synonyms: ["segment", "segments", "lifecycle stage"], description: "RFM lifecycle segment computed by the profile layer.", binding: "segment", datatype: "enum", pii: "none", groupable: true, values: ["Champion", "Loyal", "New", "Promising", "At risk", "Lapsed", "Prospect"] }),
   p({ id: "age", classId: "customer", label: "Age", synonyms: ["age", "aged", "years old"], description: "Age from the survived date of birth.", binding: "age", datatype: "number", pii: "sensitive" }),
   p({ id: "recency_days", classId: "customer", label: "Days since last order", synonyms: ["days since last order", "recency"], description: "Days between the last order and the as-of date.", binding: "recencyDays", datatype: "number", pii: "none" }),
-  p({ id: "lifetime_value", classId: "customer", label: "Lifetime value", synonyms: ["lifetime value", "clv", "ltv", "customer lifetime value", "value"], description: "Historical net revenue plus predicted 12-month value, in GBP.", binding: "clv", datatype: "number", pii: "none" }),
+  p({ id: "lifetime_value", classId: "customer", label: "Lifetime value", synonyms: ["lifetime value", "clv", "ltv", "customer lifetime value", "value"], description: "Historical net revenue plus predicted 12-month value, in euro.", binding: "clv", datatype: "number", pii: "none" }),
   p({ id: "churn_risk", classId: "customer", label: "Churn risk", synonyms: ["churn risk", "risk of churn", "churn probability", "likelihood to churn"], description: "Probability of no order in the next 12 months.", binding: "churnRisk", datatype: "number", pii: "none" }),
   p({ id: "email_consent", classId: "customer", label: "Email consent", synonyms: ["email consent", "opt-in", "consent"], description: "Provable email marketing consent from the email platform.", binding: "emailConsent", datatype: "boolean", pii: "none", groupable: true }),
   p({ id: "household_size", classId: "household", label: "Household size", synonyms: ["household size"], description: "Profiles at the same address.", binding: "householdSize", datatype: "number", pii: "none" }),
   p({ id: "order_count", classId: "order", label: "Number of orders", synonyms: ["orders", "order count", "number of orders", "purchases"], description: "Orders placed, excluding cancellations.", binding: "orders", datatype: "number", pii: "none" }),
   p({ id: "fulfilled_orders", classId: "order", label: "Fulfilled orders", synonyms: ["fulfilled orders"], description: "Orders delivered and not returned.", binding: "fulfilledOrders", datatype: "number", pii: "none" }),
-  p({ id: "customer_revenue", classId: "order", label: "Net revenue per customer", synonyms: ["spend", "amount spent", "revenue per customer"], description: "Fulfilled order value minus discounts, in GBP.", binding: "revenue", datatype: "number", pii: "none" }),
+  p({ id: "customer_revenue", classId: "order", label: "Net revenue per customer", synonyms: ["spend", "amount spent", "revenue per customer"], description: "Fulfilled order value minus discounts, in euro.", binding: "revenue", datatype: "number", pii: "none" }),
   p({
     id: "categories_bought",
     classId: "product_category",
@@ -101,9 +104,9 @@ const relations: OntRelation[] = [
 
 const metrics: OntMetric[] = [
   { id: "customer_count", label: "Number of customers", synonyms: ["number of customers", "customer count"], description: "Distinct golden profiles.", calc: { kind: "count" }, unit: "count" },
-  { id: "total_revenue", label: "Total revenue", synonyms: ["revenue", "total revenue", "sales", "total sales", "turnover"], description: "Sum of fulfilled order value net of discounts.", calc: { kind: "sum", property: "customer_revenue" }, unit: "gbp" },
-  { id: "average_order_value", label: "Average order value", synonyms: ["average order value", "aov", "average basket", "basket size"], description: "Net revenue divided by fulfilled orders.", calc: { kind: "ratio", numerator: "customer_revenue", denominator: "fulfilled_orders" }, unit: "gbp" },
-  { id: "average_clv", label: "Average lifetime value", synonyms: ["average lifetime value", "average customer lifetime value", "average clv", "avg clv"], description: "Mean customer lifetime value.", calc: { kind: "avg", property: "lifetime_value" }, unit: "gbp" },
+  { id: "total_revenue", label: "Total revenue", synonyms: ["revenue", "total revenue", "sales", "total sales", "turnover"], description: "Sum of fulfilled order value net of discounts.", calc: { kind: "sum", property: "customer_revenue" }, unit: "eur" },
+  { id: "average_order_value", label: "Average order value", synonyms: ["average order value", "aov", "average basket", "basket size"], description: "Net revenue divided by fulfilled orders.", calc: { kind: "ratio", numerator: "customer_revenue", denominator: "fulfilled_orders" }, unit: "eur" },
+  { id: "average_clv", label: "Average lifetime value", synonyms: ["average lifetime value", "average customer lifetime value", "average clv", "avg clv"], description: "Mean customer lifetime value.", calc: { kind: "avg", property: "lifetime_value" }, unit: "eur" },
   { id: "average_churn_risk", label: "Average churn risk", synonyms: ["average churn risk"], description: "Mean churn probability.", calc: { kind: "avg", property: "churn_risk" }, unit: "pct" },
   { id: "tickets_raised", label: "Support tickets raised", synonyms: ["support tickets", "tickets raised", "ticket volume"], description: "Total tickets across customers.", calc: { kind: "sum", property: "ticket_count" }, unit: "count" },
   { id: "average_csat", label: "Average CSAT", synonyms: ["average csat", "average csat score", "csat score", "customer satisfaction", "satisfaction score"], description: "Mean of customer-level CSAT for customers with rated tickets.", calc: { kind: "avg", property: "avg_csat" }, unit: "score" },
@@ -126,7 +129,7 @@ const segments: OntSegment[] = [
     { property: "order_count", op: ">=", value: 1 },
   ]),
   segment("emailable", "Emailable", ["can we email", "we can email", "email audience", "email list", "contactable by email"], "Provable email consent.", [{ property: "email_consent", op: "=", value: true }]),
-  segment("high_value", "High value", ["high-value", "big spenders"], "Lifetime value of £1,500 or more.", [{ property: "lifetime_value", op: ">=", value: 1500 }]),
+  segment("high_value", "High value", ["high-value", "big spenders"], "Lifetime value of € 1.500 or more.", [{ property: "lifetime_value", op: ">=", value: 1500 }]),
   segment("contacted_support", "Contacted support", ["raised a support ticket", "contacted support", "have contacted support"], "One or more support tickets.", [{ property: "ticket_count", op: ">=", value: 1 }]),
 ];
 

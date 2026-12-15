@@ -5,6 +5,7 @@
  * with the dataviz validator: categorical hues are assigned in fixed order and never cycled,
  * status colours are reserved for state, and text always uses text tokens.
  */
+import { num } from "@/lib/money";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipProps } from "recharts";
 
 export const SERIES = ["#e5218f", "#f26a1b", "#0093a6", "#c99700", "#5050c8", "#00a95c", "#8a4fbf", "#d7263d"] as const;
@@ -29,7 +30,7 @@ export function ChartTooltip({ active, payload, label, fmt, labelFmt }: TooltipP
         <p key={i} className="flex items-center gap-2 text-muted">
           <span className="inline-block h-2 w-2 rounded-full" style={{ background: p.color }} aria-hidden />
           <span>{p.name}</span>
-          <span className="ml-auto pl-3 tabular-nums text-fg">{typeof p.value === "number" ? (fmt ? fmt(p.value) : p.value.toLocaleString("en-GB")) : String(p.value)}</span>
+          <span className="ml-auto pl-3 tabular-nums text-fg">{typeof p.value === "number" ? (fmt ? fmt(p.value) : num(p.value)) : String(p.value)}</span>
         </p>
       ))}
     </div>

@@ -12,7 +12,7 @@ import { runMonitor, type MonitorResult } from "./quality/monitor";
 import { clusterPairs, evaluateClusters, SWEEP_THRESHOLDS, type LinkageMetrics } from "./resolution/cluster";
 import { COMPARISONS } from "./resolution/compare";
 import { BLOCKING_RULES, runLinkage, type ModelParams } from "./resolution/model";
-import { buildIdentityRecords, type IdentitySource } from "./resolution/records";
+import { buildIdentityRecords, type IdentityRecord, type IdentitySource } from "./resolution/records";
 import { SURVIVORSHIP_RULES } from "./resolution/survivorship";
 import { buildProfiles, groupBy, toLite } from "./profile/build";
 import type { Profile, ProfileLite } from "./profile/types";
@@ -72,6 +72,15 @@ export interface PipelineOutput {
   lite: ProfileLite[];
   impact: Impact;
   samples: Record<TableName, unknown[]>;
+  /** Full layer contents for the DuckDB warehouse. Not written to JSON. */
+  warehouse: {
+    raw: SourceTables;
+    clean: SourceTables;
+    records: IdentityRecord[];
+    quarantine: QualityReport["quarantine"];
+    pairs: { a: number; b: number; weight: number; rules: string[] }[];
+    recordToPerson: Record<string, string>;
+  };
 }
 
 export function runPipeline(seed = 20261214): PipelineOutput {
@@ -169,11 +178,19 @@ export function runPipeline(seed = 20261214): PipelineOutput {
         return [t, (tables[t] as unknown[]).slice(0, contract ? 40 : 25)];
       }),
     ) as Record<TableName, unknown[]>,
+    warehouse: {
+      raw: tables,
+      clean,
+      records,
+      quarantine: report.quarantine,
+      pairs: pairs.map((p) => ({ a: p.a, b: p.b, weight: p.weight, rules: p.rules })),
+      recordToPerson: truth.recordToPerson,
+    },
   };
 }
 
 function computeImpact(t: SourceTables, profiles: Profile[], identityRecords: number, truePersons: number): Impact {
-  const mailCostPerPiece = 1.15;
+  const mailCostPerPiece = 1.1;
   const mailingsPerYear = 4;
   // a catalogue goes to every CRM, shop and loyalty record with a postcode
   let duplicateMailRecipients = 0;
@@ -183,7 +200,7 @@ function computeImpact(t: SourceTables, profiles: Profile[], identityRecords: nu
   }
   // per-account revenue, to find customers whose value is only visible once fragments merge
   const accountRevenue = new Map<string, number>();
-  for (const o of t.shop_orders) if (o.status === "fulfilled") accountRevenue.set(o.shop_customer_id, (accountRevenue.get(o.shop_customer_id) ?? 0) + o.total_gbp - o.discount_gbp);
+  for (const o of t.shop_orders) if (o.status === "fulfilled") accountRevenue.set(o.shop_customer_id, (accountRevenue.get(o.shop_customer_id) ?? 0) + o.total_eur - o.discount_eur);
   const sortedRev = profiles.map((p) => p.orders.revenue).sort((a, b) => a - b);
   const p90 = sortedRev[Math.floor(sortedRev.length * 0.9)];
   const hidden = profiles.filter((p) => {

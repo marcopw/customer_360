@@ -1,11 +1,14 @@
 /**
  * Synthetic data generator for Kestrel Outdoor.
  *
- * Step 1 creates "true" people (the hidden answer key). Step 2 renders each person
- * into the six source systems the way real systems capture them: nicknames, typos,
- * alternate emails, guest checkouts, stale addresses, missing fields and outright
- * invalid values. Every planted defect is counted so the data card can report it.
+ * Step 1 creates "true" people in the Netherlands, Belgium and Germany (the hidden answer
+ * key). Step 2 renders each person into the six source systems the way real systems capture
+ * them: call names instead of formal names, surname particles written five ways, umlauts
+ * typed as "ue", city names in another language, typos, alternate emails, guest checkouts,
+ * stale addresses, missing fields and outright invalid values. Every planted defect is
+ * counted so the data card can report it.
  */
+import { foldAscii } from "../resolution/normalize";
 import { AS_OF, DAY_MS, Rng, addDays, isoDate } from "./random";
 import {
   CAMPAIGNS,
@@ -17,8 +20,10 @@ import {
   LAST_NAMES,
   LEAD_SOURCES,
   STORES,
-  STREET_ABBREVIATIONS,
+  NAME_PARTICLES,
+  PLACE_SYNONYMS,
   STREET_NAMES,
+  type Country,
   TICKET_CATEGORIES,
 } from "./reference";
 import type {
@@ -45,6 +50,7 @@ interface Address {
   street: string;
   city: string;
   postcode: string;
+  country: Country;
 }
 
 interface Person extends TruePerson {
@@ -86,30 +92,96 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
     const nicks = FIRST_NAMES[first] ?? [];
     return nicks.length ? rng.pick(nicks) : first;
   };
-  const phoneFormat = (digits: string): string => {
-    // digits: 07 + 9 digits
-    const rest = digits.slice(1); // 7xxxxxxxxx
+  /** Splits "van der Meer" into its particles and core name. */
+  const splitParticles = (last: string): { particles: string; core: string } => {
+    const w = last.split(" ");
+    let i = 0;
+    while (i < w.length - 1 && NAME_PARTICLES.includes(w[i].toLowerCase())) i++;
+    return { particles: w.slice(0, i).join(" ").toLowerCase(), core: w.slice(i).join(" ") };
+  };
+  /** The ways one surname with particles ends up in different systems. */
+  const surnameVariant = (last: string): string => {
+    const { particles, core } = splitParticles(last);
+    if (!particles) return last;
+    plant("name_particle_variant");
     return rng.weighted<string>([
-      [`${digits.slice(0, 5)} ${digits.slice(5)}`, 4],
-      [`+44 ${rest.slice(0, 4)} ${rest.slice(4)}`, 3],
-      [digits, 3],
-      [`(${digits.slice(0, 5)}) ${digits.slice(5, 8)} ${digits.slice(8)}`, 1],
-      [`44${rest}`, 1],
-      [`+44(0)${rest.slice(0, 4)}-${rest.slice(4)}`, 1],
+      [`${particles.split(" ").map((x) => x[0].toUpperCase() + x.slice(1)).join(" ")} ${core}`, 3], // Van Der Meer
+      [particles === "van der" || particles === "van den" ? `vd ${core}` : `${particles} ${core}`.toUpperCase(), 2], // vd Meer
+      [`${particles.replace(/ /g, "")}${core.toLowerCase()}`.replace(/^./, (c) => c.toUpperCase()), 2], // Vandermeer
+      [core, 2], // particle dropped
     ]);
   };
-  const postcodeFormat = (pc: string): string =>
-    rng.weighted<string>([
-      [pc, 7],
-      [pc.replace(" ", ""), 2],
-      [pc.toLowerCase(), 1],
+  /** Umlauts typed on a keyboard without them: Müller becomes Mueller or Muller. */
+  const umlautVariant = (name: string): string => {
+    if (!/[äöüßÄÖÜ]/.test(name)) return name;
+    plant("umlaut_transliteration");
+    return rng.chance(0.7)
+      ? name.replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/Ä/g, "Ae").replace(/Ö/g, "Oe").replace(/Ü/g, "Ue").replace(/ß/g, "ss")
+      : foldAscii(name).replace(/^./, (c) => c.toUpperCase());
+  };
+  const phoneFormat = (digits: string, country: Country): string => {
+    const rest = digits.slice(1);
+    if (country === "NL")
+      return rng.weighted<string>([
+        [`${digits.slice(0, 2)}-${digits.slice(2)}`, 4],
+        [`${digits.slice(0, 2)} ${digits.slice(2, 6)} ${digits.slice(6)}`, 2],
+        [digits, 3],
+        [`+31 6 ${digits.slice(2)}`, 3],
+        [`+31(0)${rest}`, 1],
+        [`0031${rest}`, 1],
+      ]);
+    if (country === "BE")
+      return rng.weighted<string>([
+        [`${digits.slice(0, 4)} ${digits.slice(4, 6)} ${digits.slice(6, 8)} ${digits.slice(8)}`, 4],
+        [`${digits.slice(0, 4)}/${digits.slice(4, 6)}.${digits.slice(6, 8)}.${digits.slice(8)}`, 2],
+        [`+32 ${rest.slice(0, 3)} ${rest.slice(3, 5)} ${rest.slice(5, 7)} ${rest.slice(7)}`, 3],
+        [`0032${rest}`, 1],
+        [digits, 2],
+      ]);
+    return rng.weighted<string>([
+      [`${digits.slice(0, 4)} ${digits.slice(4)}`, 4],
+      [`${digits.slice(0, 4)}-${digits.slice(4)}`, 2],
+      [`+49 ${rest.slice(0, 3)} ${rest.slice(3)}`, 3],
+      [`+49 (0)${rest.slice(0, 3)} ${rest.slice(3)}`, 1],
+      [`0049${rest}`, 1],
+      [digits, 2],
     ]);
+  };
+  const postcodeFormat = (pc: string, country: Country): string =>
+    country === "NL"
+      ? rng.weighted<string>([
+          [pc, 7],
+          [pc.replace(" ", ""), 2],
+          [pc.toLowerCase(), 1],
+          [`NL-${pc}`, 1],
+        ])
+      : rng.weighted<string>([
+          [pc, 8],
+          [`${country === "BE" ? "B" : "D"}-${pc}`, 2],
+        ]);
   const streetFormat = (street: string): string => {
     if (!rng.chance(0.35)) return street;
-    let out = street;
-    for (const [long, short] of Object.entries(STREET_ABBREVIATIONS)) out = out.replace(long, short);
+    const out = street.replace(/straat\b/, "str.").replace(/straße\b/, rng.chance(0.5) ? "str." : "strasse").replace(/(\d+)([a-z])$/i, "$1-$2");
     return rng.chance(0.3) ? out.toUpperCase() : out;
   };
+  /** City as typed in a form: sometimes the English or old spelling ("The Hague", "Koeln"). */
+  const cityFormat = (city: string): string => {
+    const syn = PLACE_SYNONYMS[city];
+    if (syn && rng.chance(0.18)) {
+      plant("city_alias");
+      const v = rng.pick(syn.filter((x) => x.length > 3));
+      return v === "s-gravenhage" ? "'s-Gravenhage" : v.replace(/\b\w/g, (c) => c.toUpperCase());
+    }
+    return rng.chance(0.05) ? city.toUpperCase() : city;
+  };
+  const countryFormat = (c: Country): string | null =>
+    rng.weighted<string | null>([
+      [c, 12],
+      [{ NL: "Netherlands", BE: "Belgium", DE: "Germany" }[c], 4],
+      [{ NL: "Nederland", BE: "België", DE: "Deutschland" }[c], 3],
+      [{ NL: "The Netherlands", BE: "Belgique", DE: "GER" }[c], 1],
+      [null, 1],
+    ]);
   const emailVariant = (email: string): string => {
     const r = rng.next();
     if (r < 0.08) {
@@ -126,26 +198,31 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
   const dateBetween = (from: Date, to: Date): Date => new Date(from.getTime() + rng.next() * (to.getTime() - from.getTime()));
   const ts = (d: Date) => d.toISOString().slice(0, 19) + "Z";
 
-  const makeEmail = (first: string, last: string): string => {
-    const f = first.toLowerCase();
-    const l = last.toLowerCase().replace(/[^a-z]/g, "");
+  const makeEmail = (first: string, last: string, country: Country): string => {
+    const f = foldAscii(first).replace(/[^a-z]/g, "");
+    const l = foldAscii(last).replace(/[^a-z]/g, "");
+    const core = foldAscii(splitParticles(last).core).replace(/[^a-z]/g, "");
     const local = rng.weighted<string>([
-      [`${f}.${l}`, 5],
-      [`${f}${l}${rng.int(1, 99)}`, 3],
+      [`${f}.${l}`, 4],
+      [`${f}${core}${rng.int(1, 99)}`, 3],
       [`${f[0]}${l}`, 2],
-      [`${l}.${f}`, 1],
-      [`${nickname(first).toLowerCase()}${rng.int(70, 99)}`, 1],
+      [`${f}.${core}`, 2],
+      [`${foldAscii(nickname(first)).replace(/[^a-z]/g, "")}${rng.int(70, 99)}`, 1],
     ]);
-    return `${local}@${rng.pick(EMAIL_DOMAINS)}`;
+    return `${local}@${rng.pick(EMAIL_DOMAINS[country])}`;
   };
-  const makeAddress = (): Address => {
-    const c = rng.weighted(CITIES.map((x) => [x, x.weight] as const));
-    const area = rng.pick(c.postcodeAreas);
-    const letters = "ABDEFGHJLNPQRSTUWXYZ";
-    const postcode = `${area} ${rng.int(1, 9)}${rng.pick(letters.split(""))}${rng.pick(letters.split(""))}`;
-    return { street: `${rng.int(1, 180)} ${rng.pick(STREET_NAMES)}`, city: c.city, postcode };
+  const makeAddress = (country?: Country): Address => {
+    const pool = country ? CITIES.filter((x) => x.country === country) : CITIES;
+    const c = rng.weighted(pool.map((x) => [x, x.weight] as const));
+    const n = rng.int(c.postcodeRange[0], c.postcodeRange[1]);
+    const letters = "ABCDEGHJKLMNPRSTVWXZ".split("");
+    const postcode = c.country === "NL" ? `${n} ${rng.pick(letters)}${rng.pick(letters)}` : String(n).padStart(c.country === "DE" ? 5 : 4, "0");
+    const no = `${rng.int(1, 180)}${rng.chance(0.08) ? rng.pick(["a", "b", "c"]) : ""}`;
+    const street = rng.pick(STREET_NAMES[c.country]);
+    return { street: street.startsWith("Rue") || street.startsWith("Avenue") ? `${street} ${no}` : `${street} ${no}`, city: c.city, postcode, country: c.country };
   };
-  const makePhone = () => `07${rng.int(100, 999)}${rng.int(100000, 999999)}`;
+  const makePhone = (country: Country) =>
+    country === "NL" ? `06${rng.int(10, 99)}${rng.int(100000, 999999)}` : country === "BE" ? `04${rng.pick(["70", "75", "77", "78", "79", "85", "86", "93", "94", "96"])}${rng.int(100000, 999999)}` : `01${rng.pick(["51", "52", "57", "60", "62", "70", "71", "76"])}${rng.int(10000000, 99999999)}`;
 
   // ---------- step 1: true people and households ----------
   const people: Person[] = [];
@@ -155,8 +232,8 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
     const partnerOf = i > 10 && rng.chance(0.12) ? people[rng.int(0, people.length - 1)] : null;
     let first = rng.pick(CANONICAL_FIRST);
     if (partnerOf) while (first === partnerOf.firstName) first = rng.pick(CANONICAL_FIRST);
-    const last = partnerOf && rng.chance(0.7) ? partnerOf.lastName : rng.pick(LAST_NAMES);
     const address = partnerOf ? partnerOf.address : makeAddress();
+    const last = partnerOf && rng.chance(0.7) ? partnerOf.lastName : rng.pick(LAST_NAMES[address.country]);
     const persona = rng.weighted(PERSONA_WEIGHTS);
     const signup =
       persona === "new"
@@ -164,11 +241,11 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
         : dateBetween(new Date("2019-01-15"), new Date("2025-10-01"));
     const dob = isoDate(dateBetween(new Date("1950-01-01"), new Date("2005-12-31")));
     const id = `P${String(i + 1).padStart(5, "0")}`;
-    let email = makeEmail(first, last);
-    while (usedEmails.has(email)) email = makeEmail(first, last);
+    let email = makeEmail(first, last, address.country);
+    while (usedEmails.has(email)) email = makeEmail(first, last, address.country);
     usedEmails.add(email);
-    let altEmail = rng.chance(0.28) ? makeEmail(first, last) : null;
-    while (altEmail && (usedEmails.has(altEmail) || altEmail === email)) altEmail = makeEmail(first, last);
+    let altEmail = rng.chance(0.28) ? makeEmail(first, last, address.country) : null;
+    while (altEmail && (usedEmails.has(altEmail) || altEmail === email)) altEmail = makeEmail(first, last, address.country);
     if (altEmail) usedEmails.add(altEmail);
     people.push({
       id,
@@ -177,12 +254,13 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
       dob,
       email,
       altEmail,
-      phone: makePhone(),
+      phone: makePhone(address.country),
       householdId: partnerOf ? partnerOf.householdId : `H${String(++household).padStart(5, "0")}`,
       city: address.city,
+      country: address.country,
       persona,
       address,
-      previousAddress: rng.chance(0.1) ? makeAddress() : null,
+      previousAddress: rng.chance(0.1) ? makeAddress(rng.chance(0.85) ? address.country : undefined) : null,
       consentEmail: rng.chance(0.72),
       signup,
       favourite: rng.sample(
@@ -211,7 +289,7 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
     if (dup && rng.chance(0.4)) {
       last = typo(p.lastName);
       plant("name_typo");
-    }
+    } else if (rng.chance(dup ? 0.5 : 0.2)) last = surnameVariant(p.lastName);
     if (rng.chance(0.015)) {
       [first, last] = [last, first];
       plant("swapped_names");
@@ -221,7 +299,7 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
       email = null;
       plant("crm_missing_email");
     } else if (rng.chance(0.015)) {
-      email = rng.pick(["n/a", "none", `${p.firstName.toLowerCase()}@`]);
+      email = rng.pick(["n.v.t.", "geen", "n/a", `${foldAscii(p.firstName)}@`]);
       plant("crm_invalid_email");
     }
     let birth: string | null = rng.chance(0.7) ? p.dob : null;
@@ -238,10 +316,11 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
       first_name: first,
       last_name: last,
       email,
-      phone: rng.chance(0.8) ? phoneFormat(p.phone) : null,
+      phone: rng.chance(0.8) ? phoneFormat(p.phone, p.country) : null,
       street: streetFormat(addr.street),
-      city: addr.city,
-      postcode: rng.chance(0.04) ? (plant("crm_missing_postcode"), null) : postcodeFormat(addr.postcode),
+      city: cityFormat(addr.city),
+      postcode: rng.chance(0.04) ? (plant("crm_missing_postcode"), null) : postcodeFormat(addr.postcode, addr.country),
+      country: countryFormat(addr.country),
       birth_date: birth,
       lead_source: rng.pick(LEAD_SOURCES),
       created_at: ts(created),
@@ -269,12 +348,13 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
     shopCustomers.push({
       shop_customer_id: id,
       email: emailVariant(email),
-      first_name: guest && rng.chance(0.3) ? p.firstName.toLowerCase() : p.firstName,
-      last_name: guest && rng.chance(0.15) ? (plant("name_typo"), typo(p.lastName)) : p.lastName,
-      phone: rng.chance(guest ? 0.5 : 0.75) ? phoneFormat(p.phone) : null,
+      first_name: umlautVariant(guest && rng.chance(0.3) ? p.firstName.toLowerCase() : p.firstName),
+      last_name: guest && rng.chance(0.15) ? (plant("name_typo"), typo(p.lastName)) : rng.chance(0.4) ? umlautVariant(guest && rng.chance(0.3) ? surnameVariant(p.lastName) : p.lastName) : p.lastName,
+      phone: rng.chance(guest ? 0.5 : 0.75) ? phoneFormat(p.phone, p.country) : null,
       ship_address1: streetFormat(p.address.street),
-      ship_city: p.address.city,
-      ship_zip: postcodeFormat(p.address.postcode),
+      ship_city: cityFormat(p.address.city),
+      ship_zip: postcodeFormat(p.address.postcode, p.address.country),
+      ship_country: p.address.country,
       // marketing flag captured at checkout; can contradict the ESP unsubscribe (planted below)
       accepts_marketing: p.consentEmail ? rng.chance(0.9) : rng.chance(0.4),
       created_at: ts(created),
@@ -349,8 +429,8 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
         store_id: channel === "store" ? (STORES.find((s) => s.city === p.city) ?? rng.pick(STORES)).id : null,
         category: catId,
         items,
-        total_gbp: total,
-        discount_gbp: rng.chance(0.25) ? Math.round(total * 0.15 * 100) / 100 : 0,
+        total_eur: total,
+        discount_eur: rng.chance(0.25) ? Math.round(total * 0.15 * 100) / 100 : 0,
         status,
       });
     }
@@ -359,7 +439,7 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
   for (const o of orders) {
     const r = rng.next();
     if (r < 0.006) {
-      o.total_gbp = -Math.abs(o.total_gbp);
+      o.total_eur = -Math.abs(o.total_eur);
       plant("negative_order_total");
     } else if (r < 0.01) {
       o.order_date = ts(addDays(AS_OF, rng.int(30, 400)));
@@ -381,10 +461,12 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
     const id = `LY-${++seq.loyalty}`;
     recordToPerson[`loyalty:${id}`] = p.id;
     const first = rng.chance(0.25) ? nickname(p.firstName) : p.firstName;
-    const name = rng.chance(0.5) ? `${p.lastName.toUpperCase()}, ${first}` : `${first} ${p.lastName}`;
-    let dob: string | null = rng.chance(0.6) ? `${p.dob.slice(8, 10)}/${p.dob.slice(5, 7)}/${p.dob.slice(0, 4)}` : null;
+    // The till writes "MEER, Jan van der": core surname first in capitals, particles after the first name.
+    const { particles, core } = splitParticles(p.lastName);
+    const name = rng.chance(0.5) ? `${core.toUpperCase()}, ${first}${particles ? ` ${particles}` : ""}` : `${first} ${p.lastName}`;
+    let dob: string | null = rng.chance(0.6) ? `${p.dob.slice(8, 10)}-${p.dob.slice(5, 7)}-${p.dob.slice(0, 4)}` : null;
     if (dob && rng.chance(0.01)) {
-      dob = `31/02/${p.dob.slice(0, 4)}`;
+      dob = `31-02-${p.dob.slice(0, 4)}`;
       plant("impossible_dob");
     }
     const email = rng.chance(0.3) ? (plant("loyalty_missing_email"), null) : emailVariant(p.email);
@@ -393,8 +475,8 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
       member_no: id,
       full_name: name,
       email,
-      mobile: rng.chance(0.85) ? phoneFormat(p.phone) : null,
-      postcode: postcodeFormat((p.previousAddress && rng.chance(0.3) ? p.previousAddress : p.address).postcode),
+      mobile: rng.chance(0.85) ? phoneFormat(p.phone, p.country) : null,
+      postcode: ((a) => postcodeFormat(a.postcode, a.country))(p.previousAddress && rng.chance(0.3) ? p.previousAddress : p.address),
       dob,
       home_store: (STORES.find((s) => s.city === p.city) ?? rng.pick(STORES)).id,
       tier,
@@ -406,10 +488,10 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
     plant("test_account");
     loyalty.push({
       member_no: `LY-${++seq.loyalty}`,
-      full_name: rng.pick(["TEST USER", "Test Test", "STORE TRAINING"]),
-      email: "test@kestrel-outdoor.co.uk",
-      mobile: "07000000000",
-      postcode: "ZZ99 9ZZ",
+      full_name: rng.pick(["TEST USER", "Test Test", "KASSA TRAINING"]),
+      email: "test@kestrel-outdoor.nl",
+      mobile: "0600000000",
+      postcode: "9999 ZZ",
       dob: null,
       home_store: rng.pick(STORES).id,
       tier: "Bronze",
@@ -442,8 +524,8 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
       const r = {
         id,
         email,
-        name: rng.chance(0.3) ? p.firstName.toLowerCase() : `${rng.chance(0.3) ? nickname(p.firstName) : p.firstName} ${p.lastName}`,
-        phone: email === null || rng.chance(0.4) ? phoneFormat(p.phone) : null,
+        name: rng.chance(0.3) ? p.firstName.toLowerCase() : `${rng.chance(0.3) ? nickname(p.firstName) : p.firstName} ${rng.chance(0.25) ? surnameVariant(p.lastName) : p.lastName}`,
+        phone: email === null || rng.chance(0.4) ? phoneFormat(p.phone, p.country) : null,
       };
       requesters.push(r);
       return r;
@@ -579,6 +661,7 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
       phone: p.phone,
       householdId: p.householdId,
       city: p.city,
+      country: p.country,
       persona: p.persona,
     })),
     recordToPerson,

@@ -1,7 +1,7 @@
 /** Standardisation functions shared by data quality checks and entity resolution. */
+import { CITIES, NAME_PARTICLES, PLACE_SYNONYMS } from "../data/reference";
 
 const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
-const POSTCODE_RE = /^([A-Z]{1,2}[0-9][0-9A-Z]?) ?([0-9][A-Z]{2})$/;
 
 export function normEmail(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -22,82 +22,196 @@ export function canonicalEmail(email: string | null): string | null {
   return `${l}@${domain === "googlemail.com" ? "gmail.com" : domain}`;
 }
 
-/** UK mobile to E.164 digits (447xxxxxxxxx) or null. */
+/** Lower-case ASCII fold: accents and umlauts dropped, ß to ss, Turkish dotless i to i. */
+export function foldAscii(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/ß/g, "ss")
+    .replace(/ı/g, "i")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "");
+}
+
+const MOBILE: { cc: string; lead: string; lengths: number[] }[] = [
+  { cc: "31", lead: "6", lengths: [9] }, // NL 06-12345678
+  { cc: "32", lead: "4", lengths: [9] }, // BE 0470 12 34 56
+  { cc: "49", lead: "1", lengths: [10, 11] }, // DE 0151 23456789
+];
+
+/**
+ * Dutch, Belgian and German mobile numbers to E.164 digits (31612345678, 32470123456,
+ * 4915123456789), or null. Accepts national (06..., 04..., 01...) and international
+ * (+31, 0031, 31) forms, with or without the "(0)" people insert after the country code.
+ */
 export function normPhone(raw: string | null | undefined): string | null {
   if (!raw) return null;
   let d = raw.replace(/\(0\)/g, "").replace(/\D/g, "");
-  if (d.startsWith("44")) d = d.slice(2);
-  if (d.startsWith("0")) d = d.slice(1);
-  if (d.length !== 10 || !d.startsWith("7")) return null;
-  if (/^7000000000$/.test(d)) return null; // known placeholder
-  return `44${d}`;
+  if (d.startsWith("00")) d = d.slice(2);
+  let cc: string | null = null;
+  let rest = "";
+  for (const m of MOBILE) {
+    if (d.startsWith(m.cc) && d.length >= m.cc.length + 9) {
+      cc = m.cc;
+      rest = d.slice(m.cc.length).replace(/^0/, "");
+      break;
+    }
+  }
+  if (!cc && d.startsWith("0")) {
+    rest = d.slice(1);
+    cc = MOBILE.find((m) => rest.startsWith(m.lead) && m.lengths.includes(rest.length))?.cc ?? null;
+  }
+  if (!cc) return null;
+  const m = MOBILE.find((x) => x.cc === cc)!;
+  if (!rest.startsWith(m.lead) || !m.lengths.includes(rest.length)) return null;
+  if (/0{7,}/.test(rest)) return null; // known placeholders such as 06-00000000
+  return `${cc}${rest}`;
 }
 
+/**
+ * Postcodes of the three countries in one canonical form: NL "1012 AB", BE "2000", DE "50667".
+ * Country prefixes (NL-, B-, D-) are removed. Returns null for invalid formats and placeholders.
+ */
 export function normPostcode(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  const s = raw.trim().toUpperCase().replace(/\s+/g, "");
-  const m = s.match(/^([A-Z]{1,2}[0-9][0-9A-Z]?)([0-9][A-Z]{2})$/);
-  if (!m) return null;
-  if (m[1] === "ZZ99") return null;
-  return `${m[1]} ${m[2]}`;
+  const s = raw.trim().toUpperCase().replace(/^(NL|BE|DE|B|D)\s*-\s*/, "").replace(/\s+/g, "");
+  let m = s.match(/^([1-9]\d{3})([A-Z]{2})$/);
+  if (m) return m[1] === "9999" && m[2] === "ZZ" ? null : `${m[1]} ${m[2]}`;
+  m = s.match(/^([1-9]\d{3})$/);
+  if (m) return m[1];
+  m = s.match(/^(\d{5})$/);
+  if (m) return m[1] === "00000" || m[1] === "99999" ? null : m[1];
+  return null;
 }
 
 export function isValidPostcodeRaw(raw: string): boolean {
-  return POSTCODE_RE.test(raw.trim().toUpperCase());
+  return normPostcode(raw) !== null;
 }
 
-export function postcodeOutward(pc: string | null): string | null {
-  return pc ? pc.split(" ")[0] : null;
+/** Country of a canonical postcode, from its shape. */
+export function postcodeCountry(pc: string | null): "NL" | "BE" | "DE" | null {
+  if (!pc) return null;
+  return /^\d{4} [A-Z]{2}$/.test(pc) ? "NL" : /^\d{4}$/.test(pc) ? "BE" : /^\d{5}$/.test(pc) ? "DE" : null;
 }
 
-const ABBREV: Record<string, string> = { st: "street", rd: "road", ln: "lane", ave: "avenue", dr: "drive", cl: "close" };
+/** The area used for blocking: the four digits of a Dutch postcode, or the whole Belgian or German one, tagged by country. */
+export function postcodeArea(pc: string | null): string | null {
+  const c = postcodeCountry(pc);
+  return c ? `${c}-${pc!.slice(0, c === "NL" ? 4 : pc!.length)}` : null;
+}
 
+/** Street with house number, folded for comparison: "Kerkstr. 12-A" and "KERKSTRAAT 12a" both become "kerkstr 12a". */
 export function normStreet(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  const tokens = raw
-    .toLowerCase()
+  const s = foldAscii(raw)
+    .replace(/(strasse|straat)\b/g, "str")
+    .replace(/\bstr\./g, "str ")
+    .replace(/(\w)str\./g, "$1str ")
     .replace(/[^a-z0-9 ]/g, " ")
+    .replace(/(\d+)\s+([a-z])\b/g, "$1$2")
     .split(/\s+/)
-    .filter(Boolean)
-    .map((t) => ABBREV[t] ?? t);
-  return tokens.length ? tokens.join(" ") : null;
+    .filter(Boolean);
+  return s.length ? s.join(" ") : null;
 }
 
 export function titleCase(s: string): string {
   return s
     .toLowerCase()
     .split(/([ '-])/)
-    .map((p) => (p.length > 0 && /[a-z]/.test(p[0]) ? p[0].toUpperCase() + p.slice(1) : p))
+    .map((p) => (p.length > 0 && /\p{L}/u.test(p[0]) ? p[0].toUpperCase() + p.slice(1) : p))
     .join("");
 }
 
+const PARTICLES = new Set(NAME_PARTICLES);
+
+/**
+ * Tidies a name for display. Text typed in one case (SMITH, de jong) is title-cased with
+ * leading particles kept lower-case ("van der Meer"); mixed-case input is kept as typed,
+ * because "Van Damme" (Belgian) and "van Dam" (Dutch) are both correct.
+ */
 export function normName(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const s = raw.trim().replace(/\s+/g, " ");
-  return s ? titleCase(s) : null;
+  if (!s) return null;
+  if (s !== s.toUpperCase() && s !== s.toLowerCase()) return s;
+  const words = titleCase(s).split(" ");
+  let i = 0;
+  while (i < words.length - 1 && PARTICLES.has(words[i].toLowerCase())) {
+    words[i] = words[i].toLowerCase();
+    i++;
+  }
+  return words.join(" ");
 }
 
-/** Parses "SMITH, John" and "John Smith" into first and last name. */
+const CONCATENATED = ["vander", "vanden", "vande", "van", "ver", "ter", "ten", "von"];
+
+/**
+ * The comparison key of a surname: folded to ASCII, particles removed wherever they are
+ * ("van der Meer", "Meer, van der", "vd Meer", "Vandermeer" all become "meer"; Müller and Mueller both "muller").
+ */
+export function surnameKey(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const tokens = foldAscii(raw)
+    .replace(/[,]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((t) => !PARTICLES.has(t));
+  // German umlauts are often typed as ae, oe, ue (Mueller for Müller): fold both to the plain vowel.
+  let k = tokens.join("").replace(/[^a-z]/g, "").replace(/ae/g, "a").replace(/oe/g, "o").replace(/ue/g, "u");
+  if (tokens.length === 1)
+    for (const c of CONCATENATED)
+      if (k.startsWith(c) && k.length - c.length >= 3 && c !== "ver") {
+        k = k.slice(c.length);
+        break;
+      }
+  return k || null;
+}
+
+const CITY_INDEX = new Map<string, string>();
+for (const c of CITIES) CITY_INDEX.set(foldAscii(c.city), c.city);
+for (const [canon, syns] of Object.entries(PLACE_SYNONYMS)) if (CITIES.some((c) => c.city === canon)) for (const x of syns) CITY_INDEX.set(foldAscii(x), canon);
+
+/** Maps spellings such as "'s-Gravenhage", "The Hague", "Koeln" and "KOLN" to the canonical city. */
+export function normCity(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const k = foldAscii(raw.trim()).replace(/^'/, "");
+  return CITY_INDEX.get(k) ?? normName(raw);
+}
+
+/** Parses "MEER, Jan van der", "Meer van der, Jan" and "Jan van der Meer" into first and last name. */
 export function splitFullName(raw: string | null | undefined): { first: string | null; last: string | null } {
   if (!raw) return { first: null, last: null };
-  const s = raw.trim();
+  const s = raw.trim().replace(/\s+/g, " ");
   if (s.includes(",")) {
-    const [last, first] = s.split(",").map((x) => x.trim());
-    return { first: normName(first), last: normName(last) };
+    const [lastPart, firstPart] = s.split(",").map((x) => x.trim());
+    const fw = (firstPart ?? "").split(" ").filter(Boolean);
+    const moved: string[] = [];
+    while (fw.length > 1 && PARTICLES.has(fw[fw.length - 1].toLowerCase())) moved.unshift(fw.pop()!);
+    const lw = lastPart.split(" ").filter(Boolean);
+    const trailing: string[] = [];
+    while (lw.length > 1 && PARTICLES.has(lw[lw.length - 1].toLowerCase())) trailing.unshift(lw.pop()!);
+    const particles = [...moved, ...trailing].map((x) => x.toLowerCase());
+    const core = normName(lw.join(" "));
+    return { first: normName(fw.join(" ")), last: core ? [...particles, core].join(" ") : null };
   }
-  const parts = s.split(/\s+/);
+  const parts = s.split(" ");
   if (parts.length === 1) return { first: normName(parts[0]), last: null };
-  return { first: normName(parts.slice(0, -1).join(" ")), last: normName(parts[parts.length - 1]) };
+  let cut = parts.length - 1;
+  for (let i = 1; i < parts.length - 1; i++)
+    if (PARTICLES.has(parts[i].toLowerCase())) {
+      cut = i;
+      break;
+    }
+  return { first: normName(parts.slice(0, cut).join(" ")), last: normName(parts.slice(cut).join(" ")) };
 }
 
-/** Accepts YYYY-MM-DD or DD/MM/YYYY; rejects impossible and placeholder dates. */
+/** Accepts YYYY-MM-DD and day-first DD-MM-YYYY, DD/MM/YYYY or DD.MM.YYYY; rejects impossible and placeholder dates. */
 export function normDob(raw: string | null | undefined): string | null {
   if (!raw) return null;
   let y: number, m: number, d: number;
   const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  const uk = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const eu = raw.match(/^(\d{2})[-/.](\d{2})[-/.](\d{4})$/);
   if (iso) [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
-  else if (uk) [y, m, d] = [Number(uk[3]), Number(uk[2]), Number(uk[1])];
+  else if (eu) [y, m, d] = [Number(eu[3]), Number(eu[2]), Number(eu[1])];
   else return null;
   const dt = new Date(Date.UTC(y, m - 1, d));
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
@@ -107,7 +221,7 @@ export function normDob(raw: string | null | undefined): string | null {
 
 export function isTestIdentity(name: string | null | undefined, email: string | null | undefined): boolean {
   const n = (name ?? "").toLowerCase();
-  return /\btest\b|training|dummy/.test(n) || (email ?? "").toLowerCase().startsWith("test@");
+  return /\btest\b|training|dummy|proef/.test(n) || (email ?? "").toLowerCase().startsWith("test@");
 }
 
 /** Classic American Soundex, used for phonetic blocking on last names. */

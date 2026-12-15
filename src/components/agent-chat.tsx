@@ -4,6 +4,7 @@ import { ArrowUp, Bot, ChevronDown, Cpu, ShieldAlert, Sparkles, User } from "luc
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { AgentAnswer } from "@/lib/agent/types";
+import { eur, num, pct } from "@/lib/money";
 import { SimpleBars } from "./charts";
 import { useApp } from "./providers";
 import { Badge, Table } from "./ui";
@@ -27,7 +28,7 @@ const KIND_TONE: Record<string, "brand" | "violet" | "good" | "warn" | "neutral"
 };
 
 const fmtValue = (a: AgentAnswer) =>
-  a.value === undefined ? null : a.unit === "gbp" ? `£${a.value.toLocaleString("en-GB", { maximumFractionDigits: 2 })}` : a.unit === "pct" ? `${(a.value * 100).toFixed(1)}%` : a.value.toLocaleString("en-GB", { maximumFractionDigits: 2 });
+  a.value === undefined ? null : a.unit === "eur" ? eur(a.value, a.value % 1 ? 2 : 0) : a.unit === "pct" ? pct(a.value) : num(a.value);
 
 export function AgentChat({ suggestions }: { suggestions: { group: string; questions: string[] }[] }) {
   const { post, ontology, role } = useApp();
@@ -210,7 +211,7 @@ function AnswerCard({ a, ontologyLabel }: { a: AgentAnswer; ontologyLabel: strin
             horizontal
             height={Math.max(140, Math.min(15, a.groups.length) * 28)}
             name={a.label ?? "Value"}
-            fmt={a.unit === "gbp" ? (x) => `£${Math.round(x).toLocaleString("en-GB")}` : a.unit === "pct" ? (x) => `${(x * 100).toFixed(0)}%` : undefined}
+            fmt={a.unit === "eur" ? (x) => eur(x) : a.unit === "pct" ? (x) => pct(x, 0) : undefined}
           />
         </div>
       )}

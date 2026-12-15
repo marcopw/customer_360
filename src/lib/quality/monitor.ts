@@ -89,7 +89,7 @@ const SCENARIOS: Scenario[] = [
     title: "Refunds posted as negative orders",
     rootCause: "Payments team changed the refund feed sign convention without notice.",
     resolution: "Open: rows quarantined automatically; contract change requested from Payments.",
-    apply: (rows) => rows.map((r, i) => (i % 7 === 0 ? { ...r, total_gbp: -Math.abs(r.total_gbp as number) } : r)),
+    apply: (rows) => rows.map((r, i) => (i % 7 === 0 ? { ...r, total_eur: -Math.abs(r.total_eur as number) } : r)),
   },
 ];
 

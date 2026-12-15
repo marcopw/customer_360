@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { LOGICAL_ENTITIES } from "@/lib/models/logical";
 import type { TableProfile } from "@/lib/models/profile-schema";
+import type { CatalogTable, LayerInfo } from "@/lib/warehouse/layers";
 import { CONTRACTS } from "@/lib/quality/contracts";
 import { useApp } from "./providers";
 import { Badge, Card, num, pct, Pill, Table } from "./ui";
@@ -21,6 +22,23 @@ const CLASS_TO_ENTITY: Record<string, string> = {
   household: "household",
 };
 
+export interface Catalog {
+  layers: LayerInfo[];
+  tables: CatalogTable[];
+  bytes: number;
+  version: string;
+}
+
+/** Does the type DuckDB inferred from the data match the type the contract declares? */
+const fitsDeclared = (duck: string, declared: string) => {
+  const t = duck.toUpperCase();
+  if (declared === "string") return t === "VARCHAR";
+  if (declared === "number") return /INT|DOUBLE|DECIMAL|FLOAT/.test(t);
+  if (declared === "date" || declared === "datetime") return t.startsWith("DATE") || t.startsWith("TIMESTAMP");
+  if (declared === "boolean") return t === "BOOLEAN";
+  return true;
+};
+
 const entityLabel = (id: string) => LOGICAL_ENTITIES.find((e) => e.id === id)?.label ?? id;
 const code = (t: string) => (
   <code key={t} className="mr-1 inline-block rounded bg-fg/10 px-1 text-[12px]">
@@ -28,11 +46,19 @@ const code = (t: string) => (
   </code>
 );
 
-export function DataModels({ schema }: { schema: TableProfile[] }) {
+export function DataModels({ schema, catalog }: { schema: TableProfile[]; catalog: Catalog }) {
   const { ontology } = useApp();
-  const [table, setTable] = useState(schema[0]?.table ?? "");
-  const t = schema.find((s) => s.table === table);
-  const contract = CONTRACTS.find((c) => c.table === table);
+  const [layer, setLayer] = useState("raw");
+  const inLayer = catalog.tables.filter((x) => x.schema === layer);
+  const [tableName, setTableName] = useState(inLayer[0]?.name ?? "");
+  const pickLayer = (l: string) => {
+    setLayer(l);
+    setTableName(catalog.tables.find((x) => x.schema === l)?.name ?? "");
+  };
+  const layerInfo = catalog.layers.find((l) => l.schema === layer);
+  const dt = inLayer.find((x) => x.name === tableName);
+  const profiled = layer === "raw" ? schema.find((s) => s.table === tableName) : undefined;
+  const contract = layer === "raw" || layer === "staging" ? CONTRACTS.find((c) => c.table === tableName) : undefined;
 
   return (
     <div className="flex flex-col gap-6">
@@ -139,52 +165,69 @@ export function DataModels({ schema }: { schema: TableProfile[] }) {
       </Card>
 
       <Card
-        title="Physical model: tables as stored"
-        subtitle="Profiled from the data on every pipeline run, next to the type each data contract declares. A difference between the two is schema drift that the owner of the source has to fix or the contract has to accept."
+        title="Physical model: the DuckDB warehouse"
+        subtitle={`Read live from DuckDB's own catalogue (${catalog.version}, ${(catalog.bytes / 1e6).toFixed(1)} MB file). One schema per layer, as a dbt project on Snowflake or Databricks would lay it out. For raw tables the type DuckDB inferred is shown next to the type the data contract declares: a difference is schema drift.`}
       >
-        <div className="mb-3 flex flex-wrap gap-1.5">
-          {schema.map((s) => (
-            <Pill key={s.table} active={s.table === table} onClick={() => setTable(s.table)}>
-              {s.table}
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {catalog.layers.map((l) => (
+            <Pill key={l.schema} active={l.schema === layer} onClick={() => pickLayer(l.schema)}>
+              {l.label}
             </Pill>
           ))}
         </div>
-        {t && (
+        {layerInfo && (
+          <p className="mb-3 text-[13px] text-muted">
+            {code(layerInfo.schema)} {layerInfo.description} <span className="font-bold text-fg">Readable by: {layerInfo.audience}.</span>
+          </p>
+        )}
+        <div className="mb-3 flex flex-wrap gap-1.5">
+          {inLayer.map((x) => (
+            <Pill key={x.name} active={x.name === tableName} onClick={() => setTableName(x.name)}>
+              {x.name}
+              {x.kind === "view" ? " (view)" : ""}
+            </Pill>
+          ))}
+        </div>
+        {dt && (
           <>
             <p className="mb-3 text-[13px] text-muted">
-              <span className="font-bold text-fg">{num(t.rows)} rows</span>, {t.columns.length} columns.{" "}
-              {contract
-                ? `System: ${contract.system} (like ${contract.vendorLike}). Primary key ${contract.primaryKey}. Owner: ${contract.owner}.`
-                : t.table === "profile_summary"
-                  ? "Built by the pipeline, one row per golden profile. This is the table the agent and the audience builder query."
-                  : "Event stream without a data contract yet: a gap worth closing."}
+              <span className="font-bold text-fg">
+                {dt.schema}.{dt.name}
+              </span>
+              {dt.rows !== null ? `, ${num(dt.rows)} rows` : ", view"}, {dt.columns.length} columns. {dt.comment ?? ""}
+              {contract ? ` Owner: ${contract.owner}. Primary key ${contract.primaryKey}.` : ""}
             </p>
             <Table
               dense
-              columns={["Column", "Declared type", "Observed type", "Empty", "Distinct values", "Personal data", "Description"]}
-              rows={t.columns.map((c) => {
+              columns={profiled ? ["Column", "DuckDB type", "Declared type", "Empty", "Distinct values", "Personal data", "Description"] : ["Column", "DuckDB type", "Nullable", "Description"]}
+              rows={dt.columns.map((c) => {
+                if (!profiled) return [code(c.name), <span key="t" className="font-mono text-[12px]">{c.type}</span>, <span key="n" className="text-muted">{c.nullable ? "Yes" : "No"}</span>, <span key="x" className="block min-w-[200px] text-muted">{c.comment ?? ""}</span>];
                 const spec = contract?.fields.find((f) => f.name === c.name);
-                const drift = spec && c.observed !== "empty" && c.observed !== spec.type;
+                const prof = profiled.columns.find((x) => x.name === c.name);
+                const drift = spec && prof && prof.observed !== "empty" && !fitsDeclared(c.type, spec.type);
                 return [
                   code(c.name),
-                  <span key="d">{spec ? spec.type : <span className="text-muted">Not in a contract</span>}</span>,
-                  <span key="o" className="flex flex-wrap items-center gap-1">
-                    {c.observed}
+                  <span key="o" className="flex flex-wrap items-center gap-1 font-mono text-[12px]">
+                    {c.type}
                     {drift && <Badge tone="warn">Differs</Badge>}
                   </span>,
-                  <span key="n" className="tabular-nums">
-                    {pct(c.nullPct)}
+                  <span key="d">{spec ? spec.type : <span className="text-muted">Not in a contract</span>}</span>,
+                  <span key="e" className="tabular-nums">
+                    {prof ? pct(prof.nullPct) : ""}
                   </span>,
                   <span key="v" className="tabular-nums">
-                    {num(c.distinct)}
+                    {prof ? num(prof.distinct) : ""}
                   </span>,
                   spec ? spec.pii === "none" ? <span key="p" className="text-muted">No</span> : <Badge key="p" tone="warn">{spec.pii}</Badge> : <span key="p" className="text-muted">Unknown</span>,
                   <span key="x" className="block min-w-[200px] text-muted">
-                    {spec?.description ?? ""}
+                    {spec?.description ?? c.comment ?? ""}
                   </span>,
                 ];
               })}
             />
+            <p className="mt-3 text-[13px] text-muted">
+              Query it yourself in the <Link href="/sql" className="font-bold text-fg underline">SQL console</Link>. Analysts and marketers only see their masked views; data stewards see every layer.
+            </p>
           </>
         )}
       </Card>

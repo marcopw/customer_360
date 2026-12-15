@@ -11,6 +11,7 @@ export interface CrmContact {
   street: string | null;
   city: string | null;
   postcode: string | null;
+  country: string | null; // free text: "NL", "Nederland", "Netherlands"...
   birth_date: string | null; // YYYY-MM-DD
   lead_source: string;
   created_at: string;
@@ -26,6 +27,7 @@ export interface ShopCustomer {
   ship_address1: string | null;
   ship_city: string | null;
   ship_zip: string | null;
+  ship_country: string | null; // ISO 3166 alpha-2
   accepts_marketing: boolean;
   created_at: string;
   updated_at: string;
@@ -39,18 +41,18 @@ export interface ShopOrder {
   store_id: string | null;
   category: string;
   items: number;
-  total_gbp: number;
-  discount_gbp: number;
+  total_eur: number;
+  discount_eur: number;
   status: "fulfilled" | "returned" | "cancelled";
 }
 
 export interface LoyaltyMember {
   member_no: string;
-  full_name: string | null; // "SMITH, John" or "John Smith"
+  full_name: string | null; // "MEER, Jan van der" or "Jan van der Meer"
   email: string | null;
   mobile: string | null;
   postcode: string | null;
-  dob: string | null; // DD/MM/YYYY
+  dob: string | null; // DD-MM-YYYY
   home_store: string;
   tier: "Bronze" | "Silver" | "Gold";
   points: number;
@@ -128,6 +130,7 @@ export interface TruePerson {
   phone: string;
   householdId: string;
   city: string;
+  country: "NL" | "BE" | "DE";
   persona: Persona;
 }
 
