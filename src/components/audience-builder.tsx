@@ -40,14 +40,100 @@ function matches(row: ProfileLite, c: Condition, o: Ontology): boolean {
   }
 }
 
+type Mode = "any" | "all" | "none";
+const MODE_LABEL: Record<Mode, string> = { any: "Any of", all: "All of", none: "None of" };
+
+export interface AudienceDef {
+  segIds: string[];
+  segMode: Mode;
+  cats: string[];
+  catMode: Mode;
+  regions: string[];
+  regionMode: Exclude<Mode, "all">;
+  minClv: number;
+  channel: Channel;
+}
+
+export interface SavedAudience {
+  id: string;
+  name: string;
+  note: string;
+  savedAt: string;
+  def: AudienceDef;
+}
+
+const DEFAULT_DEF: AudienceDef = { segIds: ["at_risk"], segMode: "any", cats: [], catMode: "any", regions: [], regionMode: "any", minClv: 0, channel: "email" };
+const SAVED_KEY = "c360.savedAudiences";
+
+const combine = <T,>(mode: Mode, picked: T[], test: (x: T) => boolean) =>
+  picked.length === 0 || (mode === "any" ? picked.some(test) : mode === "all" ? picked.every(test) : !picked.some(test));
+
+/** Profiles that meet the audience definition, before channel rules and governance. */
+export function filterAudience(rows: ProfileLite[], d: AudienceDef, o: Ontology): ProfileLite[] {
+  const segs = o.segments.filter((s) => d.segIds.includes(s.id));
+  return rows.filter(
+    (r) =>
+      combine(d.segMode, segs, (s) => s.conditions.every((c) => matches(r, c, o))) &&
+      combine(d.catMode, d.cats, (c) => r.categories.includes(c)) &&
+      combine(d.regionMode, d.regions, (g) => r.region === g) &&
+      r.clv >= d.minClv,
+  );
+}
+
+const list = (xs: string[], mode: Mode) => {
+  const joiner = mode === "all" ? " and " : " or ";
+  return xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")}${joiner}${xs[xs.length - 1]}`;
+};
+
+/** The definition as one plain sentence, so a marketer can read back what they built. */
+export function describeAudience(d: AudienceDef, o: Ontology): string {
+  const segs = o.segments.filter((s) => d.segIds.includes(s.id)).map((s) => s.label.toLowerCase());
+  const cats = CATEGORIES.filter((c) => d.cats.includes(c.id)).map((c) => c.label.toLowerCase());
+  const parts: string[] = [];
+  if (segs.length) parts.push(d.segMode === "none" ? `customers who are not ${list(segs, "any")}` : `${list(segs, d.segMode)} customers`);
+  else parts.push("all customers");
+  if (cats.length) parts.push(d.catMode === "none" ? `who never bought ${list(cats, "any")}` : `who bought ${list(cats, d.catMode)}`);
+  if (d.regions.length) parts.push(d.regionMode === "none" ? `outside ${list(d.regions, "any")}` : `in ${list(d.regions, "any")}`);
+  if (d.minClv > 0) parts.push(`with a lifetime value of at least ${eur(d.minClv)}`);
+  const s = parts.join(" ");
+  return `${s.charAt(0).toUpperCase()}${s.slice(1)}, reached by ${CHANNELS.find((c) => c.id === d.channel)?.label.toLowerCase()}.`;
+}
+
+/** Explains a combination that can never match, so an empty result does not look like a bug. */
+function impossible(d: AudienceDef, o: Ontology): string | null {
+  if (d.segMode !== "all") return null;
+  const lifecycle = o.segments.filter((s) => d.segIds.includes(s.id) && s.conditions.length === 1 && s.conditions[0].property === "lifecycle_segment" && s.conditions[0].op === "=");
+  if (lifecycle.length > 1) return `${lifecycle.map((s) => s.label).join(" and ")} are lifecycle stages: a customer is in exactly one at a time, so "all of" them can never match. Use "any of", or combine one stage with segments such as Emailable or High value.`;
+  return null;
+}
+
 export function AudienceBuilder() {
   const { post, role, ontology } = useApp();
   const [rows, setRows] = useState<ProfileLite[] | null>(null);
-  const [segIds, setSegIds] = useState<string[]>(["at_risk"]);
-  const [cats, setCats] = useState<string[]>([]);
-  const [regions, setRegions] = useState<string[]>([]);
-  const [minClv, setMinClv] = useState(0);
-  const [channel, setChannel] = useState<Channel>("email");
+  const [def, setDef] = useState<AudienceDef>(DEFAULT_DEF);
+  const { segIds, cats, regions, minClv, channel } = def;
+  const patch = (p: Partial<AudienceDef>) => setDef((d) => ({ ...d, ...p }));
+  const [saved, setSaved] = useState<SavedAudience[]>([]);
+  const [saveName, setSaveName] = useState("");
+  const [saveNote, setSaveNote] = useState("");
+  const [loadedId, setLoadedId] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  useEffect(() => {
+    try {
+      const x = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "[]");
+      if (Array.isArray(x)) setSaved(x);
+    } catch {
+      /* private mode */
+    }
+  }, []);
+  const persist = (next: SavedAudience[]) => {
+    setSaved(next);
+    try {
+      localStorage.setItem(SAVED_KEY, JSON.stringify(next));
+    } catch {
+      /* storage full or blocked */
+    }
+  };
   const [exported, setExported] = useState<string | null>(null);
   const [showRemoved, setShowRemoved] = useState(false);
   const [page, setPage] = useState(0);
@@ -60,7 +146,7 @@ export function AudienceBuilder() {
   useEffect(() => {
     setExported(null);
     setPage(0);
-  }, [segIds, cats, regions, minClv, channel, showRemoved, role, ontology.id]);
+  }, [def, showRemoved, role, ontology.id]);
 
   const allRegions = useMemo(() => [...new Set((rows ?? []).map((r) => r.region).filter(Boolean) as string[])].sort(), [rows]);
   const consentPolicy = ontology.policies.find((p) => p.kind === "consent_for_activation" && p.roles.includes(role));
@@ -69,14 +155,7 @@ export function AudienceBuilder() {
 
   const result = useMemo(() => {
     if (!rows) return null;
-    const segs = ontology.segments.filter((s) => segIds.includes(s.id));
-    const base = rows.filter(
-      (r) =>
-        (segs.length === 0 || segs.some((s) => s.conditions.every((c) => matches(r, c, ontology)))) &&
-        (cats.length === 0 || cats.some((c) => r.categories.includes(c))) &&
-        (regions.length === 0 || (r.region && regions.includes(r.region))) &&
-        r.clv >= minClv,
-    );
+    const base = filterAudience(rows, def, ontology);
     // Every matching profile gets a status, so the page can show who is in and why anyone is out.
     const status = new Map<string, string | null>();
     for (const r of base) {
@@ -108,10 +187,18 @@ export function AudienceBuilder() {
     const conflicts = base.filter((r) => r.consentConflict).length;
     const byRegion = allRegions.map((g) => ({ label: g, value: final.filter((r) => r.region === g).length })).filter((x) => x.value > 0);
     return { base, eligible, final, status, removedConsent, removedAddress, householdsMerged, sourceRecords, conflicts, byRegion, value: final.reduce((s, r) => s + r.clv, 0) };
-  }, [rows, ontology, segIds, cats, regions, minClv, channel, consentPolicy, allRegions]);
+  }, [rows, ontology, def, channel, consentPolicy, allRegions]);
 
   if (!rows || !result) return <div className="h-96 animate-pulse rounded-2xl bg-panel-2/40" aria-label="Loading" />;
-  const toggle = (list: string[], set: (x: string[]) => void, v: string) => set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  const toggle = (key: "segIds" | "cats" | "regions", v: string) => patch({ [key]: def[key].includes(v) ? def[key].filter((x) => x !== v) : [...def[key], v] });
+  const why = impossible(def, ontology);
+  const saveCurrent = () => {
+    const item: SavedAudience = { id: `A-${Date.now().toString(36)}`, name: saveName.trim(), note: saveNote.trim(), savedAt: new Date().toISOString(), def };
+    persist([item, ...saved]);
+    setSaveName("");
+    setSaveNote("");
+    setLoadedId(item.id);
+  };
   const tooSmall = k > 0 && result.final.length > 0 && result.final.length < k;
   const finalSize = result.final.length;
 
@@ -141,16 +228,17 @@ export function AudienceBuilder() {
 
   return (
     <div className="grid gap-6 xl:grid-cols-[380px_minmax(0,1fr)]">
+      <div className="flex flex-col gap-6">
       <Card title="Define the audience" subtitle={`Building blocks come from the active ontology (${ontology.label.split(" · ")[0]}). Change the ontology and the definitions change with it.`}>
         <div className="flex flex-col gap-5">
           <fieldset>
-            <legend className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-faint">Segments (any of)</legend>
+            <GroupLegend label="Segments" mode={def.segMode} modes={["any", "all", "none"]} set={(m) => patch({ segMode: m })} />
             {ontology.segments.length === 0 ? (
-              <p className="text-[13px] text-muted">This ontology defines no segments. Switch to v2 or v3.</p>
+              <p className="text-[13px] text-muted">This ontology defines no segments. Switch to Level 2 or 3.</p>
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {ontology.segments.map((s) => (
-                  <Pill key={s.id} active={segIds.includes(s.id)} onClick={() => toggle(segIds, setSegIds, s.id)}>
+                  <Pill key={s.id} active={segIds.includes(s.id)} onClick={() => toggle("segIds", s.id)}>
                     <span title={s.definition}>{s.label}</span>
                   </Pill>
                 ))}
@@ -158,20 +246,20 @@ export function AudienceBuilder() {
             )}
           </fieldset>
           <fieldset>
-            <legend className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-faint">Bought (any of)</legend>
+            <GroupLegend label="Bought" mode={def.catMode} modes={["any", "all", "none"]} set={(m) => patch({ catMode: m })} />
             <div className="flex flex-wrap gap-1.5">
               {CATEGORIES.map((c) => (
-                <Pill key={c.id} active={cats.includes(c.id)} onClick={() => toggle(cats, setCats, c.id)}>
+                <Pill key={c.id} active={cats.includes(c.id)} onClick={() => toggle("cats", c.id)}>
                   {c.label}
                 </Pill>
               ))}
             </div>
           </fieldset>
           <fieldset>
-            <legend className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-faint">Region (any of)</legend>
+            <GroupLegend label="Region" mode={def.regionMode} modes={["any", "none"]} set={(m) => patch({ regionMode: m as AudienceDef["regionMode"] })} />
             <div className="flex flex-wrap gap-1.5">
               {allRegions.map((g) => (
-                <Pill key={g} active={regions.includes(g)} onClick={() => toggle(regions, setRegions, g)}>
+                <Pill key={g} active={regions.includes(g)} onClick={() => toggle("regions", g)}>
                   {g}
                 </Pill>
               ))}
@@ -179,14 +267,14 @@ export function AudienceBuilder() {
           </fieldset>
           <label className="block">
             <span className="mb-2 block text-[12px] font-semibold uppercase tracking-wider text-faint">Minimum lifetime value: {eur(minClv)}</span>
-            <input type="range" min={0} max={3000} step={100} value={minClv} onChange={(e) => setMinClv(Number(e.target.value))} className="w-full accent-[#e5218f]" />
+            <input type="range" min={0} max={3000} step={100} value={minClv} onChange={(e) => patch({ minClv: Number(e.target.value) })} className="w-full accent-[#e5218f]" />
           </label>
           <fieldset>
             <legend className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-faint">Channel</legend>
             <div className="flex flex-col gap-1.5">
               {CHANNELS.map((c) => (
                 <label key={c.id} className={`flex cursor-pointer items-start gap-2 rounded-xl border-[1.5px] px-3 py-2 text-[13px] ${channel === c.id ? "border-fg bg-[#ffb3dc]" : "border-line"}`}>
-                  <input type="radio" name="channel" checked={channel === c.id} onChange={() => setChannel(c.id)} className="mt-1 accent-[#e5218f]" />
+                  <input type="radio" name="channel" checked={channel === c.id} onChange={() => patch({ channel: c.id })} className="mt-1 accent-[#e5218f]" />
                   <span>
                     <span className="text-fg">{c.label}</span>
                     <span className="block text-[12px] text-muted">{c.note}</span>
@@ -198,7 +286,76 @@ export function AudienceBuilder() {
         </div>
       </Card>
 
+      <Card title="Saved segments" subtitle="Stored in this browser only, so nobody else sees them and nothing is sent to a server. Counts are live.">
+        <div className="flex flex-col gap-2">
+          <input value={saveName} onChange={(e) => setSaveName(e.target.value)} placeholder="Name, for example 'Lapsed climbers NL'" className="rounded-xl border-2 border-fg/30 bg-panel px-2.5 py-1.5 text-[13px] text-fg outline-none focus:border-fg" />
+          <input value={saveNote} onChange={(e) => setSaveNote(e.target.value)} placeholder="Note (optional)" className="rounded-xl border-2 border-fg/30 bg-panel px-2.5 py-1.5 text-[13px] text-fg outline-none focus:border-fg" />
+          <button type="button" disabled={saveName.trim().length < 2} onClick={saveCurrent} className="self-start rounded-xl bg-fg px-3.5 py-1.5 text-[13px] font-semibold text-paper hover:bg-pink hover:text-fg disabled:opacity-40">
+            Save current segment
+          </button>
+        </div>
+        {saved.length > 0 && (
+          <ul className="mt-4 flex flex-col gap-2">
+            {saved.map((a) => {
+              const n = filterAudience(rows, a.def, ontology).length;
+              return (
+                <li key={a.id} className={`rounded-xl border-[1.5px] px-3 py-2 text-[12.5px] ${loadedId === a.id ? "border-fg bg-yellow/40" : "border-fg/25 bg-panel"}`}>
+                  {renaming?.id === a.id && (
+                    <form
+                      className="mb-1.5 flex gap-1.5"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (renaming.name.trim()) persist(saved.map((x) => (x.id === a.id ? { ...x, name: renaming.name.trim() } : x)));
+                        setRenaming(null);
+                      }}
+                    >
+                      <input autoFocus aria-label="New name" value={renaming.name} onChange={(e) => setRenaming({ id: a.id, name: e.target.value })} className="flex-1 rounded-lg border-2 border-fg/30 bg-panel px-2 py-1 text-fg" />
+                      <button type="submit" className="rounded-lg bg-fg px-2 py-1 font-bold text-paper">
+                        Save
+                      </button>
+                    </form>
+                  )}
+                  <div className="flex items-start gap-2">
+                    <button type="button" onClick={() => (setDef(a.def), setLoadedId(a.id))} className="flex-1 text-left">
+                      <span className="font-bold text-fg">{a.name}</span>
+                      <span className="ml-2 tabular-nums text-muted">{num(n)} profiles</span>
+                      {a.note && <span className="block text-muted">{a.note}</span>}
+                      <span className="block text-faint">{describeAudience(a.def, ontology)}</span>
+                    </button>
+                  </div>
+                  <div className="mt-1.5 flex gap-3 text-[12px] font-bold">
+                    <button type="button" onClick={() => (setDef(a.def), setLoadedId(a.id))} className="text-fg underline decoration-pink decoration-2 underline-offset-2">
+                      Load
+                    </button>
+                    <button type="button" onClick={() => persist([{ ...a, id: `A-${Date.now().toString(36)}`, name: `${a.name} (copy)`, savedAt: new Date().toISOString() }, ...saved])} className="text-fg">
+                      Duplicate
+                    </button>
+                    <button type="button" onClick={() => setRenaming({ id: a.id, name: a.name })} className="text-fg">
+                      Rename
+                    </button>
+                    {loadedId === a.id && JSON.stringify(a.def) !== JSON.stringify(def) && (
+                      <button type="button" onClick={() => persist(saved.map((x) => (x.id === a.id ? { ...x, def, savedAt: new Date().toISOString() } : x)))} className="text-fg">
+                        Update with current
+                      </button>
+                    )}
+                    <button type="button" onClick={() => (persist(saved.filter((x) => x.id !== a.id)), loadedId === a.id && setLoadedId(null))} className="ml-auto text-s8">
+                      Delete
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
+      </div>
+
       <div className="flex min-w-0 flex-col gap-6">
+        <div className="rounded-2xl border-2 border-fg bg-yellow px-4 py-3">
+          <p className="text-[11.5px] font-bold uppercase tracking-wider text-fg/70">Your audience</p>
+          <p className="mt-0.5 text-[15px] font-bold leading-snug text-fg">{describeAudience(def, ontology)}</p>
+          {why && <p className="mt-1.5 text-[13px] text-fg">{why}</p>}
+        </div>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Stat label="Matching profiles" value={num(result.base.length)} sub={`${num(result.sourceRecords)} source records behind the eligible ones`} />
           <Stat label="Ready to activate" value={num(finalSize)} sub={channel === "email" ? `${num(result.removedConsent)} removed for consent` : channel === "direct_mail" ? `${num(result.householdsMerged)} household duplicates folded` : "with a matchable email"} tone="brand" />
@@ -211,7 +368,7 @@ export function AudienceBuilder() {
             <li className="flex items-start gap-2">
               {channel === "email" ? (consentPolicy ? <Badge tone="good">✓ Applied</Badge> : <Badge tone="bad">✕ Missing</Badge>) : <Badge>Not needed</Badge>}
               <span className="text-muted">
-                <span className="text-fg">Consent for activation.</span> {consentPolicy ? consentPolicy.description : "The active ontology has no consent policy. This audience would include people who unsubscribed. Switch to v3."}
+                <span className="text-fg">Consent for activation.</span> {consentPolicy ? consentPolicy.description : "The active ontology has no consent policy. This audience would include people who unsubscribed. Switch to Level 3."}
               </span>
             </li>
             <li className="flex items-start gap-2">
@@ -312,5 +469,27 @@ export function AudienceBuilder() {
         </Card>
       </div>
     </div>
+  );
+}
+
+function GroupLegend({ label, mode, modes, set }: { label: string; mode: Mode; modes: Mode[]; set: (m: Mode) => void }) {
+  return (
+    <legend className="mb-2 flex w-full items-center gap-2">
+      <span className="text-[12px] font-semibold uppercase tracking-wider text-faint">{label}</span>
+      <span className="ml-auto inline-flex overflow-hidden rounded-full border-2 border-fg/30" role="radiogroup" aria-label={`How to combine ${label.toLowerCase()}`}>
+        {modes.map((m) => (
+          <button
+            key={m}
+            type="button"
+            role="radio"
+            aria-checked={mode === m}
+            onClick={() => set(m)}
+            className={`px-2 py-0.5 text-[11.5px] font-bold ${mode === m ? "bg-fg text-paper" : "text-fg hover:bg-yellow/50"}`}
+          >
+            {MODE_LABEL[m]}
+          </button>
+        ))}
+      </span>
+    </legend>
   );
 }
