@@ -6,6 +6,8 @@ import { runEvals } from "@/lib/evals/runner";
 import { V1, V2, V3 } from "@/lib/ontology/versions";
 import { validateOntology } from "@/lib/ontology/utils";
 import { runPipeline, type PipelineOutput } from "@/lib/pipeline";
+import { NBA_RULES } from "@/lib/profile/nba-rules";
+import { profileTable } from "@/lib/models/profile-schema";
 
 let r: PipelineOutput;
 let rows: DataRow[];
@@ -80,5 +82,33 @@ describe("ontology-grounded agent", () => {
     const o = structuredClone(V3);
     o.segments.find((s) => s.id === "active")!.synonyms.push("shopped with us in the last year");
     expect(answerDeterministic(q, o, rows, "analyst").status).toBe("answered");
+  });
+});
+
+describe("phase 0: explainable actions and data models", () => {
+  it("names the rule behind every next best action", () => {
+    const ids = new Set(NBA_RULES.map((x) => x.id));
+    expect(r.profiles.every((p) => ids.has(p.nba.rule) && p.nba.inputs.length > 0)).toBe(true);
+    expect(r.lite.every((p) => ids.has(p.nbaRule))).toBe(true);
+    // service recovery wins over the segment rule
+    const r1 = r.profiles.filter((p) => p.support.open > 0 && p.support.lowCsat);
+    expect(r1.every((p) => p.nba.rule === "R1")).toBe(true);
+  });
+
+  it("profiles every physical table and flags contract drift", () => {
+    expect(r.meta.schema.map((s) => s.table)).toContain("profile_summary");
+    const loyalty = r.meta.schema.find((s) => s.table === "loyalty_members")!;
+    expect(loyalty.rows).toBe(r.meta.tables.loyalty_members);
+    // loyalty exports dates as DD/MM/YYYY, so the column is observed as text, not as a date
+    expect(loyalty.columns.find((c) => c.name === "dob")!.observed).toBe("string");
+  });
+
+  it("infers column types and empty shares", () => {
+    const t = profileTable("t", [
+      { a: 1, b: "2026-01-02", c: null },
+      { a: 2, b: "2026-01-03T10:00:00Z", c: "x" },
+    ]);
+    expect(t.columns.map((c) => c.observed)).toEqual(["number", "datetime", "string"]);
+    expect(t.columns[2].nullPct).toBe(0.5);
   });
 });

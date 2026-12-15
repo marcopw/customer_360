@@ -4,6 +4,7 @@ import { ArrowLeft, Lightbulb } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Graph } from "@/lib/graph/build";
+import { NBA_RULES } from "@/lib/profile/nba-rules";
 import type { Profile } from "@/lib/profile/types";
 import type { AttributeLineage } from "@/lib/resolution/survivorship";
 import { CATEGORIES } from "@/lib/data/reference";
@@ -84,6 +85,14 @@ export function CustomerDetail({ id }: { id: string }) {
           <p className="mt-1.5 font-display text-[22px] leading-tight text-fg">{p.nba.action}</p>
           <p className="mt-2 text-[13.5px] font-medium text-fg">{p.nba.reason}</p>
           <p className="mt-1 text-[12px] font-bold text-fg">Channel: {p.nba.channel}</p>
+          <p className="mt-3 border-t-[1.5px] border-fg/30 pt-2 text-[12px] font-bold text-fg">
+            Rule {p.nba.rule}: {NBA_RULES.find((r) => r.id === p.nba.rule)?.label}. Deterministic, no AI.
+          </p>
+          <ul className="mt-1 text-[12px] text-fg">
+            {p.nba.inputs.map((i) => (
+              <li key={i}>{i}</li>
+            ))}
+          </ul>
         </div>
       </header>
 

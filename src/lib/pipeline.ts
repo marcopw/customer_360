@@ -2,6 +2,7 @@
  * End-to-end pipeline: generate -> contract checks -> standardise -> match -> cluster ->
  * survive -> profile -> evaluate. Pure function; scripts/pipeline.ts writes its output.
  */
+import { profileTable, type TableProfile } from "./models/profile-schema";
 import { generate } from "./data/generate";
 import { AS_OF } from "./data/random";
 import type { SourceTables, TableName } from "./data/types";
@@ -61,6 +62,8 @@ export interface PipelineOutput {
     truePersons: number;
     survivorshipRules: typeof SURVIVORSHIP_RULES;
     stages: { id: string; label: string; input: number; output: number; ms: number }[];
+    /** Observed physical schema of every source table and of the profile summary. */
+    schema: TableProfile[];
   };
   quality: QualityReport & { quarantineTotal: number };
   monitor: MonitorResult;
@@ -149,6 +152,10 @@ export function runPipeline(seed = 20261214): PipelineOutput {
       truePersons: truth.persons.length,
       survivorshipRules: SURVIVORSHIP_RULES,
       stages,
+      schema: [
+        ...(Object.keys(tables) as TableName[]).map((t) => profileTable(t, tables[t] as unknown as Record<string, unknown>[])),
+        profileTable("profile_summary", lite as unknown as Record<string, unknown>[]),
+      ],
     },
     quality: { ...report, quarantine: report.quarantine.slice(0, 300), quarantineTotal },
     monitor,

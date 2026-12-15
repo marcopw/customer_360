@@ -129,7 +129,7 @@ export function CustomerList() {
               {Math.round(r.churnRisk * 100)}%
             </span>,
             r.emailConsent ? <Badge key="e" tone="good">✓ Yes</Badge> : <Badge key="e">{r.consentConflict ? "No · conflict" : "No"}</Badge>,
-            <span key="nba" className="block min-w-[200px] text-muted">{r.nba}</span>,
+            <span key="nba" className="block min-w-[200px] text-muted"><span className="mr-1 font-bold text-fg" title="Deterministic rule from the next best action catalogue">{r.nbaRule}</span>{r.nba}</span>,
           ])}
         />
         <div className="mt-3 flex items-center justify-between text-[12.5px] text-muted">

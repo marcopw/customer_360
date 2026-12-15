@@ -2,6 +2,7 @@
  * Builds golden 360 profiles from identity clusters: survivorship for identity, then
  * behaviour joined from every system through the source keys in the cluster.
  */
+import { NBA_RULES } from "./nba-rules";
 import { AS_OF, daysBetween } from "../data/random";
 import { CAMPAIGNS, CATEGORIES, CITIES, STORES } from "../data/reference";
 import type { SourceTables } from "../data/types";
@@ -177,7 +178,7 @@ export function buildProfiles(
       churnRisk: round2(churnRisk),
       churnBand: churnRisk >= 0.6 ? "high" : churnRisk >= 0.3 ? "medium" : "low",
       topCategory,
-      nba: { action: "", reason: "", channel: "" },
+      nba: { action: "", reason: "", channel: "", rule: "", inputs: [] },
       consent: { email: identity.emailConsent.value, rule: identity.emailConsent.rule, conflict: identity.emailConsent.conflict },
       dqFlags,
       timeline: buildTimeline(orders, tickets, evs, web, loy?.joined_on ?? null),
@@ -213,32 +214,36 @@ export function buildProfiles(
   return profiles;
 }
 
+export { NBA_RULES };
+
 export function nextBestAction(p: Profile, highValueClv: number): Profile["nba"] {
   const cat = p.topCategory ? catLabel(p.topCategory).toLowerCase() : "new season kit";
   const channel = p.consent.email ? "Email" : p.web.sessions30d > 0 ? "App push" : "Store or paid social";
+  const base = [`Segment: ${p.segment}`, `Email consent: ${p.consent.email ? "yes" : "no"}`];
+  const out = (rule: string, action: string, reason: string, ch: string, inputs: string[]): Profile["nba"] => ({ action, reason, channel: ch, rule, inputs });
   if (p.support.open > 0 && p.support.lowCsat)
-    return { action: "Service recovery call", reason: "Open ticket and a low satisfaction score: fix the issue before any marketing", channel: "Customer service" };
+    return out("R1", "Service recovery call", "Open ticket and a low satisfaction score: fix the issue before any marketing", "Customer service", [`Open tickets: ${p.support.open}`, "Low CSAT: yes"]);
   switch (p.segment) {
     case "Champion":
-      return { action: `Early access to the new ${cat} range`, reason: "Top recency and frequency; reward rather than discount", channel };
+      return out("R2", `Early access to the new ${cat} range`, "Top recency and frequency; reward rather than discount", channel, [...base, `Top category: ${cat}`]);
     case "Loyal":
       return p.loyalty
-        ? { action: "Loyalty tier upgrade nudge", reason: `${p.loyalty.tier} member buying regularly`, channel }
-        : { action: "Invite to the loyalty programme", reason: "Regular buyer without a loyalty card", channel };
+        ? out("R3", "Loyalty tier upgrade nudge", `${p.loyalty.tier} member buying regularly`, channel, [...base, `Loyalty tier: ${p.loyalty.tier}`])
+        : out("R4", "Invite to the loyalty programme", "Regular buyer without a loyalty card", channel, [...base, "Loyalty member: no"]);
     case "At risk":
       return p.clv.total >= highValueClv
-        ? { action: "Personal win-back offer, 15% off", reason: "High lifetime value and 6 to 12 months since the last order", channel }
-        : { action: `Win-back content: ${cat} care guide`, reason: "Purchases slowing down; re-engage without margin cost", channel };
+        ? out("R5", "Personal win-back offer, 15% off", "High lifetime value and 6 to 12 months since the last order", channel, [...base, `Lifetime value: ${Math.round(p.clv.total)} (top 10% from ${Math.round(highValueClv)})`])
+        : out("R6", `Win-back content: ${cat} care guide`, "Purchases slowing down; re-engage without margin cost", channel, [...base, `Lifetime value: ${Math.round(p.clv.total)} (below top 10% at ${Math.round(highValueClv)})`]);
     case "Lapsed":
-      return { action: "Reactivation journey", reason: "No order for over a year", channel: p.consent.email ? "Email" : "Paid social (customer match)" };
+      return out("R7", "Reactivation journey", "No order for over a year", p.consent.email ? "Email" : "Paid social (customer match)", [...base, `Days since last order: ${p.recencyDays ?? "never"}`]);
     case "New":
-      return { action: `Onboarding series for ${cat}`, reason: "First order in the last 90 days; second order is the key milestone", channel };
+      return out("R8", `Onboarding series for ${cat}`, "First order in the last 90 days; second order is the key milestone", channel, [...base, `Top category: ${cat}`]);
     case "Prospect":
       return p.web.cartAdds > 0
-        ? { action: "Abandoned basket reminder", reason: "Added to basket but never ordered", channel }
-        : { action: "Welcome offer on first order", reason: "Known contact who has not bought yet", channel };
+        ? out("R9", "Abandoned basket reminder", "Added to basket but never ordered", channel, [...base, `Basket adds: ${p.web.cartAdds}`])
+        : out("R10", "Welcome offer on first order", "Known contact who has not bought yet", channel, [...base, "Basket adds: 0"]);
     default:
-      return { action: `Cross-sell around ${cat}`, reason: "Recent buyer with one or two orders", channel };
+      return out("R11", `Cross-sell around ${cat}`, "Recent buyer with one or two orders", channel, [...base, `Orders: ${p.orders.count}`]);
   }
 }
 
@@ -324,6 +329,7 @@ export function toLite(p: Profile): ProfileLite {
     householdId: p.householdId,
     sessions30d: p.web.sessions30d,
     nba: p.nba.action,
+    nbaRule: p.nba.rule,
     postcode: p.identity.postcode.value,
     age: p.age,
     fulfilledOrders: p.orders.fulfilled,

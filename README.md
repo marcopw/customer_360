@@ -20,10 +20,11 @@ Everything runs on synthetic data for **Kestrel Outdoor**, a fictional UK outdoo
 |---|---|
 | **The story** | The business case, computed from the pipeline: wasted mail, overstated email reach, consent conflicts, hidden value |
 | **Sources and lineage** | Six systems with real-world export quirks, their data contracts, raw sample rows (PII masked by role) and survivorship rules |
+| **Data models** | Conceptual (ontology), logical (entities and keys) and physical (every table profiled on each run, with declared versus observed types) models, linked level to level |
 | **Data quality** | 34 checks across six dimensions, quarantine with reasons, a replayed month of monitoring with robust z-score alerts and four incidents |
 | **Entity resolution** | Fellegi-Sunter matching trained by EM without labels. A live threshold slider re-clusters in the browser; each pair has an evidence waterfall |
-| **Customer profiles** | Golden records with per-attribute lineage, unified timeline, RFM, CLV, churn risk, next best action and an ego graph |
-| **Audience builder** | Ontology-driven segments, consent resolved per person, household de-duplication, ID-only export |
+| **Customer profiles** | Golden records with per-attribute lineage, unified timeline, RFM, CLV, churn risk, next best action (with the deterministic rule that chose it) and an ego graph |
+| **Audience builder** | Ontology-driven segments, consent resolved per person, household de-duplication, the audience listed on screen with the reason anyone was removed, the next best action rule catalogue, ID-only export |
 | **Ontology studio** | Edit synonyms, definitions, conditions, PII classes and policies; validate, diff, save a version and see which eval cases it fixes or breaks |
 | **Knowledge graph** | Ego networks and whole-graph counts that change with the ontology version |
 | **Ask the agent** | Plain-English questions answered with a plan, trace, citations and policy decisions. Deterministic engine by default, Claude optional |

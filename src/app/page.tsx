@@ -1,4 +1,4 @@
-import { ArrowRight, Boxes, BookOpenCheck, Database, FlaskConical, GitMerge, MessageSquareText, ShieldCheck, Users } from "lucide-react";
+import { ArrowRight, Boxes, BookOpenCheck, Database, FlaskConical, GitMerge, Layers, MessageSquareText, ShieldCheck, Users } from "lucide-react";
 import Link from "next/link";
 import { Card, gbp, num, pct } from "@/components/ui";
 import { EvalClimb } from "@/components/viz/eval-climb";
@@ -155,10 +155,11 @@ export default function StoryPage() {
 
       {/* Tour */}
       <section>
-        <SectionTitle eyebrow="Guided tour" title="Seven stops, about ten minutes" lead="Each page explains what it shows, why it matters and what the production equivalent would be." />
+        <SectionTitle eyebrow="Guided tour" title="Nine stops, about fifteen minutes" lead="Each page explains what it shows, why it matters and what the production equivalent would be." />
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {[
             { href: "/sources", icon: Database, title: "Sources and lineage", body: "Six systems, their contracts, sample rows and where every golden attribute comes from." },
+            { href: "/models", icon: Layers, title: "Data models", body: "The ontology, the logical entities and the physical tables, linked level to level and profiled on every run." },
             { href: "/quality", icon: BookOpenCheck, title: "Data quality", body: `${quality.results.length} contract checks across six dimensions, quarantine, and a month of monitoring with four real incidents.` },
             { href: "/resolution", icon: GitMerge, title: "Entity resolution", body: "Fellegi-Sunter matching trained without labels. Drag the threshold and watch precision and recall move." },
             { href: "/customers", icon: Users, title: "Customer 360", body: "Golden profiles with lineage per attribute, a unified timeline, CLV, churn risk and next best action." },

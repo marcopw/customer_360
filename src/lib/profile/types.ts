@@ -57,7 +57,7 @@ export interface Profile {
   churnRisk: number;
   churnBand: "low" | "medium" | "high";
   topCategory: string | null;
-  nba: { action: string; reason: string; channel: string };
+  nba: { action: string; reason: string; channel: string; rule: string; inputs: string[] };
   consent: { email: boolean; rule: string; conflict: boolean };
   dqFlags: string[];
   timeline: TimelineEvent[];
@@ -91,6 +91,7 @@ export interface ProfileLite {
   householdId: string;
   sessions30d: number;
   nba: string;
+  nbaRule: string;
   postcode: string | null;
   age: number | null;
   fulfilledOrders: number;
