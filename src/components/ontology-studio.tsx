@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { compareRuns, type EvalCase, type EvalRun } from "@/lib/evals/runner";
 import type { ElementKind, OntPolicy, Ontology, Role } from "@/lib/ontology/types";
 import { diffOntologies, elementCount, validateOntology, type ValidationIssue } from "@/lib/ontology/utils";
+import { maturityFor } from "@/lib/ontology/maturity";
 import { useApp } from "./providers";
 import { Badge, Card, Pill } from "./ui";
 
@@ -241,12 +242,13 @@ export function OntologyStudio() {
             </Card>
           )}
 
-          <Card title="Versions">
+          <Card title="Maturity levels and versions" subtitle="Three shipped levels; your own versions appear below them.">
             <ul className="flex flex-col gap-1.5">
               {versions.map((v) => (
                 <li key={v.id} className={`flex items-center gap-2 rounded-xl border-[1.5px] px-3 py-2 text-[13px] ${v.id === ontology.id ? "border-fg bg-[#ffb3dc]" : "border-line"}`}>
                   <button type="button" onClick={() => setActiveId(v.id)} className="flex-1 text-left text-fg hover:text-brand">
                     {v.label}
+                    {maturityFor(v.id) && <span className="block text-[11.5px] leading-snug text-muted">{maturityFor(v.id)!.has}</span>}
                     <span className="block text-[11.5px] text-faint">
                       {v.author} · {v.createdAt}
                     </span>

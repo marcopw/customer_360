@@ -23,7 +23,7 @@ export default function AskPage() {
         <Badge tone="warn">Policy-enforced</Badge>
       </PageHeader>
       <AgentChat suggestions={SUGGESTIONS} />
-      <p className="mt-4 text-[12.5px] text-faint">Try switching the ontology to v1 in the top bar and asking the same question, or switch your role to Data steward and ask for an email address.</p>
+      <p className="mt-4 text-[12.5px] text-faint">Try switching the ontology to Level 1 in the top bar and asking the same question, or switch your role to Data steward and ask for an email address.</p>
     </div>
   );
 }
