@@ -3,7 +3,7 @@
 import { ArrowUp, Bot, ChevronDown, Cpu, ShieldAlert, Sparkles, User } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import type { AgentAnswer } from "@/lib/agent/types";
+import type { AgentAnswer, EngineId } from "@/lib/agent/types";
 import { eur, num, pct } from "@/lib/money";
 import { SimpleBars } from "./charts";
 import { useApp } from "./providers";
@@ -34,17 +34,22 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
   const { post, ontology, role } = useApp();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
-  const [engine, setEngine] = useState<"deterministic" | "claude">("deterministic");
-  const [claude, setClaude] = useState<{ available: boolean; model: string } | null>(null);
+  const [engine, setEngine] = useState<EngineId>("deterministic");
+  const [ai, setAi] = useState<AiStatus | null>(null);
+  const [honeypot, setHoneypot] = useState("");
   const [busy, setBusy] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    fetch("/api/claude-status")
+  const refreshAi = () =>
+    fetch("/api/ai-status", { cache: "no-store" })
       .then((r) => r.json())
-      .then(setClaude)
-      .catch(() => setClaude({ available: false, model: "" }));
+      .then(setAi)
+      .catch(() => setAi(null));
+  useEffect(() => {
+    void refreshAi();
   }, []);
+  const provider = ai?.providers.find((p) => p.id === engine);
+  const anyAvailable = ai?.providers.some((p) => p.available);
   // Braces matter: newer browsers return a Promise from scrollIntoView, which React would treat as a cleanup function.
   useEffect(() => {
     if (turns.length) endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -68,8 +73,9 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
     setInput("");
     setBusy(true);
     try {
-      const answer = await post<AgentAnswer>("/api/ask", { question: q, engine });
+      const answer = await post<AgentAnswer>("/api/ask", { question: q, engine, challenge: ai?.challenge, website: honeypot });
       setTurns((t) => t.map((x) => (x.id === id ? { ...x, answer } : x)));
+      if (engine !== "deterministic") void refreshAi();
     } catch (e) {
       setTurns((t) => t.map((x) => (x.id === id ? { ...x, error: e instanceof Error ? e.message : "Request failed" } : x)));
     } finally {
@@ -85,16 +91,25 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
           <button type="button" onClick={() => setEngine("deterministic")} className={`inline-flex items-center gap-1.5 rounded-xl border-[1.5px] px-2.5 py-1 text-[12.5px] ${engine === "deterministic" ? "border-fg bg-[#ffb3dc] font-bold text-fg" : "border-line text-muted"}`}>
             <Cpu size={13} aria-hidden /> Ontology parser
           </button>
-          <button
-            type="button"
-            disabled={!claude?.available}
-            onClick={() => setEngine("claude")}
-            title={claude?.available ? `Uses ${claude.model}` : "Set ANTHROPIC_API_KEY on the server to enable"}
-            className={`inline-flex items-center gap-1.5 rounded-xl border-[1.5px] px-2.5 py-1 text-[12.5px] disabled:cursor-not-allowed disabled:opacity-50 ${engine === "claude" ? "border-fg bg-[#cdb8ef] font-bold text-fg" : "border-line text-muted"}`}
-          >
-            <Sparkles size={13} aria-hidden /> Claude
-          </button>
-          <span className="text-[11.5px] text-faint">{claude?.available ? `${claude.model}, same tools and policies` : "Claude is optional; add an API key to enable it"}</span>
+          {(ai?.providers ?? []).map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              disabled={!p.available}
+              onClick={() => setEngine(p.id)}
+              title={p.available ? `${p.vendor} ${p.model}` : `Not configured: set ${p.keyEnv} on the server to enable`}
+              className={`inline-flex items-center gap-1.5 rounded-xl border-[1.5px] px-2.5 py-1 text-[12.5px] disabled:cursor-not-allowed disabled:opacity-50 ${engine === p.id ? "border-fg bg-[#cdb8ef] font-bold text-fg" : "border-line text-muted"}`}
+            >
+              <Sparkles size={13} aria-hidden /> {p.label}
+            </button>
+          ))}
+          <span className="text-[11.5px] text-faint">
+            {provider
+              ? `${provider.model} · same tool and policies · ${ai!.budget.requestsLeft} of ${ai!.budget.requestsPerDay} free AI questions left today (shared)`
+              : anyAvailable
+                ? "Pick a language model to plan through the same validated tool"
+                : "Language models are optional; the host adds a server-side API key to enable them"}
+          </span>
           <span className="ml-auto flex gap-1.5">
             <Badge tone="violet">{ontology.label.split(" · ")[0]}</Badge>
             <Badge>{role}</Badge>
@@ -147,6 +162,7 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
           }}
           className="flex items-center gap-2 border-t border-line p-3"
         >
+          <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden className="absolute -left-[9999px] h-0 w-0 opacity-0" />
           <label htmlFor="q" className="sr-only">
             Your question
           </label>
@@ -155,7 +171,7 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="e.g. Which region has the highest average lifetime value?"
-            maxLength={500}
+            maxLength={engine === "deterministic" ? 500 : (ai?.caps.questionChars ?? 300)}
             className="flex-1 rounded-full border-2 border-fg bg-panel px-5 py-2.5 text-[14px] text-fg outline-none placeholder:text-faint focus:border-fg"
           />
           <button type="submit" disabled={busy || !input.trim()} className="rounded-xl bg-brand p-2.5 text-paper hover:bg-pink hover:text-fg disabled:opacity-40" aria-label="Ask">
@@ -184,6 +200,13 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
   );
 }
 
+interface AiStatus {
+  providers: { id: Exclude<EngineId, "deterministic">; label: string; vendor: string; model: string; available: boolean; keyEnv: string }[];
+  budget: { requestsLeft: number; requestsPerDay: number; resetsAt: string };
+  caps: { questionChars: number; maxCustomers: number };
+  challenge: string;
+}
+
 function AnswerCard({ a, ontologyLabel }: { a: AgentAnswer; ontologyLabel: string }) {
   const [open, setOpen] = useState(false);
   const v = fmtValue(a);
@@ -198,9 +221,10 @@ function AnswerCard({ a, ontologyLabel }: { a: AgentAnswer; ontologyLabel: strin
           </Badge>
         )}
         <span className="text-[11.5px] text-faint">
-          {a.engine === "claude" ? "Claude" : "Ontology parser"} · {ontologyLabel.split(" · ")[0]} · {a.latencyMs ?? 0} ms
+          {a.engine === "deterministic" ? "Ontology parser" : `${a.engine === "claude" ? "Claude" : "Mistral"}${a.model ? ` (${a.model})` : ""}`} · {ontologyLabel.split(" · ")[0]} · {a.latencyMs ?? 0} ms
         </span>
       </div>
+      {a.notice && <p className="mb-2 rounded-lg border-[1.5px] border-fg bg-yellow px-2.5 py-1.5 text-[12.5px] text-fg">{a.notice}</p>}
       {v && a.status === "answered" && <p className="font-display text-3xl tabular-nums text-fg">{v}</p>}
       <p className="text-[14px] leading-relaxed text-fg/90">{a.text}</p>
 

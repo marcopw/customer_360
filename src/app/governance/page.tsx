@@ -46,7 +46,7 @@ export default function GovernancePage() {
             ])}
           />
         </Card>
-        <Card title="Policies in force" subtitle="Enforced in the executor that every engine must call. Claude cannot talk its way around them because it never touches the data directly.">
+        <Card title="Policies in force" subtitle="Enforced in the executor that every engine must call. A language model cannot talk its way around them because it never touches the data directly.">
           <ul className="flex flex-col gap-3">
             {o.policies.map((p) => (
               <li key={p.id} className="rounded-xl border border-line bg-panel-2/40 p-3.5">
@@ -103,7 +103,7 @@ export default function GovernancePage() {
             <dt className="text-faint">CLV and churn</dt>
             <dd className="text-muted">Transparent heuristics from RFM, not trained models. Suitable for ranking and illustration; a real deployment would fit BG/NBD and Gamma-Gamma or a gradient-boosted model with a holdout.</dd>
             <dt className="text-faint">Agent</dt>
-            <dd className="text-muted">Deterministic ontology parser by default. Optional Claude engine plans through the same validated tool; it receives the ontology catalogue and policy-filtered results only.</dd>
+            <dd className="text-muted">Deterministic ontology parser by default. Optional Claude and Mistral engines plan through the same validated tool; they receive the ontology catalogue and policy-filtered results only, at most 25 customers per answer.</dd>
             <dt className="text-faint">Human oversight</dt>
             <dd className="text-muted">Stewards review borderline pairs, own the ontology and approve version changes through the eval gate.</dd>
           </dl>

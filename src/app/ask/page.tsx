@@ -17,7 +17,7 @@ export default function AskPage() {
       <PageHeader
         eyebrow="Grounded AI"
         title="An agent that shows its working"
-        lead="Questions are linked to ontology elements, turned into a plan, validated, run against governed golden profiles and checked against policy. The default engine is a deterministic ontology parser that needs no API key. Add a key and Claude plans through the very same tool and policies, so the ontology governs both."
+        lead="Questions are linked to ontology elements, turned into a plan, validated, run against governed golden profiles and checked against policy. The default engine is a deterministic ontology parser that needs no API key. Add a server-side key and Claude or Mistral plan through the very same tool and policies, so the ontology governs every engine. Visitors get a small shared daily allowance; when it runs out, the parser answers."
       >
         <Badge tone="brand">Cites its sources</Badge>
         <Badge tone="warn">Policy-enforced</Badge>

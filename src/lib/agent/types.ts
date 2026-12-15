@@ -12,6 +12,8 @@ export interface Plan {
   purpose: "analysis" | "activation";
 }
 
+export type EngineId = "deterministic" | "claude" | "mistral";
+
 export interface TraceStep {
   step: string;
   detail: string;
@@ -32,7 +34,11 @@ export interface AgentAnswer {
   trace: TraceStep[];
   unknownTerms?: string[];
   confidence: number;
-  engine: "deterministic" | "claude";
+  engine: EngineId;
+  /** Model that wrote the answer, for language-model engines. */
+  model?: string;
+  /** Why a language-model request was answered by the deterministic engine instead. */
+  notice?: string;
   role: Role;
   latencyMs?: number;
 }

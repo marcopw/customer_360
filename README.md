@@ -71,13 +71,22 @@ npm run evals        # eval gate: fails if the default ontology drops below 90% 
 npm run build        # pipeline + production build
 ```
 
-### Optional: the Claude engine
+### Optional: language-model engines (Claude, Mistral)
 
-Create `.env.local` with `ANTHROPIC_API_KEY=...` (server-side only, never exposed to the browser). The engine uses `claude-opus-5-5` by default; override with `CLAUDE_MODEL`. Without a key the app is fully functional on the deterministic engine.
+Copy `.env.example` to `.env.local` and set `ANTHROPIC_API_KEY` and/or `MISTRAL_API_KEY`. Keys are read on the server only and never reach the browser. Each provider is a small adapter over its official SDK (`src/lib/agent/llm/`), and every provider plans through the same `run_plan` tool, so the ontology and the policies govern all of them. Adding OpenAI later is one more adapter file.
+
+Visitors can use the configured models for free within limits:
+
+- one global daily budget (`AI_DAILY_REQUESTS`, `AI_DAILY_TOKENS`); nothing about visitors is stored,
+- per-request caps: 300 characters per question, 3 tool rounds, 2,000 output tokens, at most 25 customers per answer,
+- a light bot check (signed, timestamped challenge, same-origin check, honeypot field),
+- when the budget is spent, a key is missing or the provider fails, the question is answered by the deterministic engine with a notice.
+
+Set a monthly spend limit in each provider's console as the hard stop: on serverless hosting each instance counts its own budget.
 
 ## Deploy to Vercel
 
-Import the repository in Vercel with default settings. The build command (`npm run build`) runs the pipeline, so the artifacts are generated during the build and bundled with the server functions. Optionally set `ANTHROPIC_API_KEY` and `NEXT_PUBLIC_REPO_URL`.
+Import the repository in Vercel with default settings. The build command (`npm run build`) runs the pipeline, so the artifacts are generated during the build and bundled with the server functions. Optionally set `ANTHROPIC_API_KEY`, `MISTRAL_API_KEY` and `NEXT_PUBLIC_REPO_URL` as environment variables (not prefixed with `NEXT_PUBLIC_` for keys).
 
 ## Production mapping
 
