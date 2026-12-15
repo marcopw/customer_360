@@ -5,6 +5,7 @@ import { Badge, Card, num, PageHeader, Stat, Table } from "@/components/ui";
 import { QualityMonitor } from "@/components/viz/quality-monitor";
 import { CONTRACTS, type Dimension } from "@/lib/quality/contracts";
 import { getMonitor, getQuality } from "@/lib/server/artifacts";
+import { pct } from "@/lib/money";
 
 export const metadata: Metadata = { title: "Data quality" };
 
@@ -60,7 +61,7 @@ export default function QualityPage() {
       </p>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat label="Overall quality score" value={`${(q.overallScore * 100).toFixed(1)}%`} sub="Mean pass rate across every check" tone="brand" />
+        <Stat label="Overall quality score" value={`${pct(q.overallScore, 1)}`} sub="Mean pass rate across every check" tone="brand" />
         <Stat label="Checks failing" value={fails} sub={`plus ${warns} warnings under their threshold`} tone={fails ? "bad" : "good"} />
         <Stat label="Rows quarantined" value={num(q.quarantineTotal)} sub="Held back with a reason, never silently dropped" />
         <Stat label="Open incidents" value={open} sub={`${monitor.incidents.length - open} resolved this month`} tone={open ? "warn" : "good"} />
@@ -90,13 +91,13 @@ export default function QualityPage() {
                   {DIMS.map((d) => {
                     const v = t.byDimension[d.id];
                     return (
-                      <td key={d.id} className="rounded-md px-2 py-2 tabular-nums" style={cellStyle(v)} title={v === undefined ? "No check" : `${labels[t.table]} · ${d.label}: ${(v * 100).toFixed(1)}%`}>
-                        {v === undefined ? "–" : `${(v * 100).toFixed(1)}%`}
+                      <td key={d.id} className="rounded-md px-2 py-2 tabular-nums" style={cellStyle(v)} title={v === undefined ? "No check" : `${labels[t.table]} · ${d.label}: ${pct(v, 1)}`}>
+                        {v === undefined ? "–" : `${pct(v, 1)}`}
                       </td>
                     );
                   })}
                   <td className="rounded-md px-2 py-2 font-medium tabular-nums" style={cellStyle(t.score)}>
-                    {(t.score * 100).toFixed(1)}%
+                    {pct(t.score, 1)}
                   </td>
                 </tr>
               ))}

@@ -12,6 +12,7 @@ import { SimpleBars } from "./charts";
 import { useApp } from "./providers";
 import { Badge, Card, eur, Meter, num, Stat, Table } from "./ui";
 import { ForceGraph } from "./viz/force-graph";
+import { fixed } from "@/lib/money";
 
 const SOURCE: Record<string, string> = { crm: "CRM", shop: "E-commerce", loyalty: "Loyalty", support: "Support", esp: "Email platform" };
 
@@ -163,7 +164,7 @@ export function CustomerDetail({ id }: { id: string }) {
                   <span className="font-mono text-faint">
                     {x.a.split(":")[1]} ↔ {x.b.split(":")[1]}
                   </span>
-                  <span className={`font-mono ${x.weight >= data.threshold ? "text-brand" : "text-muted"}`}>{x.weight.toFixed(1)} bits</span>
+                  <span className={`font-mono ${x.weight >= data.threshold ? "text-brand" : "text-muted"}`}>{fixed(x.weight, 1)} bits</span>
                   <span className="text-muted">
                     {x.levels
                       .map((l, i) => (l >= 0 && l < data.comparisons[i].levels.length - 1 ? `${data.comparisons[i].label}: ${data.comparisons[i].levels[l].toLowerCase()}` : null))

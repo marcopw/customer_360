@@ -6,7 +6,7 @@ import { clusterPairs, evaluateClusters, weightToProb, type CompactPair, type Gu
 import { axis, ChartTooltip, INK, Legend, SERIES, STATUS } from "../charts";
 import { useApp } from "../providers";
 import { Badge, Pill } from "../ui";
-import { num } from "@/lib/money";
+import { num, pct, fixed } from "@/lib/money";
 
 interface LinkagePayload {
   threshold: number;
@@ -92,7 +92,7 @@ export function ResolutionExplorer() {
           </label>
           <input id="thr" type="range" min={-6} max={30} step={1} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} className="w-full max-w-md accent-[#e5218f]" />
           <span className="font-mono text-[14px] text-fg">{threshold} bits</span>
-          <span className="text-[12.5px] text-muted">= {(weightToProb(threshold) * 100).toFixed(threshold > 10 ? 3 : 1)}% match probability</span>
+          <span className="text-[12.5px] text-muted">= {pct(weightToProb(threshold), threshold > 10 ? 3 : 1)} match probability</span>
           <div className="ml-auto flex gap-2">
             <Pill active={guardrails} onClick={() => setGuardrails(true)}>
               Household guardrails on
@@ -103,9 +103,9 @@ export function ResolutionExplorer() {
           </div>
         </div>
         <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-          <Metric label="Precision" value={`${(metrics.precision * 100).toFixed(1)}%`} hint="Merged pairs that are truly one person" />
-          <Metric label="Recall" value={`${(metrics.recall * 100).toFixed(1)}%`} hint="True pairs that were merged" />
-          <Metric label="F1" value={`${(metrics.f1 * 100).toFixed(1)}%`} hint="Balance of the two" strong />
+          <Metric label="Precision" value={`${pct(metrics.precision, 1)}`} hint="Merged pairs that are truly one person" />
+          <Metric label="Recall" value={`${pct(metrics.recall, 1)}`} hint="True pairs that were merged" />
+          <Metric label="F1" value={`${pct(metrics.f1, 1)}`} hint="Balance of the two" strong />
           <Metric label="Profiles" value={num(metrics.clusters)} hint={`${num(metrics.truePersons)} real people in the data`} />
           <Metric label="Wrongly fused" value={String(metrics.overMerged)} hint="Profiles holding two or more people" warn={metrics.overMerged > 5} />
           <Metric label="Merges blocked" value={String(metrics.mergesBlocked)} hint="Stopped by DOB or first-name guardrail" />
@@ -154,7 +154,7 @@ export function ResolutionExplorer() {
                     className={`w-full rounded-xl border-[1.5px] px-3 py-2 text-left text-[12.5px] transition ${selected === i ? "border-fg bg-[#ffb3dc]" : "border-line bg-panel-2/40 hover:border-line-2"}`}
                   >
                     <span className="flex items-center gap-2">
-                      <span className="font-mono text-fg">{w.toFixed(1)}</span>
+                      <span className="font-mono text-fg">{fixed(w, 1)}</span>
                       <Badge tone={merged ? "brand" : "neutral"}>{merged ? "merged" : "kept apart"}</Badge>
                       <span className={`ml-auto text-[11.5px] ${p[3] ? "text-s3" : "text-s2"}`}>{p[3] ? "truly same" : "truly different"}</span>
                     </span>
@@ -172,7 +172,7 @@ export function ResolutionExplorer() {
       {sel && (
         <div className="rounded-2xl border border-line bg-panel-2/40 p-5">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-[14px] font-medium text-fg">Why this pair scored {(sel[2] / 100).toFixed(1)} bits</p>
+            <p className="text-[14px] font-medium text-fg">Why this pair scored {fixed(sel[2] / 100, 1)} bits</p>
             <Badge tone={sel[3] ? "brand" : "warn"}>{sel[3] ? "Same person in the answer key" : "Different people in the answer key"}</Badge>
             {!data.steward && <span className="text-[12px] text-muted">Names shown as initials. Switch to Data steward to see them.</span>}
           </div>
@@ -237,13 +237,13 @@ function Waterfall({ priorBits, pair, bf, comparisons }: { priorBits: number; pa
             </span>
             <span className={`text-right font-mono ${s.bits >= 0 ? "text-fg" : "text-s8"}`}>
               {s.bits >= 0 ? "+" : ""}
-              {s.bits.toFixed(1)}
+              {fixed(s.bits, 1)}
             </span>
           </li>
         ))}
       </ul>
       <p className="mt-3 text-[13px] text-muted">
-        Total <span className="font-mono text-fg">{total.toFixed(1)} bits</span>, a match probability of {(weightToProb(total) * 100).toFixed(2)}%. Each bit doubles the odds. Bars to the right are evidence for a match, to the left against.
+        Total <span className="font-mono text-fg">{fixed(total, 1)} bits</span>, a match probability of {pct(weightToProb(total), 2)}. Each bit doubles the odds. Bars to the right are evidence for a match, to the left against.
       </p>
     </div>
   );

@@ -6,6 +6,7 @@ import { QUESTIONS, SCREENS, type QuestionId } from "@/lib/architecture";
 
 const INKS = ["bg-pink", "bg-teal", "bg-yellow"];
 import { getEvalRuns, getImpact, getLinkage, getMeta } from "@/lib/server/artifacts";
+import { fixed } from "@/lib/money";
 
 export default function StoryPage() {
   const meta = getMeta();
@@ -31,7 +32,7 @@ export default function StoryPage() {
     <div className="flex flex-col gap-14">
       {/* Hero */}
       <section className="relative">
-        <svg viewBox="0 0 900 560" className="pointer-events-none absolute -right-16 -top-10 hidden h-[600px] lg:block" aria-hidden>
+        <svg viewBox="0 0 900 560" className="pointer-events-none absolute -right-4 -top-10 hidden h-[600px] max-w-[60%] lg:block" aria-hidden>
           <circle cx={420} cy={280} r={250} fill="#ff48b0" opacity={0.85} style={{ mixBlendMode: "multiply" }} />
           <circle cx={600} cy={240} r={210} fill="#00a7b5" opacity={0.85} style={{ mixBlendMode: "multiply" }} />
           <circle cx={520} cy={420} r={150} fill="#ffd23f" style={{ mixBlendMode: "multiply" }} />
@@ -167,7 +168,7 @@ export default function StoryPage() {
 
       {/* Pipeline */}
       <section>
-        <SectionTitle eyebrow="The pipeline" title="Every stage is code, every number is reproducible" lead={`The whole system rebuilds from a fixed seed in about ${(totalMs / 1000).toFixed(1)} seconds at build time. Nothing on screen is hand-typed.`} />
+        <SectionTitle eyebrow="The pipeline" title="Every stage is code, every number is reproducible" lead={`The whole system rebuilds from a fixed seed in about ${fixed(totalMs / 1000, 1)} seconds at build time. Nothing on screen is hand-typed.`} />
         <ol className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
           {meta.stages.map((s, i) => (
             <li key={s.id} className="riso-card relative rounded-[22px] p-4">

@@ -33,3 +33,8 @@ export function num(x: number, maxDecimals = 2): string {
 export function pct(x: number, decimals = 1): string {
   return `${fmt(`pct${decimals}`, { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(x * 100)}%`;
 }
+
+/** A number with a fixed number of decimals in Dutch notation: 12.5 with 2 decimals becomes 12,50. */
+export function fixed(x: number, decimals = 1): string {
+  return fmt(`fix${decimals}`, { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(x);
+}

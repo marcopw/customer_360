@@ -3,6 +3,7 @@ import { Badge, Card, num, PageHeader, Stat, Table } from "@/components/ui";
 import { ResolutionExplorer } from "@/components/viz/resolution-explorer";
 import { SweepChart } from "@/components/viz/sweep-chart";
 import { getLinkage } from "@/lib/server/artifacts";
+import { pct, fixed } from "@/lib/money";
 
 export const metadata: Metadata = { title: "Entity resolution" };
 
@@ -23,8 +24,8 @@ export default function ResolutionPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Identity records in" value={num(l.records.length)} sub="from five systems after quarantine" />
-        <Stat label="Candidate pairs scored" value={num(l.params.candidatePairs)} sub={`blocking keeps ${(l.blockingRecall * 100).toFixed(0)}% of true pairs in view`} />
-        <Stat label="F1 against the answer key" value={`${(l.metrics.f1 * 100).toFixed(1)}%`} sub={`precision ${(l.metrics.precision * 100).toFixed(1)}%, recall ${(l.metrics.recall * 100).toFixed(1)}%`} tone="brand" />
+        <Stat label="Candidate pairs scored" value={num(l.params.candidatePairs)} sub={`blocking keeps ${pct(l.blockingRecall, 0)} of true pairs in view`} />
+        <Stat label="F1 against the answer key" value={`${pct(l.metrics.f1, 1)}`} sub={`precision ${pct(l.metrics.precision, 1)}, recall ${pct(l.metrics.recall, 1)}`} tone="brand" />
         <Stat label="People wrongly fused" value={l.metrics.overMerged} sub={`${off.overMerged} without guardrails`} tone="good" />
       </div>
 
@@ -36,7 +37,7 @@ export default function ResolutionPage() {
         <Card title="Precision and recall across thresholds" subtitle="Guardrails buy precision at almost no cost in recall. That is the difference between a household getting one catalogue and a mother receiving her son's order history.">
           <SweepChart on={l.sweep} off={l.sweepNoGuardrails} threshold={l.threshold} />
         </Card>
-        <Card title="What the model learned" subtitle={`Evidence each level adds, in bits (log2 of m/u). Prior odds start at ${priorBits.toFixed(1)} bits. Estimated by EM over ${num(l.params.candidatePairs)} pairs, with u from ${num(l.params.randomPairsForU)} random pairs.`}>
+        <Card title="What the model learned" subtitle={`Evidence each level adds, in bits (log2 of m/u). Prior odds start at ${fixed(priorBits, 1)} bits. Estimated by EM over ${num(l.params.candidatePairs)} pairs, with u from ${num(l.params.randomPairsForU)} random pairs.`}>
           <Table
             dense
             columns={["Comparison", "Level", "m", "u", "Weight"]}
@@ -46,11 +47,11 @@ export default function ResolutionPage() {
                 return [
                   li === 0 ? <span key="c" className="font-medium text-fg">{c.label}</span> : "",
                   lvl,
-                  <span key="m" className="font-mono text-[12px] text-muted">{l.params.m[ci][li].toFixed(3)}</span>,
-                  <span key="u" className="font-mono text-[12px] text-muted">{l.params.u[ci][li] < 0.001 ? l.params.u[ci][li].toExponential(1) : l.params.u[ci][li].toFixed(3)}</span>,
+                  <span key="m" className="font-mono text-[12px] text-muted">{fixed(l.params.m[ci][li], 3)}</span>,
+                  <span key="u" className="font-mono text-[12px] text-muted">{l.params.u[ci][li] < 0.001 ? l.params.u[ci][li].toExponential(1) : fixed(l.params.u[ci][li], 3)}</span>,
                   <span key="w" className={`font-mono text-[12px] ${w >= 0 ? "text-fg" : "text-s8"}`}>
                     {w >= 0 ? "+" : ""}
-                    {w.toFixed(1)}
+                    {fixed(w, 1)}
                   </span>,
                 ];
               }),
@@ -63,7 +64,7 @@ export default function ResolutionPage() {
         <Card title="Blocking rules" subtitle="Comparing every record with every other would mean 12 million pairs. Blocking proposes only plausible ones. A pair can be proposed by several rules.">
           <Table columns={["Rule", "Pairs proposed"]} rows={l.blockingRules.map((r) => [r.label, <span key="p" className="tabular-nums">{num(r.pairs)}</span>])} />
           <p className="mt-3 text-[13px] text-muted">
-            Blocking recall is {(l.blockingRecall * 100).toFixed(1)}%: the remaining true pairs share no email, phone, surname-and-district or name-and-birthday, typically a loyalty card with only a name and a postcode. A production system would add a looser rule and accept the extra compute.
+            Blocking recall is {pct(l.blockingRecall, 1)}: the remaining true pairs share no email, phone, surname-and-district or name-and-birthday, typically a loyalty card with only a name and a postcode. A production system would add a looser rule and accept the extra compute.
           </p>
         </Card>
         <Card title="Design decisions" subtitle="The trade-offs a reviewer should ask about.">

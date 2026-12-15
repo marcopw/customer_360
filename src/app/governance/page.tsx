@@ -3,6 +3,7 @@ import { Badge, Card, num, PageHeader, Table } from "@/components/ui";
 import { DEFAULT_ONTOLOGY } from "@/lib/ontology/versions";
 import { CONTRACTS } from "@/lib/quality/contracts";
 import { getLinkage, getMeta } from "@/lib/server/artifacts";
+import { pct } from "@/lib/money";
 
 export const metadata: Metadata = { title: "Governance" };
 
@@ -95,7 +96,7 @@ export default function GovernancePage() {
           <dl className="grid gap-x-4 gap-y-2.5 text-[13.5px] sm:grid-cols-[150px_1fr]">
             <dt className="text-faint">Identity matching</dt>
             <dd className="text-muted">
-              Fellegi-Sunter, EM-trained, unsupervised. F1 {(l.metrics.f1 * 100).toFixed(1)}% at {l.threshold} bits. Tuned for precision because a false merge is a privacy incident.
+              Fellegi-Sunter, EM-trained, unsupervised. F1 {pct(l.metrics.f1, 1)} at {l.threshold} bits. Tuned for precision because a false merge is a privacy incident.
             </dd>
             <dt className="text-faint">Fairness risk</dt>
             <dd className="text-muted">String similarity and nickname rules work best for anglicised names. Production use should report recall by name origin and add transliteration-aware comparisons.</dd>

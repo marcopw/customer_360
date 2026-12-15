@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { CheckResult } from "@/lib/quality/engine";
 import { Badge, Meter, Pill, StatusDot, Table } from "./ui";
-import { num } from "@/lib/money";
+import { num, pct } from "@/lib/money";
 
 export function ChecksExplorer({ results, labels }: { results: CheckResult[]; labels: Record<string, string> }) {
   const [filter, setFilter] = useState<"all" | "issues">("issues");
@@ -44,14 +44,14 @@ export function ChecksExplorer({ results, labels }: { results: CheckResult[]; la
           labels[r.table] ?? r.table,
           <Badge key="d">{r.dimension}</Badge>,
           <div key="p" className="w-28">
-            <p className="mb-1 tabular-nums">{(r.passRate * 100).toFixed(1)}%</p>
+            <p className="mb-1 tabular-nums">{pct(r.passRate, 1)}</p>
             <Meter value={r.passRate} tone={r.status === "pass" ? "good" : r.status === "warn" ? "warn" : "bad"} />
           </div>,
           <span key="f" className="tabular-nums">
             {num(r.failed)} / {num(r.evaluated)}
           </span>,
           <span key="t" className="tabular-nums text-muted">
-            {(r.threshold * 100).toFixed(1)}%
+            {pct(r.threshold, 1)}
           </span>,
         ])}
       />

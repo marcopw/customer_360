@@ -140,7 +140,7 @@ export function AudienceBuilder() {
   const shown = listed.slice(page * PAGE, page * PAGE + PAGE);
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[380px_1fr]">
+    <div className="grid gap-6 xl:grid-cols-[380px_minmax(0,1fr)]">
       <Card title="Define the audience" subtitle={`Building blocks come from the active ontology (${ontology.label.split(" · ")[0]}). Change the ontology and the definitions change with it.`}>
         <div className="flex flex-col gap-5">
           <fieldset>
@@ -198,7 +198,7 @@ export function AudienceBuilder() {
         </div>
       </Card>
 
-      <div className="flex flex-col gap-6">
+      <div className="flex min-w-0 flex-col gap-6">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Stat label="Matching profiles" value={num(result.base.length)} sub={`${num(result.sourceRecords)} source records behind the eligible ones`} />
           <Stat label="Ready to activate" value={num(finalSize)} sub={channel === "email" ? `${num(result.removedConsent)} removed for consent` : channel === "direct_mail" ? `${num(result.householdsMerged)} household duplicates folded` : "with a matchable email"} tone="brand" />

@@ -3,6 +3,7 @@
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { LinkageMetrics } from "@/lib/resolution/cluster";
 import { axis, ChartTooltip, INK, Legend, SERIES } from "../charts";
+import { pct } from "@/lib/money";
 
 /** Precision and recall across thresholds, with and without guardrails. One axis: both are 0–100%. */
 export function SweepChart({ on, off, threshold }: { on: LinkageMetrics[]; off: LinkageMetrics[]; threshold: number }) {
@@ -15,7 +16,7 @@ export function SweepChart({ on, off, threshold }: { on: LinkageMetrics[]; off: 
             <CartesianGrid stroke={INK.grid} vertical={false} />
             <XAxis dataKey="t" {...axis} type="number" domain={[-6, 30]} ticks={[-6, 0, 6, 12, 18, 24, 30]} tickFormatter={(v) => `${v}`} />
             <YAxis {...axis} domain={[0.4, 1]} ticks={[0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]} tickFormatter={(v) => `${Math.round(v * 100)}%`} width={48} />
-            <Tooltip content={<ChartTooltip fmt={(v) => `${(v * 100).toFixed(1)}%`} labelFmt={(l) => `Threshold ${l} bits`} />} />
+            <Tooltip content={<ChartTooltip fmt={(v) => `${pct(v, 1)}`} labelFmt={(l) => `Threshold ${l} bits`} />} />
             <ReferenceLine x={threshold} stroke={INK.muted} strokeDasharray="4 4" />
             <Line dataKey="p" name="Precision, guardrails on" stroke={SERIES[0]} strokeWidth={2} dot={false} isAnimationActive={false} />
             <Line dataKey="pOff" name="Precision, guardrails off" stroke={SERIES[0]} strokeWidth={2} strokeDasharray="5 4" dot={false} isAnimationActive={false} />
