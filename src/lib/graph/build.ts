@@ -23,6 +23,8 @@ export interface GEdge {
   target: string;
   label: string;
   relation: string;
+  /** Optional strength, drawn as line width (used by the overview graph). */
+  weight?: number;
 }
 
 export interface Graph {

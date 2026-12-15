@@ -3,10 +3,11 @@
 import { Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Graph } from "@/lib/graph/build";
+import { membersOf, overviewGraph, type SizeBy } from "@/lib/graph/overview";
 import type { ProfileLite } from "@/lib/profile/types";
 import { SERIES } from "./charts";
 import { useApp } from "./providers";
-import { Badge, Card, num, Table } from "./ui";
+import { Badge, Card, eur, num, Pill, Table } from "./ui";
 import { ForceGraph } from "./viz/force-graph";
 
 export function GraphExplorer() {
@@ -16,6 +17,17 @@ export function GraphExplorer() {
   const [focus, setFocus] = useState<string>("");
   const [graph, setGraph] = useState<Graph | null>(null);
   const [q, setQ] = useState("");
+  const [mode, setMode] = useState<"overview" | "customer">("overview");
+  const [sizeBy, setSizeBy] = useState<SizeBy>("customers");
+  const [picked, setPicked] = useState<string | null>(null);
+  const overview = useMemo(() => (rows.length ? overviewGraph(ontology, rows, sizeBy) : null), [ontology, rows, sizeBy]);
+  const members = useMemo(() => (picked ? membersOf(picked, rows).sort((a, b) => b.clv - a.clv) : []), [picked, rows]);
+  const pickedNode = overview?.nodes.find((n) => n.id === picked);
+  const openCustomer = (id: string) => {
+    setFocus(id);
+    setMode("customer");
+    setQ("");
+  };
 
   useEffect(() => {
     post<{ rows: typeof stats }>("/api/graph-stats").then((d) => setStats(d.rows));
@@ -46,20 +58,30 @@ export function GraphExplorer() {
     <div className="flex flex-col gap-6">
       <div className="grid gap-6 xl:grid-cols-[1fr_400px]">
         <Card
-          title="Ego network"
-          subtitle="Two hops around one golden profile: its source records, orders, categories, interactions, household and lookalikes. Elements missing from the active ontology simply do not appear, which is what the agent experiences too."
+          title={mode === "overview" ? "The whole graph" : "One customer"}
+          subtitle={
+            mode === "overview"
+              ? "Every segment, region, product category, source system and interaction type as one node, sized by what it holds. Line width shows how many customers connect. Click a node to list its customers."
+              : "Two hops around one golden profile: its source records, orders, categories, interactions, household and lookalikes. Elements missing from the active ontology simply do not appear, which is what the agent experiences too."
+          }
           action={
-            <div className="relative">
+            <div className="relative flex flex-wrap items-center justify-end gap-2">
+              <Pill active={mode === "overview"} onClick={() => setMode("overview")}>
+                Overview
+              </Pill>
+              <Pill active={mode === "customer"} onClick={() => setMode("customer")}>
+                One customer
+              </Pill>
               <label className="relative block">
                 <span className="sr-only">Find a customer</span>
                 <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" aria-hidden />
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a customer" className="w-48 rounded-full border-2 border-fg/30 bg-panel py-1.5 pl-8 pr-2 text-[13px] text-fg outline-none focus:border-fg" />
               </label>
               {suggestions.length > 0 && (
-                <ul className="absolute right-0 z-10 mt-1 w-64 rounded-lg border border-line-2 bg-panel-2 p-1 shadow-xl">
+                <ul className="absolute right-0 top-full z-10 mt-1 w-64 rounded-lg border border-line-2 bg-panel-2 p-1 shadow-xl">
                   {suggestions.map((s) => (
                     <li key={s.id}>
-                      <button type="button" onClick={() => (setFocus(s.id), setQ(""))} className="w-full rounded px-2 py-1.5 text-left text-[13px] text-fg hover:bg-panel">
+                      <button type="button" onClick={() => openCustomer(s.id)} className="w-full rounded px-2 py-1.5 text-left text-[13px] text-fg hover:bg-panel">
                         {s.name} <span className="font-mono text-[11px] text-faint">{s.id}</span>
                       </button>
                     </li>
@@ -69,10 +91,57 @@ export function GraphExplorer() {
             </div>
           }
         >
-          {graph ? <ForceGraph graph={graph} focusId={focus} height={520} /> : <div className="h-[520px] animate-pulse rounded-xl bg-panel-2/40" />}
+          {mode === "overview" ? (
+            <>
+              <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {[
+                  ["Customers", rows.length],
+                  ["Source records", stats.find((x) => x.element === "Source record")?.count ?? 0],
+                  ["Nodes", totalNodes],
+                  ["Relationships", totalEdges],
+                ].map(([k, v]) => (
+                  <div key={k} className="rounded-xl border-2 border-fg/25 bg-panel px-3 py-1.5">
+                    <p className="font-display text-xl tabular-nums text-fg">{num(Number(v))}</p>
+                    <p className="text-[11px] uppercase tracking-wider text-faint">{k}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="mb-2 flex items-center gap-2 text-[12.5px] text-muted">
+                Size by
+                <Pill active={sizeBy === "customers"} onClick={() => setSizeBy("customers")}>
+                  Customers
+                </Pill>
+                <Pill active={sizeBy === "revenue"} onClick={() => setSizeBy("revenue")}>
+                  Revenue
+                </Pill>
+              </div>
+              {overview ? <ForceGraph graph={overview} focusId="all" height={600} spread={1.7} onSelect={(id) => setPicked(id === picked ? null : id)} selectedId={picked} /> : <div className="h-[560px] animate-pulse rounded-xl bg-panel-2/40" />}
+            </>
+          ) : graph ? (
+            <ForceGraph graph={graph} focusId={focus} height={520} />
+          ) : (
+            <div className="h-[520px] animate-pulse rounded-xl bg-panel-2/40" />
+          )}
         </Card>
 
         <div className="flex flex-col gap-6">
+          {mode === "overview" && pickedNode && (
+            <Card title={pickedNode.label.split(" · ")[0]} subtitle={`${num(members.length)} customers, ${eur(members.reduce((s, r) => s + r.revenue, 0))} net revenue. Highest lifetime value first; open one to see their own graph.`}>
+              <ul className="flex max-h-[340px] flex-col gap-1 overflow-y-auto scrollbar-thin pr-1">
+                {members.slice(0, 100).map((r) => (
+                  <li key={r.id}>
+                    <button type="button" onClick={() => openCustomer(r.id)} className="flex w-full items-center gap-2 rounded-xl border-[1.5px] border-fg/20 bg-panel px-3 py-1.5 text-left text-[12.5px] hover:border-fg">
+                      <span className="font-mono text-[11px] text-faint">{r.id}</span>
+                      <span className="flex-1 truncate text-fg">{r.name}</span>
+                      <span className="text-muted">{r.segment}</span>
+                      <span className="w-20 text-right tabular-nums text-fg">{eur(r.clv)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {members.length > 100 && <p className="mt-2 text-[12px] text-faint">Showing the top 100. Use Find a customer for anyone else.</p>}
+            </Card>
+          )}
           <Card title="Whole graph under this ontology" subtitle={`${ontology.label}. ${num(totalNodes)} nodes and ${num(totalEdges)} relationships materialised.`}>
             <Table
               dense

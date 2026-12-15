@@ -27,7 +27,7 @@ interface N extends SimulationNodeDatum {
   detail?: string;
   facts?: [string, string][];
 }
-type L = SimulationLinkDatum<N> & { label: string; relation: string };
+type L = SimulationLinkDatum<N> & { label: string; relation: string; weight?: number };
 
 interface LabelBox {
   x: number;
@@ -62,7 +62,25 @@ function placeLabels(nodes: N[], focusId: string, W: number, H: number): Map<str
   return out;
 }
 
-export function ForceGraph({ graph, focusId, height = 460, width = 760 }: { graph: Graph; focusId: string; height?: number; width?: number }) {
+export function ForceGraph({
+  graph,
+  focusId,
+  height = 460,
+  width = 760,
+  onSelect,
+  selectedId,
+  spread = 1,
+}: {
+  graph: Graph;
+  focusId: string;
+  height?: number;
+  width?: number;
+  /** When set, every node is clickable and reports itself instead of opening a profile. */
+  onSelect?: (id: string) => void;
+  selectedId?: string | null;
+  /** Multiplies link distance and repulsion, for graphs with many similar-sized nodes. */
+  spread?: number;
+}) {
   const router = useRouter();
   const [hover, setHover] = useState<N | null>(null);
   const W = width;
@@ -70,10 +88,10 @@ export function ForceGraph({ graph, focusId, height = 460, width = 760 }: { grap
 
   const layout = useMemo(() => {
     const nodes: N[] = graph.nodes.map((n) => ({ ...n, ...(n.id === focusId ? { fx: W / 2, fy: H / 2 } : {}) }));
-    const links: L[] = graph.edges.map((e) => ({ source: e.source, target: e.target, label: e.label, relation: e.relation }));
+    const links: L[] = graph.edges.map((e) => ({ source: e.source, target: e.target, label: e.label, relation: e.relation, weight: e.weight }));
     const sim = forceSimulation(nodes)
-      .force("link", forceLink<N, L>(links).id((d) => d.id).distance((l) => ((l.target as N).type === "source_record" ? 60 : 95)).strength(0.7))
-      .force("charge", forceManyBody().strength(W < 600 ? -180 : -260))
+      .force("link", forceLink<N, L>(links).id((d) => d.id).distance((l) => ((l.target as N).type === "source_record" ? 60 : 95) * spread).strength(0.7))
+      .force("charge", forceManyBody().strength((W < 600 ? -180 : -260) * spread))
       .force("center", forceCenter(W / 2, H / 2))
       .force("collide", forceCollide<N>().radius((d) => d.size + (d.size >= 9 ? 18 : 10)))
       .stop();
@@ -83,8 +101,9 @@ export function ForceGraph({ graph, focusId, height = 460, width = 760 }: { grap
       n.y = Math.max(n.size + 6, Math.min(H - n.size - 6, n.y ?? 0));
     }
     return { nodes, links, labels: placeLabels(nodes, focusId, W, H) };
-  }, [graph, focusId, H, W]);
+  }, [graph, focusId, H, W, spread]);
 
+  const maxWeight = Math.max(1, ...graph.edges.map((e) => e.weight ?? 0));
   const present = GROUPS.filter((g) => graph.nodes.some((n) => g.types.includes(n.type)));
   const connected = hover ? new Set(layout.links.filter((l) => (l.source as N).id === hover.id || (l.target as N).id === hover.id).flatMap((l) => [(l.source as N).id, (l.target as N).id])) : null;
 
@@ -97,13 +116,16 @@ export function ForceGraph({ graph, focusId, height = 460, width = 760 }: { grap
               const s = l.source as N;
               const t = l.target as N;
               const dim = connected && !(connected.has(s.id) && connected.has(t.id));
-              return <line key={i} x1={s.x} y1={s.y} x2={t.x} y2={t.y} stroke={INK.faint} strokeOpacity={dim ? 0.15 : 0.6} strokeWidth={1.2} />;
+              const sw = l.weight ? 1 + Math.sqrt(l.weight / maxWeight) * 6 : 1.2;
+              return <line key={i} x1={s.x} y1={s.y} x2={t.x} y2={t.y} stroke={INK.faint} strokeOpacity={dim ? 0.12 : 0.5} strokeWidth={sw} />;
             })}
           </g>
           <g>
             {layout.nodes.map((n) => {
               const dim = connected && !connected.has(n.id);
-              const isCustomer = n.type === "customer" && n.id !== focusId;
+              const isCustomer = !onSelect && n.type === "customer" && n.id !== focusId;
+              const clickable = isCustomer || !!onSelect;
+              const go = () => (onSelect ? onSelect(n.id) : isCustomer && router.push(`/customers/${n.id}`));
               return (
                 <g
                   key={n.id}
@@ -115,13 +137,13 @@ export function ForceGraph({ graph, focusId, height = 460, width = 760 }: { grap
                   onMouseLeave={() => setHover(null)}
                   onFocus={() => setHover(n)}
                   onBlur={() => setHover(null)}
-                  onClick={() => isCustomer && router.push(`/customers/${n.id}`)}
-                  onKeyDown={(e) => e.key === "Enter" && isCustomer && router.push(`/customers/${n.id}`)}
+                  onClick={go}
+                  onKeyDown={(e) => e.key === "Enter" && go()}
                   className="outline-none [&:focus-visible>circle:nth-child(2)]:stroke-[#ffd23f]"
-                  style={{ cursor: isCustomer ? "pointer" : "default", opacity: dim ? 0.3 : 1 }}
+                  style={{ cursor: clickable ? "pointer" : "default", opacity: dim ? 0.3 : 1 }}
                 >
                   <circle r={n.size + 8} fill="transparent" />
-                  <circle r={n.size} fill={colorOf(n.type)} stroke={n.id === focusId || hover?.id === n.id ? INK.fg : INK.surface} strokeWidth={n.id === focusId || hover?.id === n.id ? 3 : 2} />
+                  <circle r={n.size} fill={colorOf(n.type)} stroke={n.id === focusId || hover?.id === n.id || selectedId === n.id ? INK.fg : INK.surface} strokeWidth={selectedId === n.id ? 4 : n.id === focusId || hover?.id === n.id ? 3 : 2} />
                 </g>
               );
             })}
@@ -139,7 +161,7 @@ export function ForceGraph({ graph, focusId, height = 460, width = 760 }: { grap
             })}
           </g>
         </svg>
-        {hover && <HoverCard node={hover} focusId={focusId} links={layout.links} W={W} H={H} />}
+        {hover && <HoverCard node={hover} focusId={focusId} links={layout.links} W={W} H={H} hint={onSelect ? "Click to list these customers" : undefined} />}
       </div>
       <div className="mt-3">
         <Legend items={present.map((g) => ({ label: g.label, color: SERIES[GROUPS.indexOf(g)] }))} />
@@ -149,7 +171,7 @@ export function ForceGraph({ graph, focusId, height = 460, width = 760 }: { grap
 }
 
 /** The insight card next to a hovered or focused node. */
-function HoverCard({ node, focusId, links, W, H }: { node: N; focusId: string; links: L[]; W: number; H: number }) {
+function HoverCard({ node, focusId, links, W, H, hint }: { node: N; focusId: string; links: L[]; W: number; H: number; hint?: string }) {
   const group = GROUPS.find((g) => g.types.includes(node.type));
   const groups = new Map<string, { label: string; relation: string; others: string[] }>();
   for (const l of links) {
@@ -196,7 +218,7 @@ function HoverCard({ node, focusId, links, W, H }: { node: N; focusId: string; l
           ))}
         </div>
       )}
-      {node.type === "customer" && node.id !== focusId && <p className="mt-1.5 font-bold text-pink">Click to open this profile</p>}
+      {hint ? <p className="mt-1.5 font-bold text-pink">{hint}</p> : node.type === "customer" && node.id !== focusId && <p className="mt-1.5 font-bold text-pink">Click to open this profile</p>}
     </div>
   );
 }
