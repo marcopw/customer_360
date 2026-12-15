@@ -1,14 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { clusterPairs, evaluateClusters, weightToProb, type CompactPair, type GuardKeys } from "@/lib/resolution/cluster";
+import { weightToProb, type GuardKeys } from "@/lib/resolution/cluster";
 import { axis, ChartTooltip, INK, Legend, SERIES, STATUS } from "../charts";
-import { useApp } from "../providers";
-import { Badge, Pill } from "../ui";
-import { num } from "@/lib/money";
+import { Badge } from "../ui";
+import { pct, fixed } from "@/lib/money";
 
-interface LinkagePayload {
+export interface LinkagePayload {
   threshold: number;
   prior: number;
   bayesFactors: number[][];
@@ -17,101 +16,47 @@ interface LinkagePayload {
   nameTokens: number;
   conflicts: string;
   truth: (string | null)[];
-  records: { key: string; source: string; name: string; district: string | null }[];
+  records: { key: string; source: string; name: string; district: string | null; email: string | null; phone: string | null; postcode: string | null; dob: string | null; profile: string | null }[];
+  profileNames: Record<string, string> | null;
   comparisons: { id: string; label: string; levels: string[] }[];
   steward: boolean;
 }
 
-const SOURCE: Record<string, string> = { crm: "CRM", shop: "E-commerce", loyalty: "Loyalty", support: "Support", esp: "Email platform" };
+export const SOURCE: Record<string, string> = { crm: "CRM", shop: "E-commerce", loyalty: "Loyalty", support: "Support", esp: "Email platform" };
 
-export function ResolutionExplorer() {
-  const { post, role } = useApp();
-  const [data, setData] = useState<LinkagePayload | null>(null);
-  const [threshold, setThreshold] = useState(12);
-  const [guardrails, setGuardrails] = useState(true);
+/** Histogram, pairs near the threshold and the per-pair evidence waterfall, for a given set of pair weights. */
+export function PairExplorer({ data, weights, threshold, use }: { data: LinkagePayload; weights: number[]; threshold: number; use: Record<string, boolean> }) {
   const [selected, setSelected] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    post<LinkagePayload>("/api/linkage")
-      .then((d) => {
-        setData(d);
-        setThreshold(d.threshold);
-      })
-      .catch((e: Error) => setError(e.message));
-  }, [post, role]);
-
-  const compact: CompactPair[] = useMemo(() => (data ? data.pairs.map((p) => ({ a: p[0], b: p[1], w: p[2] / 100 })) : []), [data]);
-  const conflict = useMemo(() => {
-    if (!data) return () => false;
-    const n = data.nameTokens;
-    return (a: string, b: string) => data.conflicts[Number(a.slice(1)) * n + Number(b.slice(1))] === "1";
-  }, [data]);
-
-  const metrics = useMemo(() => {
-    if (!data) return null;
-    const c = clusterPairs(data.records.length, compact, threshold, data.guards, guardrails, conflict);
-    return { ...evaluateClusters(c.clusterOf, data.truth, threshold, c.mergesBlocked), applied: c.mergesApplied };
-  }, [data, compact, threshold, guardrails, conflict]);
 
   const histogram = useMemo(() => {
-    if (!data) return [];
     const bins = new Map<number, { same: number; diff: number }>();
-    for (const p of data.pairs) {
-      const w = p[2] / 100;
+    data.pairs.forEach((p, i) => {
+      const w = weights[i];
       const b = Math.max(-20, Math.min(40, Math.floor(w / 2) * 2));
       const e = bins.get(b) ?? { same: 0, diff: 0 };
       if (p[3]) e.same++;
       else e.diff++;
       bins.set(b, e);
-    }
+    });
     return [...bins.entries()].sort((a, b) => a[0] - b[0]).map(([b, v]) => ({ bin: b, label: `${b}`, ...v }));
-  }, [data]);
+  }, [data, weights]);
 
-  const borderline = useMemo(() => {
-    if (!data) return [];
-    return data.pairs
-      .map((p, i) => ({ i, w: p[2] / 100 }))
-      .filter((x) => Math.abs(x.w - threshold) <= 4)
-      .sort((a, b) => Math.abs(a.w - threshold) - Math.abs(b.w - threshold))
-      .slice(0, 14);
-  }, [data, threshold]);
-
-  if (error) return <p className="text-[13px] text-s8">{error}</p>;
-  if (!data || !metrics) return <div className="h-80 animate-pulse rounded-xl bg-panel-2/40" aria-label="Loading linkage data" />;
+  const borderline = useMemo(
+    () =>
+      weights
+        .map((w, i) => ({ i, w }))
+        .filter((x) => Math.abs(x.w - threshold) <= 4)
+        .sort((a, b) => Math.abs(a.w - threshold) - Math.abs(b.w - threshold))
+        .slice(0, 14),
+    [weights, threshold],
+  );
 
   const sel = selected !== null ? data.pairs[selected] : null;
+  const selW = selected !== null ? weights[selected] : 0;
   const priorBits = Math.log2(data.prior / (1 - data.prior));
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="rounded-2xl border border-line bg-panel-2/40 p-5">
-        <div className="flex flex-wrap items-center gap-4">
-          <label htmlFor="thr" className="text-[14px] font-medium text-fg">
-            Match threshold
-          </label>
-          <input id="thr" type="range" min={-6} max={30} step={1} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} className="w-full max-w-md accent-[#e5218f]" />
-          <span className="font-mono text-[14px] text-fg">{threshold} bits</span>
-          <span className="text-[12.5px] text-muted">= {(weightToProb(threshold) * 100).toFixed(threshold > 10 ? 3 : 1)}% match probability</span>
-          <div className="ml-auto flex gap-2">
-            <Pill active={guardrails} onClick={() => setGuardrails(true)}>
-              Household guardrails on
-            </Pill>
-            <Pill active={!guardrails} onClick={() => setGuardrails(false)}>
-              Off
-            </Pill>
-          </div>
-        </div>
-        <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-          <Metric label="Precision" value={`${(metrics.precision * 100).toFixed(1)}%`} hint="Merged pairs that are truly one person" />
-          <Metric label="Recall" value={`${(metrics.recall * 100).toFixed(1)}%`} hint="True pairs that were merged" />
-          <Metric label="F1" value={`${(metrics.f1 * 100).toFixed(1)}%`} hint="Balance of the two" strong />
-          <Metric label="Profiles" value={num(metrics.clusters)} hint={`${num(metrics.truePersons)} real people in the data`} />
-          <Metric label="Wrongly fused" value={String(metrics.overMerged)} hint="Profiles holding two or more people" warn={metrics.overMerged > 5} />
-          <Metric label="Merges blocked" value={String(metrics.mergesBlocked)} hint="Stopped by DOB or first-name guardrail" />
-        </div>
-      </div>
-
       <div className="grid gap-6 xl:grid-cols-5">
         <div className="xl:col-span-3">
           <p className="mb-1 text-[13px] font-medium text-fg">Candidate pairs by match weight</p>
@@ -154,7 +99,7 @@ export function ResolutionExplorer() {
                     className={`w-full rounded-xl border-[1.5px] px-3 py-2 text-left text-[12.5px] transition ${selected === i ? "border-fg bg-[#ffb3dc]" : "border-line bg-panel-2/40 hover:border-line-2"}`}
                   >
                     <span className="flex items-center gap-2">
-                      <span className="font-mono text-fg">{w.toFixed(1)}</span>
+                      <span className="font-mono text-fg">{fixed(w, 1)}</span>
                       <Badge tone={merged ? "brand" : "neutral"}>{merged ? "merged" : "kept apart"}</Badge>
                       <span className={`ml-auto text-[11.5px] ${p[3] ? "text-s3" : "text-s2"}`}>{p[3] ? "truly same" : "truly different"}</span>
                     </span>
@@ -172,7 +117,7 @@ export function ResolutionExplorer() {
       {sel && (
         <div className="rounded-2xl border border-line bg-panel-2/40 p-5">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-[14px] font-medium text-fg">Why this pair scored {(sel[2] / 100).toFixed(1)} bits</p>
+            <p className="text-[14px] font-medium text-fg">Why this pair scored {fixed(selW, 1)} bits</p>
             <Badge tone={sel[3] ? "brand" : "warn"}>{sel[3] ? "Same person in the answer key" : "Different people in the answer key"}</Badge>
             {!data.steward && <span className="text-[12px] text-muted">Names shown as initials. Switch to Data steward to see them.</span>}
           </div>
@@ -189,14 +134,14 @@ export function ResolutionExplorer() {
               );
             })}
           </div>
-          <Waterfall priorBits={priorBits} pair={sel} bf={data.bayesFactors} comparisons={data.comparisons} />
+          <Waterfall priorBits={priorBits} pair={sel} bf={data.bayesFactors} comparisons={data.comparisons} use={use} />
         </div>
       )}
     </div>
   );
 }
 
-function Metric({ label, value, hint, strong, warn }: { label: string; value: string; hint: string; strong?: boolean; warn?: boolean }) {
+export function Metric({ label, value, hint, strong, warn }: { label: string; value: string; hint: string; strong?: boolean; warn?: boolean }) {
   return (
     <div className="rounded-xl border border-line bg-ink/40 p-3">
       <p className="text-[11px] font-medium uppercase tracking-wider text-faint">{label}</p>
@@ -207,12 +152,13 @@ function Metric({ label, value, hint, strong, warn }: { label: string; value: st
 }
 
 /** Evidence waterfall: prior odds plus one Bayes factor per comparison, in bits. */
-function Waterfall({ priorBits, pair, bf, comparisons }: { priorBits: number; pair: number[]; bf: number[][]; comparisons: LinkagePayload["comparisons"] }) {
+export function Waterfall({ priorBits, pair, bf, comparisons, use = {} }: { priorBits: number; pair: number[]; bf: number[][]; comparisons: LinkagePayload["comparisons"]; use?: Record<string, boolean> }) {
   const levels = pair.slice(4);
   const steps = [{ label: "Prior odds", detail: "before any comparison", bits: priorBits }].concat(
     comparisons.map((c, ci) => {
       const lvl = levels[ci];
-      return { label: c.label, detail: lvl >= 0 ? c.levels[lvl] : "Missing on one side, no evidence", bits: lvl >= 0 ? bf[ci][lvl] : 0 };
+      const off = use[c.id] === false;
+      return { label: c.label, detail: off ? "Not scored under the current rules" : lvl >= 0 ? c.levels[lvl] : "Missing on one side, no evidence", bits: lvl >= 0 && !off ? bf[ci][lvl] : 0 };
     }),
   );
   const total = steps.reduce((s, x) => s + x.bits, 0);
@@ -237,13 +183,13 @@ function Waterfall({ priorBits, pair, bf, comparisons }: { priorBits: number; pa
             </span>
             <span className={`text-right font-mono ${s.bits >= 0 ? "text-fg" : "text-s8"}`}>
               {s.bits >= 0 ? "+" : ""}
-              {s.bits.toFixed(1)}
+              {fixed(s.bits, 1)}
             </span>
           </li>
         ))}
       </ul>
       <p className="mt-3 text-[13px] text-muted">
-        Total <span className="font-mono text-fg">{total.toFixed(1)} bits</span>, a match probability of {(weightToProb(total) * 100).toFixed(2)}%. Each bit doubles the odds. Bars to the right are evidence for a match, to the left against.
+        Total <span className="font-mono text-fg">{fixed(total, 1)} bits</span>, a match probability of {pct(weightToProb(total), 2)}. Each bit doubles the odds. Bars to the right are evidence for a match, to the left against.
       </p>
     </div>
   );

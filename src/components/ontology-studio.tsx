@@ -3,8 +3,10 @@
 import { Download, FlaskConical, Pencil, Plus, Search, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { compareRuns, type EvalCase, type EvalRun } from "@/lib/evals/runner";
-import type { ElementKind, OntPolicy, Ontology, Role } from "@/lib/ontology/types";
+import { PLANNED, type Condition, type ElementKind, type OntPolicy, type Ontology, type Role } from "@/lib/ontology/types";
 import { diffOntologies, elementCount, validateOntology, type ValidationIssue } from "@/lib/ontology/utils";
+import { maturityFor } from "@/lib/ontology/maturity";
+import { ConditionBuilder, Creator, ModelMap, type CreatableKey, type NewElement } from "./ontology-builder";
 import { useApp } from "./providers";
 import { Badge, Card, Pill } from "./ui";
 
@@ -18,6 +20,7 @@ const TABS: { key: ListKey; kind: ElementKind; label: string }[] = [
   { key: "rankings", kind: "ranking", label: "Rankings" },
   { key: "policies", kind: "policy", label: "Policies" },
 ];
+const CREATABLE: ListKey[] = ["segments", "metrics", "properties", "classes", "relations", "rankings"];
 const ROLES: Role[] = ["analyst", "marketer", "steward"];
 const DRAFT_KEY = "c360.draft";
 
@@ -26,7 +29,8 @@ type AnyEl = { id: string; label: string; synonyms?: string[]; description?: str
 export function OntologyStudio() {
   const { ontology, versions, customIds, saveCustom, deleteCustom, setActiveId, post } = useApp();
   const [draft, setDraft] = useState<Ontology | null>(null);
-  const [tab, setTab] = useState<ListKey>("segments");
+  const [tab, setTab] = useState<ListKey | "map">("map");
+  const [creating, setCreating] = useState<{ tab: CreatableKey; preset?: { from?: string; to?: string } } | null>(null);
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -52,7 +56,7 @@ export function OntologyStudio() {
   const issues = useMemo(() => validateOntology(shown), [shown]);
   const diff = useMemo(() => (draft ? diffOntologies(base, draft) : []), [draft, base]);
   const counts = elementCount(shown);
-  const list = (shown[tab] as unknown as AnyEl[]).filter((e) => {
+  const list = (tab === "map" ? [] : (shown[tab] as unknown as AnyEl[])).filter((e) => {
     const n = q.trim().toLowerCase();
     return !n || e.label.toLowerCase().includes(n) || e.id.includes(n) || (e.synonyms ?? []).some((s) => s.includes(n));
   });
@@ -79,6 +83,14 @@ export function OntologyStudio() {
     if (patch === null) arr.splice(i, 1);
     else arr[i] = { ...arr[i], ...patch };
     setDraft(next);
+  };
+
+  const add = (items: { key: CreatableKey; el: NewElement }[]) => {
+    if (!draft) return;
+    const next: Ontology = JSON.parse(JSON.stringify(draft));
+    for (const { key, el } of items) (next[key] as unknown as NewElement[]).push(el);
+    setDraft(next);
+    setCreating(null);
   };
 
   const saveAndEvaluate = async () => {
@@ -134,6 +146,9 @@ export function OntologyStudio() {
             <p className="mt-1 text-[13.5px] text-muted">
               Start a draft, open <span className="text-fg">Segments → Active customers</span>, add the synonym <span className="font-mono text-fg">shopped with us in the last year</span>, then save and evaluate. Or remove the consent policy and watch the governance questions fail.
             </p>
+            <p className="mt-1 text-[13.5px] text-muted">
+              To extend the model, open <span className="text-fg">Map</span>, add a class such as <span className="text-fg">Product review</span> connected to Customer, and give it a property that is <span className="text-fg">planned</span>. The agent then knows the word, but says the data is not delivered yet instead of guessing.
+            </p>
           </div>
           {!draft && (
             <button type="button" onClick={startDraft} className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-fg px-4 py-2.5 text-[14px] font-semibold text-paper hover:bg-pink hover:text-fg">
@@ -162,8 +177,11 @@ export function OntologyStudio() {
             ))}
           </div>
           <div className="mb-4 flex flex-wrap items-center gap-1.5">
+            <Pill active={tab === "map"} onClick={() => (setTab("map"), setCreating(null))}>
+              Map <span className="text-faint">{shown.classes.length}</span>
+            </Pill>
             {TABS.map((t) => (
-              <Pill key={t.key} active={tab === t.key} onClick={() => setTab(t.key)}>
+              <Pill key={t.key} active={tab === t.key} onClick={() => (setTab(t.key), setCreating(null))}>
                 {t.label} <span className="text-faint">{shown[t.key].length}</span>
               </Pill>
             ))}
@@ -174,14 +192,49 @@ export function OntologyStudio() {
             </label>
           </div>
 
-          {list.length === 0 && <p className="text-[13px] text-muted">{shown[tab].length === 0 ? `This version defines no ${tab}. That is exactly why it scores lower.` : "Nothing matches the filter."}</p>}
+          {!draft && tab !== "map" && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border-[1.5px] border-dashed border-fg/40 px-3 py-2 text-[12.5px] text-muted">
+              <span>Read-only: this is a published version. Start a draft to add, edit or remove elements.</span>
+              <button type="button" onClick={startDraft} className="ml-auto inline-flex items-center gap-1 rounded-lg border-2 border-fg bg-panel px-2.5 py-1 font-bold text-fg hover:bg-pink">
+                <Pencil size={13} aria-hidden /> Start a draft
+              </button>
+            </div>
+          )}
+          {draft && tab !== "map" && CREATABLE.includes(tab) && !creating && (
+            <button
+              type="button"
+              onClick={() => setCreating({ tab: tab as CreatableKey })}
+              className="mb-3 inline-flex items-center gap-1.5 rounded-xl border-2 border-fg bg-yellow px-3 py-1.5 text-[13px] font-bold text-fg hover:bg-pink"
+            >
+              <Plus size={14} aria-hidden /> Add {TABS.find((t) => t.key === tab)!.kind}
+            </button>
+          )}
+          {draft && creating && (
+            <div className="mb-3">
+              <Creator key={creating.tab + JSON.stringify(creating.preset ?? {})} tab={creating.tab} ont={draft} preset={creating.preset} onCreate={add} onCancel={() => setCreating(null)} />
+            </div>
+          )}
+          {tab === "map" && (
+            <ModelMap
+              ont={shown}
+              editable={!!draft}
+              onConnect={(from, to) => setCreating({ tab: "relations", preset: { from, to } })}
+              onAddClass={() => setCreating({ tab: "classes" })}
+            />
+          )}
+          {!draft && tab === "map" && (
+            <button type="button" onClick={startDraft} className="mt-3 inline-flex items-center gap-1.5 rounded-xl border-2 border-fg bg-panel px-3 py-1.5 text-[13px] font-bold text-fg hover:bg-pink">
+              <Pencil size={13} aria-hidden /> Start a draft to add classes and relations
+            </button>
+          )}
+          {tab !== "map" && list.length === 0 && <p className="text-[13px] text-muted">{shown[tab].length === 0 ? `This version defines no ${tab}. That is exactly why it scores lower.` : "Nothing matches the filter."}</p>}
           <ul className="flex flex-col gap-2">
             {list.map((e) => (
               <li key={e.id} className="rounded-xl border border-line bg-panel-2/30 p-3.5">
                 {editing === e.id && draft ? (
-                  <Editor el={e} tab={tab} onCancel={() => setEditing(null)} onSave={(patch) => (update(tab, e.id, patch), setEditing(null))} />
+                  <Editor el={e} tab={tab as ListKey} ont={draft} onCancel={() => setEditing(null)} onSave={(patch) => (update(tab as ListKey, e.id, patch), setEditing(null))} />
                 ) : (
-                  <ElementView el={e} tab={tab} editable={!!draft} onEdit={() => setEditing(e.id)} onDelete={() => update(tab, e.id, null)} />
+                  <ElementView el={e} tab={tab as ListKey} editable={!!draft} onEdit={() => setEditing(e.id)} onDelete={() => update(tab as ListKey, e.id, null)} />
                 )}
               </li>
             ))}
@@ -241,12 +294,13 @@ export function OntologyStudio() {
             </Card>
           )}
 
-          <Card title="Versions">
+          <Card title="Maturity levels and versions" subtitle="Three shipped levels; your own versions appear below them.">
             <ul className="flex flex-col gap-1.5">
               {versions.map((v) => (
                 <li key={v.id} className={`flex items-center gap-2 rounded-xl border-[1.5px] px-3 py-2 text-[13px] ${v.id === ontology.id ? "border-fg bg-[#ffb3dc]" : "border-line"}`}>
                   <button type="button" onClick={() => setActiveId(v.id)} className="flex-1 text-left text-fg hover:text-brand">
                     {v.label}
+                    {maturityFor(v.id) && <span className="block text-[11.5px] leading-snug text-muted">{maturityFor(v.id)!.has}</span>}
                     <span className="block text-[11.5px] text-faint">
                       {v.author} · {v.createdAt}
                     </span>
@@ -328,6 +382,11 @@ function ElementView({ el, tab, editable, onEdit, onDelete }: { el: AnyEl; tab: 
         <div className="flex-1">
           <p className="text-[14px] font-medium text-fg">
             {el.label} <span className="font-mono text-[11px] text-faint">{el.id}</span>
+            {el.binding === PLANNED && (
+              <Badge tone="warn" className="ml-1.5">
+                planned, no column yet
+              </Badge>
+            )}
           </p>
           <p className="mt-0.5 text-[13px] text-muted">{el.definition ?? el.description}</p>
         </div>
@@ -356,14 +415,14 @@ function ElementView({ el, tab, editable, onEdit, onDelete }: { el: AnyEl; tab: 
   );
 }
 
-function Editor({ el, tab, onSave, onCancel }: { el: AnyEl; tab: ListKey; onSave: (patch: Partial<AnyEl>) => void; onCancel: () => void }) {
+function Editor({ el, tab, ont, onSave, onCancel }: { el: AnyEl; tab: ListKey; ont: Ontology; onSave: (patch: Partial<AnyEl>) => void; onCancel: () => void }) {
   const [label, setLabel] = useState(el.label);
   const [syns, setSyns] = useState<string[]>(el.synonyms ?? []);
   const [newSyn, setNewSyn] = useState("");
   const [text, setText] = useState(String(el.definition ?? el.description ?? ""));
   const [pii, setPii] = useState(String(el.pii ?? "none"));
   const [roles, setRoles] = useState<Role[]>((el.roles as Role[]) ?? []);
-  const [conds, setConds] = useState(JSON.stringify(el.conditions ?? [], null, 1));
+  const [conds, setConds] = useState<Condition[]>((el.conditions as Condition[]) ?? []);
   const [err, setErr] = useState<string | null>(null);
 
   const addSyn = () => {
@@ -379,14 +438,8 @@ function Editor({ el, tab, onSave, onCancel }: { el: AnyEl; tab: ListKey; onSave
     if (tab === "properties") patch.pii = pii;
     if (tab === "policies") patch.roles = roles as unknown as OntPolicy["roles"];
     if (tab === "segments") {
-      try {
-        const c = JSON.parse(conds);
-        if (!Array.isArray(c)) throw new Error();
-        patch.conditions = c;
-      } catch {
-        setErr("Conditions must be a JSON array of {property, op, value}");
-        return;
-      }
+      if (!conds.length) return setErr("A segment needs at least one condition.");
+      patch.conditions = conds;
     }
     onSave(patch);
   };
@@ -439,10 +492,10 @@ function Editor({ el, tab, onSave, onCancel }: { el: AnyEl; tab: ListKey; onSave
         </label>
       )}
       {tab === "segments" && (
-        <label className="flex flex-col gap-1">
-          <span className="text-[11.5px] uppercase tracking-wider text-faint">Conditions (executable definition)</span>
-          <textarea value={conds} onChange={(e) => setConds(e.target.value)} rows={4} className="rounded-xl border-2 border-fg/30 bg-panel px-2.5 py-1.5 font-mono text-[12px] text-fg outline-none focus:border-fg" />
-        </label>
+        <div className="flex flex-col gap-1">
+          <span className="text-[11.5px] uppercase tracking-wider text-faint">Conditions (executable definition, all must hold)</span>
+          <ConditionBuilder ont={ont} value={conds} onChange={setConds} />
+        </div>
       )}
       {tab === "policies" && (
         <fieldset className="flex gap-3">

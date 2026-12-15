@@ -3,6 +3,7 @@
 import { Fragment, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { EvalRun } from "@/lib/evals/runner";
+import { MaturityTiles } from "./maturity";
 import { axis, ChartTooltip, INK, Legend, SERIES } from "./charts";
 import { useApp } from "./providers";
 import { Badge, Card, Pill } from "./ui";
@@ -33,24 +34,11 @@ export function EvalsView({ runs }: { runs: EvalRun[] }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="grid gap-4 md:grid-cols-3">
-        {runs.map((r, i) => (
-          <div key={r.ontologyId} className="riso-card rounded-[22px] p-5">
-            <div className="flex items-center gap-2">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: SERIES[i] }} aria-hidden />
-              <p className="text-[13px] text-muted">{r.ontologyLabel}</p>
-            </div>
-            <p className="mt-2 font-display text-4xl tabular-nums text-fg">{Math.round(r.score * 100)}%</p>
-            <p className="text-[12.5px] text-muted">
-              {r.passed} of {r.total} correct · {r.durationMs} ms
-            </p>
-          </div>
-        ))}
-      </div>
+      <MaturityTiles runs={runs} />
 
       <Card
         title="Pass rate by capability"
-        subtitle="Each capability is something a business user expects. Notice governance: v1 and v2 do not fail loudly, they leak. Only v3 refuses."
+        subtitle="Each capability is something a business user expects. Notice governance: levels 1 and 2 do not fail loudly, they leak. Only level 3 refuses."
         action={
           <button type="button" onClick={runLive} disabled={busy} className="rounded-lg border border-line px-3 py-1.5 text-[12.5px] text-muted hover:border-fg hover:text-fg disabled:opacity-50">
             {busy ? "Running…" : `Run live on ${ontology.label.split(" · ")[0]} as ${role}`}
@@ -61,7 +49,7 @@ export function EvalsView({ runs }: { runs: EvalRun[] }) {
           <ResponsiveContainer>
             <BarChart data={chart} margin={{ top: 8, right: 8, bottom: 0, left: -8 }} barGap={2} barCategoryGap="18%">
               <CartesianGrid stroke={INK.grid} vertical={false} />
-              <XAxis dataKey="category" {...axis} interval={0} tick={{ ...axis.tick, fontSize: 10.5 }} tickFormatter={(v: string) => (v.length > 16 ? `${v.slice(0, 15)}…` : v)} />
+              <XAxis dataKey="category" {...axis} interval={0} height={40} tick={<WrapTick />} />
               <YAxis {...axis} domain={[0, 1]} tickFormatter={(v) => `${Math.round(v * 100)}%`} width={44} />
               <Tooltip cursor={{ fill: "rgba(255,210,63,0.28)" }} content={<ChartTooltip fmt={(v) => `${Math.round(v * 100)}%`} />} />
               {all.map((r, i) => (
@@ -148,5 +136,25 @@ export function EvalsView({ runs }: { runs: EvalRun[] }) {
         </div>
       </Card>
     </div>
+  );
+}
+
+/** Axis label that wraps onto two lines instead of being cut off. */
+function WrapTick({ x = 0, y = 0, payload }: { x?: number; y?: number; payload?: { value: string } }) {
+  const words = (payload?.value ?? "").split(" ");
+  const lines: string[] = [];
+  for (const w of words) {
+    const last = lines[lines.length - 1];
+    if (last && (last + " " + w).length <= 16) lines[lines.length - 1] = last + " " + w;
+    else lines.push(w);
+  }
+  return (
+    <text x={x} y={y + 12} textAnchor="middle" fontSize={11} fill={INK.muted}>
+      {lines.slice(0, 2).map((l, i) => (
+        <tspan key={i} x={x} dy={i === 0 ? 0 : 13}>
+          {l}
+        </tspan>
+      ))}
+    </text>
   );
 }

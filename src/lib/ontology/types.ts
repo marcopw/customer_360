@@ -14,6 +14,11 @@ export const BINDINGS = [
   "avgCsat", "emailSent", "emailOpens", "records", "householdSize", "sessions30d", "age",
 ] as const;
 export type Binding = (typeof BINDINGS)[number];
+/**
+ * A concept the business has defined but the warehouse does not deliver yet. It can be
+ * linked from questions, but the agent abstains and says the data is planned.
+ */
+export const PLANNED = "planned" as const;
 
 export interface OntClass {
   id: string;
@@ -30,7 +35,7 @@ export interface OntProperty {
   label: string;
   synonyms: string[];
   description: string;
-  binding: Binding;
+  binding: Binding | typeof PLANNED;
   datatype: "string" | "number" | "boolean" | "enum" | "list";
   pii: PiiClass;
   filterable: boolean;

@@ -1,0 +1,170 @@
+/**
+ * Provider-neutral part of the language-model engine. A model never sees raw tables: it
+ * receives the ontology catalogue as its grounding and can only act through one tool,
+ * run_plan, which runs the same validated executor and the same governance policies as
+ * the deterministic engine. Each provider adapter only has to run the tool-calling loop.
+ */
+import { z } from "zod";
+import type { ElementRef, Ontology, Role } from "../../ontology/types";
+import { PLANNED } from "../../ontology/types";
+import { execute } from "../executor";
+import type { AgentAnswer, DataRow, EngineId, Plan, TraceStep } from "../types";
+
+/** Per-request caps. They bound the cost of one question, whoever asks it. */
+export const CAPS = {
+  questionChars: 300,
+  maxTurns: 3,
+  maxOutputTokens: 2000,
+  /** AI analysis looks at no more than 25 customers at a time. */
+  maxCustomers: 25,
+} as const;
+
+export const PlanSchema = z.object({
+  intent: z.enum(["aggregate", "group", "top_group", "rank", "list", "lookup"]),
+  metric: z.string().optional(),
+  segments: z.array(z.string()).default([]),
+  filters: z.array(z.object({ property: z.string(), op: z.enum(["=", "!=", ">", ">=", "<", "<=", "contains"]), value: z.union([z.string(), z.number(), z.boolean()]) })).default([]),
+  groupBy: z.string().optional(),
+  rank: z.object({ property: z.string(), order: z.enum(["asc", "desc"]), limit: z.number().int().min(1).max(CAPS.maxCustomers) }).optional(),
+  entity: z.string().optional(),
+  fields: z.array(z.string()).default([]),
+  purpose: z.enum(["analysis", "activation"]).default("analysis"),
+});
+
+/** JSON Schema of the single tool, shared by every provider. */
+export const RUN_PLAN = {
+  name: "run_plan",
+  description:
+    "Validate a query plan against the ontology, apply governance policies for the user's role, and execute it over the golden customer profiles. Returns the result, the policies applied, or the reason it was rejected.",
+  parameters: {
+    type: "object",
+    properties: {
+      intent: { type: "string", enum: ["aggregate", "group", "top_group", "rank", "list", "lookup"] },
+      metric: { type: "string", description: "Metric id (aggregate, group, top_group). Omit to count customers." },
+      segments: { type: "array", items: { type: "string" }, description: "Segment ids, combined with AND" },
+      filters: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { property: { type: "string" }, op: { type: "string", enum: ["=", "!=", ">", ">=", "<", "<=", "contains"] }, value: { type: ["string", "number", "boolean"] } },
+          required: ["property", "op", "value"],
+        },
+      },
+      groupBy: { type: "string", description: "Groupable property id" },
+      rank: {
+        type: "object",
+        properties: { property: { type: "string" }, order: { type: "string", enum: ["asc", "desc"] }, limit: { type: "integer", maximum: CAPS.maxCustomers } },
+        required: ["property", "order", "limit"],
+      },
+      entity: { type: "string", description: "Customer id for lookup, e.g. K-00042" },
+      fields: { type: "array", items: { type: "string" }, description: "Property ids to return for lookup or list" },
+      purpose: { type: "string", enum: ["analysis", "activation"] },
+    },
+    required: ["intent"],
+  },
+} as const;
+
+export function catalogue(o: Ontology): string {
+  const lines: string[] = [`Ontology ${o.label} (${o.id})`];
+  lines.push("\nCLASSES");
+  for (const c of o.classes) lines.push(`- ${c.id}: ${c.label}. ${c.description} Synonyms: ${c.synonyms.join(", ") || "none"}`);
+  lines.push("\nRELATIONS (a property on another class is only reachable if a relation path from customer exists)");
+  for (const r of o.relations) lines.push(`- ${r.id}: ${r.from} ${r.label} ${r.to}`);
+  lines.push("\nPROPERTIES (id, class, type, pii, filterable/groupable, allowed values). PLANNED means defined but not delivered by any data source yet.");
+  for (const p of o.properties)
+    lines.push(
+      `- ${p.id} [${p.classId}, ${p.datatype}${p.pii !== "none" ? `, ${p.pii.toUpperCase()}` : ""}${p.filterable ? ", filterable" : ""}${p.groupable ? ", groupable" : ""}${p.binding === PLANNED ? ", PLANNED" : ""}]: ${p.label}. ${p.description} Synonyms: ${p.synonyms.join(", ") || "none"}${p.values ? `. Values: ${p.values.join(", ")}` : ""}`,
+    );
+  lines.push("\nMETRICS");
+  for (const m of o.metrics) lines.push(`- ${m.id}: ${m.label} (${m.unit}). ${m.description} Synonyms: ${m.synonyms.join(", ") || "none"}`);
+  lines.push("\nSEGMENTS");
+  for (const s of o.segments) lines.push(`- ${s.id}: ${s.label}. ${s.definition} Synonyms: ${s.synonyms.join(", ") || "none"}`);
+  lines.push("\nRANKINGS");
+  for (const r of o.rankings) lines.push(`- ${r.id}: ${r.label}, by ${r.property} ${r.order}. Synonyms: ${r.synonyms.join(", ")}`);
+  lines.push("\nPOLICIES (enforced by the tools, not by you)");
+  for (const p of o.policies) lines.push(`- ${p.id}: ${p.label}. ${p.description}`);
+  if (!o.policies.length) lines.push("- none");
+  return lines.join("\n");
+}
+
+export const SYSTEM = `You are the analytics agent of Kestrel Outdoor B.V.'s customer 360 platform.
+
+You answer questions about customers only through the run_plan tool, whose plans must use ids from the ontology catalogue below. The catalogue is the complete list of concepts you know. If a question needs a concept that is not in the catalogue, do not approximate it with a different concept: say which term is not defined in the ontology and suggest adding it in the Ontology Studio. Never invent numbers; every figure in your answer must come from a tool result.
+
+How to work:
+- Map the user's words to catalogue ids (labels and synonyms). Prefer segments and metrics over raw property filters when they match.
+- intent: aggregate (one number), group (metric by a groupable property), top_group (which group is highest), rank (top N customers by a numeric property, at most ${CAPS.maxCustomers}), list (customers matching filters), lookup (one customer by id like K-00042).
+- Requests to build, target, export or send to an audience use purpose "activation".
+- If the tool refuses or abstains, explain why in plain language. Do not try to work around a policy.
+- Keep the final answer to two or three sentences, lead with the number or the result, and name the ontology concepts you used.`;
+
+/** What a provider adapter must do: run a tool loop and report what it used. */
+export interface ToolLoopArgs {
+  system: string;
+  user: string;
+  /** Runs one run_plan call and returns the tool result text for the model. */
+  runTool: (input: unknown) => string;
+}
+export interface ToolLoopResult {
+  text: string;
+  refused?: boolean;
+  turns: number;
+  usage: { input: number; output: number };
+}
+export interface Provider {
+  id: Exclude<EngineId, "deterministic">;
+  label: string;
+  model: string;
+  vendor: string;
+  available: () => boolean;
+  /** Env var that holds the server-side key, for the setup hint. */
+  keyEnv: string;
+  loop: (args: ToolLoopArgs) => Promise<ToolLoopResult>;
+}
+
+/** Runs a question through any provider, with the executor as the only way to data. */
+export async function answerWithProvider(p: Provider, question: string, o: Ontology, rows: DataRow[], role: Role): Promise<AgentAnswer & { usage: { input: number; output: number } }> {
+  const t0 = Date.now();
+  const trace: TraceStep[] = [
+    { step: "Ground", detail: `Sent the ${o.label} catalogue (${o.metrics.length} metrics, ${o.segments.length} segments, ${o.properties.length} properties) to ${p.vendor} ${p.model} as the only vocabulary` },
+  ];
+  let last: AgentAnswer | null = null;
+  let lastPlan: Plan | undefined;
+  const citations = new Map<string, ElementRef>();
+
+  const runTool = (input: unknown): string => {
+    const parsed = PlanSchema.safeParse(input);
+    if (!parsed.success) return `Invalid plan: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
+    const plan = parsed.data as Plan;
+    lastPlan = plan;
+    const res = execute(plan, { ontology: o, rows, role, engine: p.id });
+    last = res;
+    for (const c of res.citations) citations.set(`${c.kind}:${c.id}`, c);
+    trace.push({ step: `Tool run_plan (${res.status})`, detail: JSON.stringify(plan) });
+    for (const t of res.trace) trace.push({ step: `  ${t.step}`, detail: t.detail });
+    return JSON.stringify({
+      status: res.status,
+      text: res.text,
+      value: res.value,
+      unit: res.unit,
+      label: res.label,
+      groups: res.groups?.slice(0, 20),
+      table: res.table ? { columns: res.table.columns, rows: res.table.rows.slice(0, CAPS.maxCustomers) } : undefined,
+      policies: res.policies,
+    });
+  };
+
+  const out = await p.loop({ system: `${SYSTEM}\n\n${catalogue(o)}`, user: `User role: ${role}\nQuestion: ${question}`, runTool });
+  const base = { engine: p.id, model: p.model, role, trace, plan: lastPlan, latencyMs: Date.now() - t0, usage: out.usage };
+  if (out.refused) return { ...base, status: "abstained", text: "The model declined to answer this request.", policies: [], citations: [], confidence: 0 };
+  trace.push({ step: "Answer", detail: `${p.label} wrote the final answer after ${out.turns} round(s)` });
+  const answer = last as AgentAnswer | null;
+  if (answer?.table) answer.table = { ...answer.table, rows: answer.table.rows.slice(0, CAPS.maxCustomers) };
+  return {
+    ...(answer ?? { status: "abstained", policies: [], confidence: 0.3 }),
+    ...base,
+    status: answer ? answer.status : "abstained",
+    text: out.text || answer?.text || "No answer.",
+    citations: [...citations.values()],
+  } as AgentAnswer & { usage: { input: number; output: number } };
+}

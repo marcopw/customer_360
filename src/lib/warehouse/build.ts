@@ -63,6 +63,8 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
     await con.run(`COMMENT ON TABLE staging.identity_records IS 'One row per customer record in any source system, after standardisation (E.164 phones, NL/BE/DE postcodes, surname particles, call names).'`);
     await loadRows(con, tmp, "staging.quarantine", w.quarantine.map(snakeRow));
     await con.run(`COMMENT ON TABLE staging.quarantine IS 'Rows rejected by a critical contract check, with the check and the reason.'`);
+    await loadRows(con, tmp, "staging.check_failures", w.failures.map(snakeRow));
+    await con.run(`COMMENT ON TABLE staging.check_failures IS 'Every row that failed a contract check (critical or warning), for review. Joins to raw.<table> on its primary key.'`);
 
     // core: match pairs, lineage, golden profiles, orders linked to profiles
     const keys = w.records.map((x) => x.key);

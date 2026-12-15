@@ -2,10 +2,13 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { Card, eur, num, pct } from "@/components/ui";
 import { EvalClimb } from "@/components/viz/eval-climb";
+import { MaturityTiles } from "@/components/maturity";
+import { MATURITY_LEAD, levelName } from "@/lib/ontology/maturity";
 import { QUESTIONS, SCREENS, type QuestionId } from "@/lib/architecture";
 
 const INKS = ["bg-pink", "bg-teal", "bg-yellow"];
 import { getEvalRuns, getImpact, getLinkage, getMeta } from "@/lib/server/artifacts";
+import { fixed } from "@/lib/money";
 
 export default function StoryPage() {
   const meta = getMeta();
@@ -31,7 +34,7 @@ export default function StoryPage() {
     <div className="flex flex-col gap-14">
       {/* Hero */}
       <section className="relative">
-        <svg viewBox="0 0 900 560" className="pointer-events-none absolute -right-16 -top-10 hidden h-[600px] lg:block" aria-hidden>
+        <svg viewBox="0 0 900 560" className="pointer-events-none absolute -right-4 -top-10 hidden h-[600px] max-w-[60%] lg:block" aria-hidden>
           <circle cx={420} cy={280} r={250} fill="#ff48b0" opacity={0.85} style={{ mixBlendMode: "multiply" }} />
           <circle cx={600} cy={240} r={210} fill="#00a7b5" opacity={0.85} style={{ mixBlendMode: "multiply" }} />
           <circle cx={520} cy={420} r={150} fill="#ffd23f" style={{ mixBlendMode: "multiply" }} />
@@ -153,7 +156,7 @@ export default function StoryPage() {
             { k: "raw source rows", v: num(sourceRows), s: `${num(defects)} realistic defects planted`, c: "bg-pink" },
             { k: "golden profiles", v: num(impact.goldenProfiles), s: `from ${num(impact.identityRecords)} identity records of ${num(impact.truePersons)} real people`, c: "bg-teal" },
             { k: "matching accuracy", v: pct(linkage.metrics.f1), s: `F1 against ground truth · precision ${pct(linkage.metrics.precision)}`, c: "bg-yellow" },
-            { k: "agent eval score", v: pct(v3.score, 0), s: `${v3.passed} of ${v3.total} golden questions on ${v3.ontologyLabel.split(" · ")[0]}`, c: "bg-pink" },
+            { k: "agent eval score", v: pct(v3.score, 0), s: `${v3.passed} of ${v3.total} golden questions at level 3`, c: "bg-pink" },
           ].map((x, i) => (
             <div key={x.k}>
               <div className={`mb-4 h-6 w-16 rounded-full ${x.c}`} style={{ transform: `rotate(${(i % 2 ? 1 : -1) * 6}deg)` }} aria-hidden />
@@ -167,7 +170,7 @@ export default function StoryPage() {
 
       {/* Pipeline */}
       <section>
-        <SectionTitle eyebrow="The pipeline" title="Every stage is code, every number is reproducible" lead={`The whole system rebuilds from a fixed seed in about ${(totalMs / 1000).toFixed(1)} seconds at build time. Nothing on screen is hand-typed.`} />
+        <SectionTitle eyebrow="The pipeline" title="Every stage is code, every number is reproducible" lead={`The whole system rebuilds from a fixed seed in about ${fixed(totalMs / 1000, 1)} seconds at build time. Nothing on screen is hand-typed.`} />
         <ol className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
           {meta.stages.map((s, i) => (
             <li key={s.id} className="riso-card relative rounded-[22px] p-4">
@@ -188,31 +191,25 @@ export default function StoryPage() {
         </ol>
       </section>
 
-      {/* Ontology climb */}
-      <section className="grid gap-6 lg:grid-cols-5">
-        <div className="lg:col-span-2">
-          <SectionTitle
-            eyebrow="Grounded AI"
-            title="The ontology is the agent's performance lever"
-            lead="The same agent, the same data, the same 43 golden questions. Only the ontology changes. A schema-only model answers a third; a governed one answers almost all, refuses what it should, and abstains on what it cannot know."
-          />
-          <ul className="mt-2 space-y-3 text-[14px] text-muted">
-            {evals.map((r) => (
-              <li key={r.ontologyId} className="flex items-start gap-3">
-                <span className="mt-0.5 rounded-full bg-fg px-2.5 py-0.5 font-mono text-[12px] font-bold text-paper">{r.ontologyLabel.split(" · ")[0]}</span>
-                <span>
-                  <span className="text-fg">{r.ontologyLabel.split(" · ")[1]}</span>: {r.passed} of {r.total} correct.
-                </span>
-              </li>
-            ))}
-          </ul>
-          <Link href="/evals" className="mt-5 inline-flex items-center gap-1.5 rounded-full border-2 border-fg px-4 py-2 text-[14px] font-bold text-fg hover:bg-yellow">
-            Inspect every eval case <ArrowRight size={15} aria-hidden />
-          </Link>
+      {/* Ontology maturity */}
+      <section>
+        <SectionTitle eyebrow="Grounded AI" title="AI is only as good as the data it stands on" lead={MATURITY_LEAD} />
+        <MaturityTiles runs={evals} />
+        <div className="mt-6 grid gap-6 lg:grid-cols-5">
+          <Card className="lg:col-span-3" title="Golden questions answered correctly, by maturity level" subtitle="Same agent, same data, same 43 questions. Deterministic engine; reference answers are computed independently of the agent.">
+            <EvalClimb data={evals.map((r) => ({ label: levelName(r.ontologyId, r.ontologyLabel), value: r.score }))} />
+          </Card>
+          <Card className="lg:col-span-2" title="Why a glossary and an ontology">
+            <ul className="space-y-3 text-[14px] leading-snug text-muted">
+              <li><span className="font-bold text-fg">A glossary gives words meaning.</span> “Churned”, “VIP” and “active” become agreed definitions instead of guesses, so two teams get the same number.</li>
+              <li><span className="font-bold text-fg">An ontology connects and governs them.</span> It says how customers, orders and categories relate, and which data a role may see, so the agent can follow a question across tables and refuse what it must.</li>
+              <li><span className="font-bold text-fg">The agent can only answer through it.</span> If a concept is not in the ontology, the agent says it does not know rather than inventing an answer.</li>
+            </ul>
+            <Link href="/evals" className="mt-5 inline-flex items-center gap-1.5 rounded-full border-2 border-fg px-4 py-2 text-[14px] font-bold text-fg hover:bg-yellow">
+              Inspect every eval case <ArrowRight size={15} aria-hidden />
+            </Link>
+          </Card>
         </div>
-        <Card className="lg:col-span-3" title="Golden questions answered correctly, by ontology version" subtitle="Deterministic engine. Reference answers are computed independently of the agent.">
-          <EvalClimb data={evals.map((r) => ({ label: r.ontologyLabel.split(" · ")[1], value: r.score }))} />
-        </Card>
       </section>
 
       {/* Production mapping */}

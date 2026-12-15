@@ -8,6 +8,7 @@ import type { CatalogTable, LayerInfo } from "@/lib/warehouse/layers";
 import { CONTRACTS } from "@/lib/quality/contracts";
 import { useApp } from "./providers";
 import { Badge, Card, num, pct, Pill, Table } from "./ui";
+import { fixed } from "@/lib/money";
 
 /** Which logical entity carries each ontology class. */
 const CLASS_TO_ENTITY: Record<string, string> = {
@@ -128,7 +129,7 @@ export function DataModels({ schema, catalog }: { schema: TableProfile[]; catalo
               <span key="c">{ontology.classes.find((c) => c.id === p.classId)?.label ?? p.classId}</span>,
               <span key="t">{p.datatype}</span>,
               p.pii === "none" ? <span key="p" className="text-muted">No</span> : <Badge key="p" tone="warn">{p.pii}</Badge>,
-              code(`profile_summary.${p.binding}`),
+              p.binding === "planned" ? <Badge key="b" tone="warn">planned, no column yet</Badge> : code(`profile_summary.${p.binding}`),
             ])}
           />
         </details>
@@ -166,7 +167,7 @@ export function DataModels({ schema, catalog }: { schema: TableProfile[]; catalo
 
       <Card
         title="Physical model: the DuckDB warehouse"
-        subtitle={`Read live from DuckDB's own catalogue (${catalog.version}, ${(catalog.bytes / 1e6).toFixed(1)} MB file). One schema per layer, as a dbt project on Snowflake or Databricks would lay it out. For raw tables the type DuckDB inferred is shown next to the type the data contract declares: a difference is schema drift.`}
+        subtitle={`Read live from DuckDB's own catalogue (${catalog.version}, ${fixed(catalog.bytes / 1e6, 1)} MB file). One schema per layer, as a dbt project on Snowflake or Databricks would lay it out. For raw tables the type DuckDB inferred is shown next to the type the data contract declares: a difference is schema drift.`}
       >
         <div className="mb-2 flex flex-wrap gap-1.5">
           {catalog.layers.map((l) => (

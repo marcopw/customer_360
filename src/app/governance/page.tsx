@@ -3,6 +3,7 @@ import { Badge, Card, num, PageHeader, Table } from "@/components/ui";
 import { DEFAULT_ONTOLOGY } from "@/lib/ontology/versions";
 import { CONTRACTS } from "@/lib/quality/contracts";
 import { getLinkage, getMeta } from "@/lib/server/artifacts";
+import { pct } from "@/lib/money";
 
 export const metadata: Metadata = { title: "Governance" };
 
@@ -45,7 +46,7 @@ export default function GovernancePage() {
             ])}
           />
         </Card>
-        <Card title="Policies in force" subtitle="Enforced in the executor that every engine must call. Claude cannot talk its way around them because it never touches the data directly.">
+        <Card title="Policies in force" subtitle="Enforced in the executor that every engine must call. A language model cannot talk its way around them because it never touches the data directly.">
           <ul className="flex flex-col gap-3">
             {o.policies.map((p) => (
               <li key={p.id} className="rounded-xl border border-line bg-panel-2/40 p-3.5">
@@ -95,14 +96,14 @@ export default function GovernancePage() {
           <dl className="grid gap-x-4 gap-y-2.5 text-[13.5px] sm:grid-cols-[150px_1fr]">
             <dt className="text-faint">Identity matching</dt>
             <dd className="text-muted">
-              Fellegi-Sunter, EM-trained, unsupervised. F1 {(l.metrics.f1 * 100).toFixed(1)}% at {l.threshold} bits. Tuned for precision because a false merge is a privacy incident.
+              Fellegi-Sunter, EM-trained, unsupervised. F1 {pct(l.metrics.f1, 1)} at {l.threshold} bits. Tuned for precision because a false merge is a privacy incident.
             </dd>
             <dt className="text-faint">Fairness risk</dt>
             <dd className="text-muted">String similarity and nickname rules work best for anglicised names. Production use should report recall by name origin and add transliteration-aware comparisons.</dd>
             <dt className="text-faint">CLV and churn</dt>
             <dd className="text-muted">Transparent heuristics from RFM, not trained models. Suitable for ranking and illustration; a real deployment would fit BG/NBD and Gamma-Gamma or a gradient-boosted model with a holdout.</dd>
             <dt className="text-faint">Agent</dt>
-            <dd className="text-muted">Deterministic ontology parser by default. Optional Claude engine plans through the same validated tool; it receives the ontology catalogue and policy-filtered results only.</dd>
+            <dd className="text-muted">Deterministic ontology parser by default. Optional Claude and Mistral engines plan through the same validated tool; they receive the ontology catalogue and policy-filtered results only, at most 25 customers per answer.</dd>
             <dt className="text-faint">Human oversight</dt>
             <dd className="text-muted">Stewards review borderline pairs, own the ontology and approve version changes through the eval gate.</dd>
           </dl>

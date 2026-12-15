@@ -1,5 +1,5 @@
 import type { ElementKind, Ontology } from "./types";
-import { BINDINGS } from "./types";
+import { BINDINGS, PLANNED } from "./types";
 
 export interface ValidationIssue {
   level: "error" | "warning";
@@ -37,10 +37,15 @@ export function validateOntology(o: Ontology): ValidationIssue[] {
   if (!classIds.has("customer")) issues.push({ level: "error", element: "customer", message: "The Customer class is required: every question is answered over customers." });
   for (const p of o.properties) {
     if (!classIds.has(p.classId)) issues.push({ level: "error", element: p.id, message: `Property "${p.label}" belongs to unknown class "${p.classId}"` });
-    if (!(BINDINGS as readonly string[]).includes(p.binding)) issues.push({ level: "error", element: p.id, message: `Unknown data binding "${p.binding}"` });
-    else if (classIds.has(p.classId) && p.classId !== "customer" && !relationPath(o, "customer", p.classId))
+    if (p.binding === PLANNED) issues.push({ level: "warning", element: p.id, message: `"${p.label}" is planned: not bound to a column yet, so the agent will abstain on questions that need it` });
+    else if (!(BINDINGS as readonly string[]).includes(p.binding)) issues.push({ level: "error", element: p.id, message: `Unknown data binding "${p.binding}"` });
+    if (p.binding === PLANNED) continue;
+    if (classIds.has(p.classId) && p.classId !== "customer" && !relationPath(o, "customer", p.classId))
       issues.push({ level: "warning", element: p.id, message: `"${p.label}" is unreachable: no relation path from Customer to ${p.classId}` });
   }
+  for (const c of o.classes)
+    if (c.id !== "customer" && classIds.has("customer") && !relationPath(o, "customer", c.id))
+      issues.push({ level: "warning", element: c.id, message: `Class "${c.label}" is not connected to Customer. Add a relation, or the agent cannot use it.` });
   for (const r of o.relations) for (const end of [r.from, r.to]) if (!classIds.has(end)) issues.push({ level: "error", element: r.id, message: `Relation "${r.label}" points at unknown class "${end}"` });
   for (const m of o.metrics) {
     const refs = m.calc.kind === "count" ? [] : m.calc.kind === "ratio" ? [m.calc.numerator, m.calc.denominator] : [m.calc.property];

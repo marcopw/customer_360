@@ -5,6 +5,7 @@ import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceArea, Reference
 import type { MonitorResult } from "@/lib/quality/monitor";
 import { axis, ChartTooltip, INK, Legend, SERIES, STATUS } from "../charts";
 import { Badge, Pill } from "../ui";
+import { pct } from "@/lib/money";
 
 const LABEL: Record<string, string> = {
   crm_contacts: "CRM",
@@ -49,7 +50,7 @@ export function QualityMonitor({ monitor }: { monitor: MonitorResult }) {
                 {incidents.map((i) => (
                   <ReferenceArea key={i.id} x1={i.start.slice(8)} x2={i.end.slice(8)} fill={STATUS.warning} fillOpacity={0.1} stroke="none" />
                 ))}
-                <Tooltip content={<ChartTooltip fmt={(v) => `${(v * 100).toFixed(1)}%`} labelFmt={(l) => `${l} November`} />} />
+                <Tooltip content={<ChartTooltip fmt={(v) => `${pct(v, 1)}`} labelFmt={(l) => `${l} November`} />} />
                 <Line dataKey="score" name="Quality score" stroke={SERIES[0]} strokeWidth={2} dot={false} activeDot={{ r: 4, stroke: INK.surface, strokeWidth: 2 }} isAnimationActive={false} />
                 {anomalies
                   .filter((a) => a.metric === "score")
@@ -104,7 +105,7 @@ export function QualityMonitor({ monitor }: { monitor: MonitorResult }) {
                     ? `Arrived ${a.value} hours after the cut-off, SLA is ${a.expected} hours`
                     : a.metric === "volume"
                       ? `${a.value} rows, expected about ${a.expected} (z = ${a.z})`
-                      : `Score ${(a.value * 100).toFixed(1)}%, expected about ${(a.expected * 100).toFixed(1)}% (z = ${a.z})`}
+                      : `Score ${pct(a.value, 1)}, expected about ${pct(a.expected, 1)} (z = ${a.z})`}
                 </span>
                 {!inIncident(a.date) && <span className="text-muted">Triaged as noise: small daily batch, no linked change.</span>}
               </li>

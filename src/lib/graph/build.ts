@@ -14,6 +14,8 @@ export interface GNode {
   label: string;
   size: number;
   detail?: string;
+  /** A few insights for the hover card, as label and value. */
+  facts?: [string, string][];
 }
 
 export interface GEdge {
@@ -21,6 +23,8 @@ export interface GEdge {
   target: string;
   label: string;
   relation: string;
+  /** Optional strength, drawn as line width (used by the overview graph). */
+  weight?: number;
 }
 
 export interface Graph {
@@ -109,7 +113,114 @@ export function customerGraph(o: Ontology, p: Profile, all: ProfileLite[], allFu
       edge(l.id, `seg:${p.segment}`, "in segment", "lifecycle_segment");
     }
   }
+  for (const n of nodes.values()) n.facts = factsFor(n, p, all, allFull);
   return { nodes: [...nodes.values()], edges };
+}
+
+const SOURCE_NAME: Record<string, string> = { crm: "CRM", shop: "E-commerce", loyalty: "Loyalty and POS", support: "Customer support", esp: "Email platform" };
+const pctTxt = (x: number) => `${Math.round(x * 100)}%`;
+
+/** Insights for the hover card of a node in a customer's graph. */
+function factsFor(n: GNode, p: Profile, all: ProfileLite[], allFull?: Map<string, Profile>): [string, string][] {
+  const lite = all.find((x) => x.id === n.id);
+  switch (n.type) {
+    case "customer": {
+      if (n.id === p.id)
+        return [
+          ["Segment", p.segment],
+          ["Lifetime value", eur(p.clv.total)],
+          ["Churn risk", `${pctTxt(p.churnRisk)} (${p.churnBand})`],
+          ["Next best action", p.nba.action],
+        ];
+      const full = allFull?.get(n.id);
+      const sameHousehold = full?.householdId === p.householdId && p.householdSize > 1;
+      return [
+        ["Linked by", sameHousehold ? "same address (household)" : "similar behaviour (lookalike)"],
+        ["Segment", lite?.segment ?? full?.segment ?? "–"],
+        ["Lifetime value", eur(lite?.clv ?? full?.clv.total ?? 0)],
+        ["Orders", String(lite?.orders ?? full?.orders.count ?? 0)],
+      ];
+    }
+    case "source_record": {
+      const [src, id] = n.id.split(":");
+      return [
+        ["System", SOURCE_NAME[src] ?? src],
+        ["Record", id],
+        ["Merged into", p.id],
+        ["Records in profile", String(p.records.length)],
+      ];
+    }
+    case "order":
+      return [
+        ["Orders", String(p.orders.count)],
+        ["Net revenue", eur(p.orders.revenue)],
+        ["Average order", eur(p.orders.aov)],
+        ["Last order", p.orders.last?.slice(0, 10) ?? "–"],
+      ];
+    case "product_category": {
+      const cat = n.id.slice(4);
+      const rev = p.orders.byCategory[cat] ?? 0;
+      return [
+        ["Revenue", eur(rev)],
+        ["Share of their spend", p.orders.revenue ? pctTxt(rev / p.orders.revenue) : "–"],
+        ["Customers who buy it", String(allFull ? [...allFull.values()].filter((x) => (x.orders.byCategory[cat] ?? 0) > 0).length : "–")],
+      ];
+    }
+    case "support_ticket":
+      return [
+        ["Tickets", String(p.support.tickets)],
+        ["Open", String(p.support.open)],
+        ["Average CSAT", p.support.avgCsat ? String(p.support.avgCsat) : "unrated"],
+        ["Last ticket", p.support.lastTicket?.slice(0, 10) ?? "–"],
+      ];
+    case "loyalty_membership":
+      return p.loyalty
+        ? [
+            ["Tier", p.loyalty.tier],
+            ["Points", String(p.loyalty.points)],
+            ["Home store", p.loyalty.homeStore],
+          ]
+        : [];
+    case "email_engagement":
+      return [
+        ["Status", p.email.status],
+        ["Sends", String(p.email.sent)],
+        ["Open rate", pctTxt(p.email.openRate)],
+        ["Click rate", pctTxt(p.email.clickRate)],
+      ];
+    case "web_session":
+      return [
+        ["Visits", String(p.web.sessions)],
+        ["Last 30 days", String(p.web.sessions30d)],
+        ["Cart adds", String(p.web.cartAdds)],
+        ["Last seen", p.web.lastSeen?.slice(0, 10) ?? "–"],
+      ];
+    case "segment": {
+      const k = all.filter((x) => x.segment === p.segment);
+      return [
+        ["Customers", String(k.length)],
+        ["Share of base", pctTxt(k.length / all.length)],
+        ["Average lifetime value", eur(k.reduce((s, x) => s + x.clv, 0) / Math.max(1, k.length))],
+      ];
+    }
+    case "city":
+    case "region": {
+      const k = all.filter((x) => (n.type === "city" ? x.city : x.region) === n.label);
+      return [
+        ["Customers", String(k.length)],
+        ["Net revenue", eur(k.reduce((s, x) => s + x.revenue, 0))],
+        ["Average lifetime value", eur(k.reduce((s, x) => s + x.clv, 0) / Math.max(1, k.length))],
+      ];
+    }
+    case "household":
+      return [
+        ["Members", String(p.householdSize)],
+        ["Why grouped", "same street and postcode"],
+        ["Mail", "one catalogue per household"],
+      ];
+    default:
+      return [];
+  }
 }
 
 /** Whole-graph statistics under an ontology: how many nodes and edges each element produces. */

@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { Ontology, Role } from "@/lib/ontology/types";
 import { DEFAULT_ONTOLOGY, SHIPPED_VERSIONS } from "@/lib/ontology/versions";
+import { DecisionsProvider } from "./decisions";
 
 interface AppState {
   role: Role;
@@ -85,7 +86,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
     () => ({ role, setRole, ontology, versions, customIds: custom.map((c) => c.id), setActiveId, saveCustom, deleteCustom, post }),
     [role, setRole, ontology, versions, custom, setActiveId, saveCustom, deleteCustom, post],
   );
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      <DecisionsProvider>{children}</DecisionsProvider>
+    </Ctx.Provider>
+  );
 }
 
 export function useApp() {

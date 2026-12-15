@@ -106,9 +106,17 @@ export interface RunOptions {
   reference?: SourceTables;
 }
 
-export function runQuality(tables: SourceTables, opts: RunOptions): { report: QualityReport; clean: SourceTables } {
+/** One failing row of one check. Kept out of the JSON report; the warehouse stores all of them. */
+export interface CheckFailure {
+  table: TableName;
+  checkId: string;
+  rowId: string;
+}
+
+export function runQuality(tables: SourceTables, opts: RunOptions): { report: QualityReport; clean: SourceTables; failures: CheckFailure[] } {
   const preds = buildPredicates(tables, opts.asOf, opts.reference ?? tables);
   const results: CheckResult[] = [];
+  const failures: CheckFailure[] = [];
   const quarantine: QuarantineRow[] = [];
   const quarantinedIds = new Map<TableName, Set<string>>();
   const clean = { ...tables } as SourceTables;
@@ -133,6 +141,7 @@ export function runQuality(tables: SourceTables, opts: RunOptions): { report: Qu
           if (seen.has(k)) {
             failed++;
             if (samples.length < 5) samples.push(k);
+            failures.push({ table: contract.table, checkId: check.id, rowId: k });
             dupKeep.add(i);
           } else seen.add(k);
         });
@@ -159,6 +168,7 @@ export function runQuality(tables: SourceTables, opts: RunOptions): { report: Qu
             failed++;
             const id = String(r[pk]);
             if (samples.length < 5) samples.push(id);
+            failures.push({ table: contract.table, checkId: check.id, rowId: id });
             if (check.severity === "critical") {
               qset.add(id);
               quarantine.push({ table: contract.table, id, checkId: check.id, reason: check.description });
@@ -204,6 +214,7 @@ export function runQuality(tables: SourceTables, opts: RunOptions): { report: Qu
   return {
     report: { runAt: opts.asOf.toISOString(), results, quarantine, tableScores, overallScore, dimensionScores },
     clean,
+    failures,
   };
 }
 

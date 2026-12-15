@@ -127,4 +127,67 @@ export async function getCatalog() {
   return catalogCache;
 }
 
+/** How a source row maps to an identity record key, for tracing a failing row into the profiles. */
+const IDENTITY_KEY: Record<string, string> = {
+  crm_contacts: "'crm:' || r.crm_id",
+  shop_customers: "'shop:' || r.shop_customer_id",
+  shop_orders: "'shop:' || r.shop_customer_id",
+  loyalty_members: "'loyalty:' || r.member_no",
+  support_tickets: "'support:' || r.requester_id",
+  esp_subscribers: "'esp:' || r.subscriber_id",
+};
+
+export interface CheckFailureDetail {
+  table: string;
+  primaryKey: string;
+  total: number;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  impact: { rows: number; records: number; inProfiles: number; people: number; peopleWithProfile: number } | null;
+}
+
+/** Every failing row of one contract check (first 50 shown), read from the raw layer, plus where those rows ended up. */
+export async function getCheckFailures(checkId: string, mask: (field: string, v: unknown) => unknown): Promise<CheckFailureDetail | null> {
+  const { CONTRACTS } = await import("../quality/contracts");
+  return withConnection(async (c) => {
+    const head = (await c.runAndReadAll("SELECT \"table\", count(*) AS n FROM staging.check_failures WHERE check_id = $id GROUP BY 1", { id: checkId })).getRowObjectsJS()[0];
+    if (!head) return null;
+    const contract = CONTRACTS.find((x) => x.table === head.table);
+    if (!contract) return null;
+    const t = contract.table; // identifier from the contract list, never from the request
+    const pk = contract.primaryKey;
+    const rows = (
+      await c.runAndReadAll(
+        `SELECT r.* FROM raw.${t} r JOIN (SELECT DISTINCT row_id FROM staging.check_failures WHERE check_id = $id) f ON CAST(r.${pk} AS VARCHAR) = f.row_id ORDER BY r.${pk} LIMIT 50`,
+        { id: checkId },
+      )
+    ).getRowObjectsJS();
+    const columns = rows.length ? Object.keys(rows[0]) : contract.fields.map((f) => f.name);
+    let impact: CheckFailureDetail["impact"] = null;
+    const key = IDENTITY_KEY[t];
+    if (key) {
+      const r = (
+        await c.runAndReadAll(
+          `WITH f AS (SELECT DISTINCT ${key} AS record_key FROM raw.${t} r JOIN (SELECT DISTINCT row_id FROM staging.check_failures WHERE check_id = $id) x ON CAST(r.${pk} AS VARCHAR) = x.row_id),
+                p AS (SELECT DISTINCT k.person_id FROM f JOIN answer_key.record_person k USING (record_key))
+           SELECT (SELECT count(*) FROM f) AS records,
+                  (SELECT count(*) FROM f JOIN core.record_lineage l USING (record_key)) AS in_profiles,
+                  (SELECT count(*) FROM p) AS people,
+                  (SELECT count(DISTINCT p.person_id) FROM p JOIN answer_key.record_person k USING (person_id) JOIN core.record_lineage l USING (record_key)) AS people_with_profile`,
+          { id: checkId },
+        )
+      ).getRowObjectsJS()[0];
+      impact = { rows: Number(head.n), records: Number(r.records), inProfiles: Number(r.in_profiles), people: Number(r.people), peopleWithProfile: Number(r.people_with_profile) };
+    }
+    return {
+      table: t,
+      primaryKey: pk,
+      total: Number(head.n),
+      columns,
+      rows: rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, mask(k, plain(v))]))),
+      impact,
+    };
+  });
+}
+
 export { QueryRejected };

@@ -149,7 +149,7 @@ const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 export const V3: Ontology = {
   id: "v3-governed",
   version: "3.0",
-  label: "v3 · Curated and governed",
+  label: "Level 3 · Governed ontology",
   description: "Definitions reviewed with Marketing and Legal: corrected 'active', richer vocabulary, multi-hop category relation, PII and consent policies.",
   author: "Customer Data Platform team",
   createdAt: "2026-11-28",
@@ -167,7 +167,7 @@ function deriveV2(): Ontology {
   const o = clone(V3);
   o.id = "v2-glossary";
   o.version = "2.0";
-  o.label = "v2 · Business glossary";
+  o.label = "Level 2 · Business glossary";
   o.description = "Glossary imported from the marketing dashboard: segments, metrics and synonyms, but no governance and an outdated 'active' definition.";
   o.createdAt = "2026-10-14";
   o.parent = "v1-schema";
@@ -202,7 +202,7 @@ function deriveV1(): Ontology {
   const o = clone(V3);
   o.id = "v1-schema";
   o.version = "1.0";
-  o.label = "v1 · Schema only";
+  o.label = "Level 1 · Raw schema";
   o.description = "Generated automatically from warehouse table and column names. No business vocabulary, no definitions, no policies.";
   o.createdAt = "2026-09-02";
   o.parent = null;

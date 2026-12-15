@@ -6,6 +6,7 @@
 import { CATEGORIES } from "../data/reference";
 import { eur, num, pct } from "../money";
 import type { Condition, ElementRef, OntProperty, Ontology, Role } from "../ontology/types";
+import { PLANNED } from "../ontology/types";
 import { relationPath } from "../ontology/utils";
 import type { AgentAnswer, DataRow, Plan, TraceStep } from "./types";
 
@@ -100,6 +101,10 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
   const referenceProp = (id: string): OntProperty | string => {
     const p = prop(id);
     if (!p) return `"${id}" is not a property in this ontology version.`;
+    if (p.binding === PLANNED) {
+      cite("property", p.id, p.label);
+      return `"${p.label}" is defined in the business glossary, but no data source delivers it yet (status: planned). I won't guess a value.`;
+    }
     const err = reach(p);
     if (err) return err;
     cite("property", p.id, p.label);
