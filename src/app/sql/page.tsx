@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { SqlConsole } from "@/components/sql-console";
 import { Badge, PageHeader } from "@/components/ui";
+import { getCatalog } from "@/lib/server/db";
 
 export const metadata: Metadata = { title: "SQL console" };
 
-export default function SqlPage() {
+export default async function SqlPage() {
+  const catalog = await getCatalog();
   return (
     <div>
       <PageHeader
@@ -15,7 +17,7 @@ export default function SqlPage() {
         <Badge tone="brand">DuckDB, read-only</Badge>
         <Badge>SELECT only, 500 rows, 5 seconds</Badge>
       </PageHeader>
-      <SqlConsole />
+      <SqlConsole layers={catalog.layers} tables={catalog.tables} />
     </div>
   );
 }

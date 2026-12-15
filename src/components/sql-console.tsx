@@ -3,7 +3,8 @@
 import { Play } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Role } from "@/lib/ontology/types";
-import { ROLE_SCHEMAS } from "@/lib/warehouse/layers";
+import { ROLE_SCHEMAS, type CatalogTable, type LayerInfo } from "@/lib/warehouse/layers";
+import { SchemaBrowser } from "./schema-browser";
 import { useApp } from "./providers";
 import { Badge, Card, num, Pill, Table } from "./ui";
 
@@ -45,7 +46,7 @@ const cell = (v: unknown) => {
   return String(v);
 };
 
-export function SqlConsole() {
+export function SqlConsole({ layers, tables }: { layers: LayerInfo[]; tables: CatalogTable[] }) {
   const { post, role } = useApp();
   const [sql, setSql] = useState(EXAMPLES[role][0].sql);
   const [result, setResult] = useState<Result | null>(null);
@@ -72,7 +73,23 @@ export function SqlConsole() {
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="grid items-start gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <Card title="Warehouse structure" subtitle="Every layer the pipeline writes, in order. Click a table to query it; open it to see its columns." className="lg:sticky lg:top-20">
+        <SchemaBrowser
+          layers={layers}
+          tables={tables}
+          role={role}
+          onPick={(text, canRun) => {
+            setSql(text);
+            if (canRun) void run(text);
+            else {
+              setResult(null);
+              setError(null);
+            }
+          }}
+        />
+      </Card>
+    <div className="flex min-w-0 flex-col gap-6">
       <Card
         title="Query"
         subtitle={
@@ -148,6 +165,7 @@ export function SqlConsole() {
           />
         </Card>
       )}
+    </div>
     </div>
   );
 }
