@@ -1,43 +1,36 @@
 "use client";
 
 import clsx from "clsx";
-import { BookOpenCheck, Boxes, Database, FlaskConical, GitMerge, Home, Layers, Menu, MessageSquareText, Network, ShieldCheck, Sparkles, Target, SquareTerminal, Users, X } from "lucide-react";
+import { BookOpenCheck, Boxes, Database, FlaskConical, GitMerge, Home, LayoutGrid, Layers, Menu, MessageSquareText, Network, ShieldCheck, Sparkles, SquareTerminal, Target, Users, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { GROUPS, SCREENS, questionById, screenFor } from "@/lib/architecture";
 import type { Role } from "@/lib/ontology/types";
 import { useApp } from "./providers";
 
+const ICONS: Record<string, LucideIcon> = {
+  "/": Home,
+  "/architecture": LayoutGrid,
+  "/sources": Database,
+  "/models": Layers,
+  "/sql": SquareTerminal,
+  "/quality": BookOpenCheck,
+  "/resolution": GitMerge,
+  "/customers": Users,
+  "/audiences": Target,
+  "/ontology": Boxes,
+  "/graph": Network,
+  "/ask": MessageSquareText,
+  "/evals": FlaskConical,
+  "/governance": ShieldCheck,
+};
+
+/** The menu is generated from the application description in src/lib/architecture.ts. */
 const NAV = [
-  { group: "", items: [{ href: "/", label: "The story", icon: Home }] },
-  {
-    group: "Data foundation",
-    items: [
-      { href: "/sources", label: "Sources and lineage", icon: Database },
-      { href: "/models", label: "Data models", icon: Layers },
-      { href: "/sql", label: "SQL console", icon: SquareTerminal },
-      { href: "/quality", label: "Data quality", icon: BookOpenCheck },
-      { href: "/resolution", label: "Entity resolution", icon: GitMerge },
-    ],
-  },
-  {
-    group: "Customer 360",
-    items: [
-      { href: "/customers", label: "Customer profiles", icon: Users },
-      { href: "/audiences", label: "Audience builder", icon: Target },
-    ],
-  },
-  {
-    group: "Grounded AI",
-    items: [
-      { href: "/ontology", label: "Ontology studio", icon: Boxes },
-      { href: "/graph", label: "Knowledge graph", icon: Network },
-      { href: "/ask", label: "Ask the agent", icon: MessageSquareText },
-      { href: "/evals", label: "Evals", icon: FlaskConical },
-    ],
-  },
-  { group: "Trust", items: [{ href: "/governance", label: "Governance", icon: ShieldCheck }] },
-];
+  { group: "", items: SCREENS.filter((s) => s.group === "start") },
+  ...GROUPS.map((g) => ({ group: g.label, items: SCREENS.filter((s) => s.group === g.id) })),
+].map((g) => ({ group: g.group, items: g.items.map((s) => ({ href: s.href, label: s.label, icon: ICONS[s.href] ?? Home })) }));
 
 export const REPO_URL = process.env.NEXT_PUBLIC_REPO_URL ?? "https://github.com";
 
@@ -130,7 +123,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </label>
           </div>
         </header>
-        <main className="mx-auto max-w-[1400px] px-4 py-8 md:px-8 md:py-10">{children}</main>
+        <main className="mx-auto max-w-[1400px] px-4 py-8 md:px-8 md:py-10">
+          <AnswersLine path={path} />
+          {children}
+        </main>
         <footer className="mx-auto max-w-[1400px] px-4 pb-10 text-[12px] font-medium text-muted md:px-8">
           All data is synthetic and generated from a fixed seed. Kestrel Outdoor B.V. is a fictional company. MIT licensed.
         </footer>
@@ -164,5 +160,22 @@ function GithubMark() {
     <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
       <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
     </svg>
+  );
+}
+
+/** Tells a visitor who lands on any page which business question it answers. */
+function AnswersLine({ path }: { path: string }) {
+  const screen = screenFor(path);
+  if (!screen || screen.answers.length === 0) return null;
+  return (
+    <p className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-medium text-muted">
+      <span className="font-bold uppercase tracking-[0.12em] text-fg">Answers</span>
+      {screen.answers.map((id) => (
+        <Link key={id} href={`/#${id.toLowerCase()}`} className="hover:text-fg hover:underline">
+          <span className="mr-1 rounded-full bg-yellow px-1.5 py-0.5 text-[11.5px] font-bold text-fg">{id}</span>
+          {questionById(id).question}
+        </Link>
+      ))}
+    </p>
   );
 }
