@@ -7,7 +7,7 @@ import { generate } from "./data/generate";
 import { AS_OF } from "./data/random";
 import type { SourceTables, TableName } from "./data/types";
 import { CONTRACTS } from "./quality/contracts";
-import { runQuality, type QualityReport } from "./quality/engine";
+import { runQuality, type CheckFailure, type QualityReport } from "./quality/engine";
 import { runMonitor, type MonitorResult } from "./quality/monitor";
 import { clusterPairs, evaluateClusters, SWEEP_THRESHOLDS, type LinkageMetrics } from "./resolution/cluster";
 import { COMPARISONS } from "./resolution/compare";
@@ -78,6 +78,7 @@ export interface PipelineOutput {
     clean: SourceTables;
     records: IdentityRecord[];
     quarantine: QualityReport["quarantine"];
+    failures: CheckFailure[];
     pairs: { a: number; b: number; weight: number; rules: string[] }[];
     recordToPerson: Record<string, string>;
   };
@@ -94,7 +95,7 @@ export function runPipeline(seed = 20261214): PipelineOutput {
   const totalRows = (t: SourceTables) => Object.values(t).reduce((s, x) => s + x.length, 0);
 
   const { tables, truth } = timed("generate", "Generate source extracts", 0, () => generate({ seed }), (r) => totalRows(r.tables));
-  const { report, clean } = timed("quality", "Contract checks and quarantine", totalRows(tables), () => runQuality(tables, { asOf: AS_OF }), (r) => totalRows(r.clean));
+  const { report, clean, failures } = timed("quality", "Contract checks and quarantine", totalRows(tables), () => runQuality(tables, { asOf: AS_OF }), (r) => totalRows(r.clean));
   const monitor = runMonitor(tables);
   const records = timed("standardise", "Standardise identity records", totalRows(clean), () => buildIdentityRecords(clean), (r) => r.length);
   const { params, pairs } = timed("match", "Block and score candidate pairs", records.length, () => runLinkage(records), (r) => r.pairs.length);
@@ -183,6 +184,7 @@ export function runPipeline(seed = 20261214): PipelineOutput {
       clean,
       records,
       quarantine: report.quarantine,
+      failures,
       pairs: pairs.map((p) => ({ a: p.a, b: p.b, weight: p.weight, rules: p.rules })),
       recordToPerson: truth.recordToPerson,
     },
