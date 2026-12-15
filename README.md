@@ -53,13 +53,15 @@ Design decisions are recorded in [`docs/adr`](docs/adr).
 
 ```bash
 npm install
-npm run dev          # runs the pipeline on first build; or `npm run pipeline` explicitly
+npm run dev          # open http://localhost:3000
 ```
+
+`npm run dev` generates the synthetic data first (a few seconds) whenever `data/artifacts/` is missing or older than the pipeline code, and skips that step when the data is up to date.
 
 Other scripts:
 
 ```bash
-npm run pipeline     # regenerate data/artifacts
+npm run pipeline     # force-regenerate data/artifacts
 npm test             # unit + end-to-end tests
 npm run evals        # eval gate: fails if the default ontology drops below 90% or any governance case fails
 npm run build        # pipeline + production build

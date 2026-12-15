@@ -16,7 +16,7 @@ function load<T>(name: string): T {
     try {
       cache.set(name, JSON.parse(readFileSync(file, "utf8")));
     } catch {
-      throw new Error(`Missing artifact ${name}.json. Run "npm run pipeline" first.`);
+      throw new Error(`Missing artifact ${name}.json. Start the app with "npm run dev" (it generates the data) or run "npm run pipeline".`);
     }
   }
   return cache.get(name) as T;
