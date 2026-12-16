@@ -106,6 +106,14 @@ export default function GovernancePage() {
             <dd className="text-muted">Deterministic ontology parser by default. Optional Claude and Mistral engines plan through the same validated tool; they receive the ontology catalogue and policy-filtered results only, at most 25 customers per answer.</dd>
             <dt className="text-faint">Human oversight</dt>
             <dd className="text-muted">Stewards review borderline pairs, own the ontology and approve version changes through the eval gate.</dd>
+            <dt className="text-faint">Value hypothesis</dt>
+            <dd className="text-muted">
+              Why the agent exists, what it must improve and when it would be stopped:{" "}
+              <a href={`${process.env.NEXT_PUBLIC_REPO_URL ?? "https://github.com/marcopw/customer_360"}/blob/main/docs/vhc.md`} className="font-bold text-brand hover:underline" target="_blank" rel="noreferrer">
+                the value hypothesis card
+              </a>
+              .
+            </dd>
           </dl>
         </Card>
       </div>
