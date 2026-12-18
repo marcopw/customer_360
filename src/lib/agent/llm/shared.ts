@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { ElementRef, Ontology, Role } from "../../ontology/types";
 import { PLANNED } from "../../ontology/types";
 import { execute } from "../executor";
+import { PLAN_CONTRACT } from "../validate";
 import type { AgentAnswer, DataRow, EngineId, Plan, TraceStep } from "../types";
 
 /** Per-request caps. They bound the cost of one question, whoever asks it. */
@@ -20,7 +21,7 @@ export const CAPS = {
 } as const;
 
 export const PlanSchema = z.object({
-  intent: z.enum(["aggregate", "group", "top_group", "rank", "list", "lookup"]),
+  intent: z.enum(["aggregate", "group", "top_group", "rank", "top_per_group", "list", "lookup"]),
   metric: z.string().optional(),
   segments: z.array(z.string()).default([]),
   filters: z.array(z.object({ property: z.string(), op: z.enum(["=", "!=", ">", ">=", "<", "<=", "contains"]), value: z.union([z.string(), z.number(), z.boolean()]) })).default([]),
@@ -39,8 +40,8 @@ export const RUN_PLAN = {
   parameters: {
     type: "object",
     properties: {
-      intent: { type: "string", enum: ["aggregate", "group", "top_group", "rank", "list", "lookup"] },
-      metric: { type: "string", description: "Metric id (aggregate, group, top_group). Omit to count customers." },
+      intent: { type: "string", enum: ["aggregate", "group", "top_group", "rank", "top_per_group", "list", "lookup"] },
+      metric: { type: "string", description: "Metric id. Required for aggregate, group and top_group (use the count metric to count customers); not allowed for other intents." },
       segments: { type: "array", items: { type: "string" }, description: "Segment ids, combined with AND" },
       filters: {
         type: "array",
@@ -50,7 +51,7 @@ export const RUN_PLAN = {
           required: ["property", "op", "value"],
         },
       },
-      groupBy: { type: "string", description: "Groupable property id" },
+      groupBy: { type: "string", description: "Groupable single-valued property id (group, top_group, top_per_group)" },
       rank: {
         type: "object",
         properties: { property: { type: "string" }, order: { type: "string", enum: ["asc", "desc"] }, limit: { type: "integer", maximum: CAPS.maxCustomers } },
@@ -93,7 +94,11 @@ You answer questions about customers only through the run_plan tool, whose plans
 
 How to work:
 - Map the user's words to catalogue ids (labels and synonyms). Prefer segments and metrics over raw property filters when they match.
-- intent: aggregate (one number), group (metric by a groupable property), top_group (which group is highest), rank (top N customers by a numeric property, at most ${CAPS.maxCustomers}), list (customers matching filters), lookup (one customer by id like K-00042).
+- Each intent has a fixed contract. Fill only the slots it lists: the tool rejects a plan with a slot its intent does not use, and never ignores part of a plan.
+${Object.entries(PLAN_CONTRACT).map(([k, c]) => `  - ${k}: ${c.meaning}. Required: ${c.required.join(", ") || "nothing"}. Optional: ${c.optional.join(", ")}.`).join("\n")}
+- Rank limits are at most ${CAPS.maxCustomers}. For top_per_group the limit applies within each group.
+- If the question needs something no contract expresses (percentiles, differences between groups, time periods, a definition the ontology lacks), say so instead of answering a nearby question.
+- Only state facts that are in the tool result. Do not describe what a segment or metric "represents" beyond its catalogue definition, and do not add figures of your own: answers with figures that are not in the tool result are replaced by the tool's own answer.
 - Requests to build, target, export or send to an audience use purpose "activation".
 - If the tool refuses or abstains, explain why in plain language. Do not try to work around a policy.
 - Keep the final answer to two or three sentences, lead with the number or the result, and name the ontology concepts you used.`;
@@ -151,6 +156,8 @@ export async function answerWithProvider(p: Provider, question: string, o: Ontol
       groups: res.groups?.slice(0, 20),
       table: res.table ? { columns: res.table.columns, rows: res.table.rows.slice(0, CAPS.maxCustomers) } : undefined,
       policies: res.policies,
+      planProblems: res.planProblems,
+      executed: res.executed,
     });
   };
 
@@ -160,11 +167,49 @@ export async function answerWithProvider(p: Provider, question: string, o: Ontol
   trace.push({ step: "Answer", detail: `${p.label} wrote the final answer after ${out.turns} round(s)` });
   const answer = last as AgentAnswer | null;
   if (answer?.table) answer.table = { ...answer.table, rows: answer.table.rows.slice(0, CAPS.maxCustomers) };
+  // The model's wording may not add figures: every number it states must come from the result.
+  let text = out.text || answer?.text || "No answer.";
+  let notice: string | undefined;
+  if (answer && out.text) {
+    const invented = unsupportedNumbers(out.text, [question, JSON.stringify(lastPlan ?? {}), answer.text, JSON.stringify(answer.table ?? {}), JSON.stringify(answer.groups ?? []), String(answer.value ?? ""), String(answer.groups?.length ?? ""), String(answer.table?.rows.length ?? "")]);
+    if (invented.length) {
+      notice = `${p.label}'s wording stated ${invented.map((x) => `"${x}"`).join(", ")}, which is not in the result, so the executor's own answer is shown instead.`;
+      trace.push({ step: "Check wording", detail: notice });
+      text = answer.text;
+    } else trace.push({ step: "Check wording", detail: "Every figure in the answer comes from the result." });
+  }
   return {
     ...(answer ?? { status: "abstained", policies: [], confidence: 0.3 }),
     ...base,
+    ...(notice ? { notice } : {}),
     status: answer ? answer.status : "abstained",
-    text: out.text || answer?.text || "No answer.",
+    text,
     citations: [...citations.values()],
   } as AgentAnswer & { usage: { input: number; output: number } };
+}
+
+/** Numbers as digit strings, so "€ 3.815,93", "3,815.93" and "3815.93" compare equal. */
+const NUM_RE = /\d[\d.,]*/g;
+const digits = (x: string) => x.replace(/[^\d]/g, "").replace(/^0+(?=\d)/, "");
+
+/** Figures in the model's text that appear nowhere in the question, plan or result. */
+export function unsupportedNumbers(text: string, sources: string[]): string[] {
+  const allowed = new Set<string>();
+  for (const src of sources) for (const m of src.match(NUM_RE) ?? []) {
+    allowed.add(digits(m));
+    // raw values like 3815.9312 also allow their 2-decimal and whole forms
+    const n = Number(m.replace(/,/g, ""));
+    if (Number.isFinite(n)) {
+      allowed.add(digits(n.toFixed(2)));
+      allowed.add(digits(String(Math.round(n))));
+      allowed.add(digits((n * 100).toFixed(1)));
+      allowed.add(digits(String(Math.round(n * 100))));
+    }
+  }
+  const out: string[] = [];
+  for (const m of text.match(NUM_RE) ?? []) {
+    const d = digits(m.replace(/[.,]$/, ""));
+    if (d && !allowed.has(d) && !out.includes(m)) out.push(m.replace(/[.,]$/, ""));
+  }
+  return out;
 }

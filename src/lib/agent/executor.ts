@@ -9,6 +9,7 @@ import type { Condition, ElementRef, OntProperty, Ontology, Role } from "../onto
 import { PLANNED } from "../ontology/types";
 import { relationPath } from "../ontology/utils";
 import type { AgentAnswer, DataRow, Plan, TraceStep } from "./types";
+import { explainPlan, PLAN_CONTRACT, type Slot, uncoveredSlots, validatePlan } from "./validate";
 
 const fmtNumber = (v: number, unit?: string) => {
   if (unit === "eur") return eur(v, v % 1 ? 2 : 0);
@@ -73,7 +74,43 @@ export interface ExecuteContext {
   citations?: ElementRef[];
 }
 
+/**
+ * The only door to data. The whole plan is checked against the ontology contract first,
+ * then run; afterwards every filled slot must have been applied, or the answer becomes a
+ * refusal. No part of a plan is ever dropped silently.
+ */
 export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
+  const o = ctx.ontology;
+  const trace: TraceStep[] = [...(ctx.trace ?? [])];
+  const problems = validatePlan(plan, o);
+  const base = { policies: [] as string[], engine: ctx.engine, role: ctx.role, plan, citations: ctx.citations ?? [] };
+  if (problems.length) {
+    trace.push({ step: "Check plan", detail: problems.map((p) => p.message).join(" ") });
+    return {
+      ...base,
+      trace,
+      status: "abstained",
+      text: `I won't run this plan, because it doesn't hold together: ${problems.map((p) => p.message).join(" ")}`,
+      planProblems: problems.map((p) => p.message),
+      confidence: 0.2,
+    };
+  }
+  trace.push({ step: "Check plan", detail: `Shape and types match the ${plan.intent} contract (${PLAN_CONTRACT[plan.intent].meaning}).` });
+  const applied = new Set<Slot>();
+  const ans = run(plan, { ...ctx, trace }, applied);
+  if (ans.status !== "answered") return ans;
+  const missed = uncoveredSlots(plan, applied);
+  if (missed.length) {
+    const text = `I won't answer, because the result would leave out part of the question (${missed.join(", ")}). Answering a different question than the one asked is not allowed.`;
+    ans.trace.push({ step: "Check coverage of plan", detail: text });
+    return { ...ans, status: "refused", text, value: undefined, label: undefined, ids: undefined, groups: undefined, perGroup: undefined, table: undefined, planProblems: [text], confidence: 0.9 };
+  }
+  const executed = explainPlan(plan, o, applied);
+  ans.trace.push({ step: "Check coverage of plan", detail: `Every part of the plan was applied: ${executed}.` });
+  return { ...ans, executed };
+}
+
+function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>): AgentAnswer {
   const o = ctx.ontology;
   const trace: TraceStep[] = [...(ctx.trace ?? [])];
   const cites = new Map<string, ElementRef>();
@@ -128,11 +165,9 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
     if (!p.filterable) return abstain(`"${p.label}" cannot be used as a filter.`);
     conditions.push({ p, c });
   }
-  const needsMetric = plan.intent === "aggregate" || plan.intent === "group" || plan.intent === "top_group";
-  const metric = plan.metric ? o.metrics.find((m) => m.id === plan.metric) : needsMetric ? o.metrics.find((m) => m.calc.kind === "count") : undefined;
+  // no default metric: the plan must name the one it means (checked by validatePlan)
+  const metric = plan.metric ? o.metrics.find((m) => m.id === plan.metric) : undefined;
   if (plan.metric && !metric) return abstain(`Metric "${plan.metric}" is not defined in this ontology version.`);
-  if ((plan.intent === "aggregate" || plan.intent === "group" || plan.intent === "top_group") && !metric)
-    return abstain("No metric is defined for counting customers in this ontology version.");
   const metricProps: OntProperty[] = [];
   if (metric) {
     cite("metric", metric.id, metric.label);
@@ -204,6 +239,7 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
   if (plan.entity) {
     rows = rows.filter((r) => r.id === plan.entity);
     if (!rows.length) return abstain(`There is no customer with id ${plan.entity}.`, 0.6);
+    applied.add("entity");
   }
   const seen = new Set<string>();
   const unique = conditions.filter(({ c }) => {
@@ -215,12 +251,15 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
   conditions.length = 0;
   conditions.push(...unique);
   for (const { p, c } of conditions) rows = rows.filter((r) => test(r, p, c));
+  if (plan.segments.length) applied.add("segments");
+  if (plan.filters.length) applied.add("filters");
   trace.push({
     step: "Filter",
     detail: conditions.length ? `${conditions.map(({ p, c }) => `${p.label} ${c.op} ${c.value}`).join(" AND ")} → ${num(rows.length)} customers` : `No filters → ${num(rows.length)} customers`,
   });
 
   const computeMetric = (rs: DataRow[]): number => {
+    applied.add("metric");
     if (!metric || metric.calc.kind === "count") return rs.length;
     const num = (p: OntProperty, r: DataRow) => (typeof r[p.binding] === "number" ? (r[p.binding] as number) : null);
     if (metric.calc.kind === "sum") return rs.reduce((s, r) => s + (num(metricProps[0], r) ?? 0), 0);
@@ -247,6 +286,7 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
     const nameProp = prop("full_name");
     const who = nameProp ? masked(nameProp) : String(r.id);
     const facts = shown.map((p) => `${p.label}: ${masked(p)}`);
+    if (fieldProps.length) applied.add("fields");
     trace.push({ step: "Lookup", detail: `Read ${shown.length} attributes of ${r.id}` });
     const single = shown.length === 1 ? shown[0] : null;
     return {
@@ -263,6 +303,7 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
   }
 
   if (plan.intent === "group" || plan.intent === "top_group") {
+    applied.add("groupBy");
     const groups = new Map<string, DataRow[]>();
     for (const r of rows) {
       const k = r[groupProp!.binding];
@@ -314,7 +355,75 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
     };
   }
 
+  if (plan.intent === "top_per_group") {
+    applied.add("groupBy");
+    applied.add("rank");
+    if (fieldProps.length) applied.add("fields");
+    const b = rankProp!.binding;
+    const dir = plan.rank!.order === "asc" ? 1 : -1;
+    const groups = new Map<string, DataRow[]>();
+    for (const r of rows) {
+      if (r[b] === null || r[b] === undefined) continue;
+      const k = r[groupProp!.binding];
+      const key = k === null || k === undefined ? "Unknown" : String(k);
+      groups.set(key, [...(groups.get(key) ?? []), r]);
+    }
+    let entries = [...groups.entries()];
+    const k = policy("min_group_size");
+    if (k) {
+      const min = Number(k.params?.k ?? 5);
+      const hidden = entries.filter(([, rs]) => rs.length < min).length;
+      if (hidden) {
+        policies.push(k.id);
+        cite("policy", k.id, k.label);
+        trace.push({ step: "Apply policy", detail: `${k.label}: ${hidden} group(s) under ${min} customers hidden.` });
+      }
+      entries = entries.filter(([, rs]) => rs.length >= min);
+    }
+    entries.sort((a, z) => a[0].localeCompare(z[0]));
+    const perGroup = entries.map(([key, rs]) => ({
+      key,
+      rows: [...rs].sort((x, y) => dir * ((x[b] as number) - (y[b] as number)) || String(x.id).localeCompare(String(y.id))).slice(0, plan.rank!.limit),
+    }));
+    trace.push({ step: "Rank within groups", detail: `Top ${plan.rank!.limit} by ${rankProp!.label} (${plan.rank!.order}) in each of ${perGroup.length} ${groupProp!.label.toLowerCase()} groups` });
+    const maskNames = !!policy("mask_pii");
+    const nameProp = prop("full_name");
+    if (nameProp && maskNames && !policies.includes("mask_pii")) {
+      const m = policy("mask_pii")!;
+      policies.push(m.id);
+      cite("policy", m.id, m.label);
+    }
+    const glabel = (key: string) => (groupProp!.binding === "topCategory" ? (CATEGORIES.find((c) => c.id === key)?.label ?? key) : key);
+    const table = {
+      columns: [groupProp!.label, "Customer", ...(nameProp ? ["Name"] : []), rankProp!.label, ...fieldProps.map((p) => p.label)],
+      rows: perGroup.flatMap((g) =>
+        g.rows.map((r) => [
+          glabel(g.key),
+          String(r.id),
+          ...(nameProp ? [maskNames ? maskValue("name", r.name) : String(r.name)] : []),
+          displayValue(rankProp!, r[b]),
+          ...fieldProps.map((p) => (p.pii !== "none" && maskNames ? maskValue(p.binding, r[p.binding]) : displayValue(p, r[p.binding]))),
+        ]),
+      ),
+    };
+    return {
+      ...base,
+      status: "answered",
+      text: `Top ${plan.rank!.limit} customers by ${rankProp!.label.toLowerCase()} in each ${groupProp!.label.toLowerCase()}${scopeText()}: ${perGroup
+        .slice(0, 3)
+        .map((g) => `${glabel(g.key)} ${g.rows.map((r) => r.id).join(", ")}`)
+        .join("; ")}${perGroup.length > 3 ? ` and ${perGroup.length - 3} more` : ""}.`,
+      ids: perGroup.flatMap((g) => g.rows.map((r) => String(r.id))),
+      perGroup: perGroup.map((g) => ({ key: g.key, ids: g.rows.map((r) => String(r.id)) })),
+      table,
+      citations: [...cites.values()],
+      confidence: 0.85,
+    };
+  }
+
   if (plan.intent === "rank" || plan.intent === "list") {
+    if (plan.intent === "rank") applied.add("rank");
+    if (fieldProps.length) applied.add("fields");
     let rs = rows;
     if (plan.intent === "rank") {
       const b = rankProp!.binding;

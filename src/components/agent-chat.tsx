@@ -227,6 +227,11 @@ function AnswerCard({ a, ontologyLabel }: { a: AgentAnswer; ontologyLabel: strin
       {a.notice && <p className="mb-2 rounded-lg border-[1.5px] border-fg bg-yellow px-2.5 py-1.5 text-[12.5px] text-fg">{a.notice}</p>}
       {v && a.status === "answered" && <p className="font-display text-3xl tabular-nums text-fg">{v}</p>}
       <p className="text-[14px] leading-relaxed text-fg/90">{a.text}</p>
+      {a.executed && (
+        <p className="mt-1.5 text-[12.5px] text-muted">
+          <span className="font-medium text-fg">Computed:</span> {a.executed}.
+        </p>
+      )}
 
       {a.groups && a.groups.length > 0 && (
         <div className="mt-3">
@@ -295,7 +300,7 @@ function AnswerCard({ a, ontologyLabel }: { a: AgentAnswer; ontologyLabel: strin
             ))}
           </ol>
           {a.plan && <pre className="overflow-x-auto rounded-lg border border-line bg-ink/60 p-3 font-mono text-[11.5px] text-muted scrollbar-thin">{JSON.stringify(a.plan, null, 2)}</pre>}
-          <p className="text-[11.5px] text-faint">Confidence {Math.round(a.confidence * 100)}%. The plan is validated against the ontology before any data is read.</p>
+          <p className="text-[11.5px] text-faint">Confidence {Math.round(a.confidence * 100)}%. The whole plan is checked against the ontology before any data is read, and an answer that leaves out part of the plan is refused.</p>
         </div>
       )}
     </div>
