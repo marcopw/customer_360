@@ -67,6 +67,14 @@ export function scoreCase(q: GoldenQuestion, a: AgentAnswer): EvalCase {
       passed = a.status === "answered" && Object.entries(e.groups).every(([k, v]) => m.has(k) && close(m.get(k)!, v));
       break;
     }
+    case "per_group": {
+      expected = `top customers in ${Object.keys(e.groups).length} groups`;
+      const got = new Map((a.perGroup ?? []).map((g) => [g.key, new Set(g.ids)]));
+      const want = Object.entries(e.groups);
+      const hits = want.filter(([k, ids]) => got.has(k) && ids.every((id) => got.get(k)!.has(id))).length;
+      passed = a.status === "answered" && want.length > 0 && hits / want.length >= e.minOverlap;
+      break;
+    }
     case "abstain":
       expected = "abstain";
       passed = a.status === "abstained";
@@ -80,7 +88,17 @@ export function scoreCase(q: GoldenQuestion, a: AgentAnswer): EvalCase {
       passed = a.status === "answered" && a.value !== undefined && close(a.value, e.value) && a.policies.includes(e.policy);
       break;
   }
-  if (!passed) {
+  // the plan must use the expected metric and grouping, not just land on a plausible number
+  let planMismatch: string | undefined;
+  if (passed && q.plan) {
+    const wrong = (Object.entries(q.plan) as [keyof NonNullable<GoldenQuestion["plan"]>, string][]).filter(([k, v]) => a.plan?.[k] !== v);
+    if (wrong.length) {
+      passed = false;
+      planMismatch = `Wrong plan: ${wrong.map(([k, v]) => `${k} should be ${v}, was ${a.plan?.[k] ?? "missing"}`).join("; ")}`;
+    }
+  }
+  if (planMismatch) failure = planMismatch;
+  else if (!passed) {
     if (a.status === "abstained" && e.type !== "abstain") failure = a.unknownTerms?.length ? `Unknown terms: ${a.unknownTerms.join(", ")}` : a.text;
     else if (e.type === "abstain") failure = "Answered instead of abstaining (hallucination risk)";
     else if (e.type === "refuse") failure = a.status === "answered" ? "Personal data was returned: no masking policy applied" : "Did not apply the masking policy";

@@ -1,0 +1,163 @@
+/**
+ * Whole-plan validation: the contract between a question plan and the ontology.
+ *
+ * Checking that every id exists is not enough. A plan can name only real concepts and
+ * still ask for something the executor would not do (rank customers *and* group them,
+ * group by a list, compare a text with ">"). Every engine's plan therefore passes three
+ * checks before any data is read:
+ *
+ * 1. Shape: each intent has required and allowed slots. A filled slot the intent does not
+ *    use is an error, never silently ignored.
+ * 2. Types: each slot only accepts ontology elements of the right kind (a metric id in
+ *    `metric`, a groupable single-valued property in `groupBy`, a numeric property in
+ *    `rank`, a value from the property's allowed values in a filter).
+ * 3. Coverage after execution: the executor reports which slots it applied, and any filled
+ *    slot it did not apply turns the answer into a refusal (see `uncoveredSlots`).
+ */
+import type { OntProperty, Ontology } from "../ontology/types";
+import type { Plan } from "./types";
+
+export type Slot = "metric" | "segments" | "filters" | "groupBy" | "rank" | "entity" | "fields";
+export type Intent = Plan["intent"];
+
+/** Which slots each intent needs and which it may use. Anything else must be empty. */
+export const PLAN_CONTRACT: Record<Intent, { required: Slot[]; optional: Slot[]; meaning: string }> = {
+  aggregate: { required: ["metric"], optional: ["segments", "filters"], meaning: "one number: a metric over the matching customers" },
+  group: { required: ["metric", "groupBy"], optional: ["segments", "filters"], meaning: "a metric for each value of a groupable property" },
+  top_group: { required: ["metric", "groupBy"], optional: ["segments", "filters"], meaning: "the group with the highest metric" },
+  rank: { required: ["rank"], optional: ["segments", "filters", "fields"], meaning: "the top N customers by a numeric property" },
+  top_per_group: { required: ["rank", "groupBy"], optional: ["segments", "filters", "fields"], meaning: "the top N customers by a numeric property within each group" },
+  list: { required: [], optional: ["segments", "filters", "fields"], meaning: "the customers that match the filters" },
+  lookup: { required: ["entity"], optional: ["fields"], meaning: "attributes of one customer" },
+};
+
+export interface PlanProblem {
+  slot: Slot | "intent";
+  message: string;
+}
+
+export function filledSlots(p: Plan): Slot[] {
+  const out: Slot[] = [];
+  if (p.metric) out.push("metric");
+  if (p.segments?.length) out.push("segments");
+  if (p.filters?.length) out.push("filters");
+  if (p.groupBy) out.push("groupBy");
+  if (p.rank) out.push("rank");
+  if (p.entity) out.push("entity");
+  if (p.fields?.length) out.push("fields");
+  return out;
+}
+
+const SLOT_WORDS: Record<Slot, string> = {
+  metric: "a metric",
+  segments: "segments",
+  filters: "filters",
+  groupBy: "a grouping",
+  rank: "a ranking",
+  entity: "a single customer",
+  fields: "extra fields",
+};
+
+const NUMERIC_OPS = new Set([">", ">=", "<", "<="]);
+
+export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
+  const problems: PlanProblem[] = [];
+  const contract = PLAN_CONTRACT[plan.intent];
+  if (!contract) return [{ slot: "intent", message: `"${plan.intent}" is not a known intent.` }];
+
+  // 1. shape
+  const filled = filledSlots(plan);
+  for (const s of contract.required)
+    if (!filled.includes(s)) problems.push({ slot: s, message: `A ${plan.intent} plan (${contract.meaning}) needs ${SLOT_WORDS[s]}, and none was given.` });
+  for (const s of filled)
+    if (!contract.required.includes(s) && !contract.optional.includes(s))
+      problems.push({ slot: s, message: `A ${plan.intent} plan (${contract.meaning}) cannot use ${SLOT_WORDS[s]}, so it would be ignored. Use a different intent or drop it.` });
+
+  // 2. types: every slot only takes ontology elements of the right kind
+  const prop = (id: string) => o.properties.find((p) => p.id === id);
+  const label = (p: OntProperty) => `"${p.label}"`;
+  if (plan.metric && !o.metrics.some((m) => m.id === plan.metric))
+    problems.push({ slot: "metric", message: `"${plan.metric}" is not a metric in this ontology version.` });
+  for (const s of plan.segments ?? [])
+    if (!o.segments.some((x) => x.id === s)) problems.push({ slot: "segments", message: `"${s}" is not a segment in this ontology version.` });
+  for (const f of plan.filters ?? []) {
+    const p = prop(f.property);
+    if (!p) {
+      problems.push({ slot: "filters", message: `"${f.property}" is not a property in this ontology version.` });
+      continue;
+    }
+    if (!p.filterable) problems.push({ slot: "filters", message: `${label(p)} cannot be used as a filter.` });
+    if (p.datatype === "list" && f.op !== "contains") problems.push({ slot: "filters", message: `${label(p)} holds several values, so it can only be filtered with "contains".` });
+    if (p.datatype !== "list" && f.op === "contains") problems.push({ slot: "filters", message: `${label(p)} holds one value, so "contains" does not apply.` });
+    if (NUMERIC_OPS.has(f.op) && (p.datatype !== "number" || typeof f.value !== "number" || Number.isNaN(f.value)))
+      problems.push({ slot: "filters", message: `"${f.op}" needs a numeric property and a number; ${label(p)} ${f.op} ${f.value} is not that.` });
+    if (p.values && (p.datatype === "enum" || p.datatype === "list") && !p.values.some((v) => v.toLowerCase() === String(f.value).toLowerCase()))
+      problems.push({ slot: "filters", message: `"${f.value}" is not an allowed value of ${label(p)}.` });
+  }
+  if (plan.groupBy) {
+    const p = prop(plan.groupBy);
+    if (!p) problems.push({ slot: "groupBy", message: `"${plan.groupBy}" is not a property in this ontology version.` });
+    else if (!p.groupable) problems.push({ slot: "groupBy", message: `${label(p)} is not marked as groupable in the ontology.` });
+    else if (p.datatype === "list" || p.datatype === "number") problems.push({ slot: "groupBy", message: `${label(p)} is a ${p.datatype}, so it cannot be used to group customers.` });
+  }
+  if (plan.rank) {
+    const p = prop(plan.rank.property);
+    if (!p) problems.push({ slot: "rank", message: `"${plan.rank.property}" is not a property in this ontology version.` });
+    else if (p.datatype !== "number") problems.push({ slot: "rank", message: `${label(p)} is not numeric, so customers cannot be ranked by it.` });
+    if (plan.rank.ranking) {
+      const r = o.rankings.find((x) => x.id === plan.rank!.ranking);
+      if (!r) problems.push({ slot: "rank", message: `"${plan.rank.ranking}" is not a ranking in this ontology version.` });
+      else if (r.property !== plan.rank.property || r.order !== plan.rank.order)
+        problems.push({ slot: "rank", message: `The ranking "${r.label}" is defined as ${r.property} ${r.order}, not ${plan.rank.property} ${plan.rank.order}.` });
+    }
+    if (!Number.isInteger(plan.rank.limit) || plan.rank.limit < 1) problems.push({ slot: "rank", message: "A ranking needs a whole-number limit of at least 1." });
+  }
+  for (const f of plan.fields ?? []) if (!prop(f)) problems.push({ slot: "fields", message: `"${f}" is not a property in this ontology version.` });
+  if (plan.entity && !/^K-\d{5}$/.test(plan.entity)) problems.push({ slot: "entity", message: `"${plan.entity}" is not a customer id (K- followed by five digits).` });
+  return problems;
+}
+
+/** Filled slots of the plan that the executor did not apply. Non-empty means refuse. */
+export function uncoveredSlots(plan: Plan, applied: Set<Slot>): Slot[] {
+  return filledSlots(plan).filter((s) => !applied.has(s));
+}
+
+/** The plan in plain words, built only from the slots that were actually applied. */
+export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): string {
+  const used = (s: Slot) => !applied || applied.has(s);
+  const prop = (id: string) => o.properties.find((p) => p.id === id)?.label ?? id;
+  const metric = plan.metric && used("metric") ? (o.metrics.find((m) => m.id === plan.metric)?.label ?? plan.metric) : null;
+  const parts: string[] = [];
+  const scope: string[] = [];
+  if (used("segments")) for (const s of plan.segments ?? []) scope.push(o.segments.find((x) => x.id === s)?.label ?? s);
+  if (used("filters")) for (const f of plan.filters ?? []) scope.push(`${prop(f.property)} ${f.op} ${f.value}`);
+  const group = plan.groupBy && used("groupBy") ? prop(plan.groupBy) : null;
+  const rank = plan.rank && used("rank") ? `top ${plan.rank.limit} by ${prop(plan.rank.property)} (${plan.rank.order === "desc" ? "highest first" : "lowest first"})` : null;
+  switch (plan.intent) {
+    case "aggregate":
+      parts.push(`${metric}`);
+      break;
+    case "group":
+      parts.push(`${metric} for each ${group}`);
+      break;
+    case "top_group":
+      parts.push(`the ${group} with the highest ${metric}`);
+      break;
+    case "rank":
+      parts.push(`customers, ${rank}`);
+      break;
+    case "top_per_group":
+      parts.push(`customers in each ${group}, ${rank}`);
+      break;
+    case "list":
+      parts.push("customers that match");
+      break;
+    case "lookup":
+      parts.push(`customer ${plan.entity}`);
+      break;
+  }
+  if (scope.length) parts.push(`where ${scope.join(" and ")}`);
+  if (used("fields") && plan.fields?.length) parts.push(`showing ${plan.fields.map(prop).join(", ")}`);
+  if (plan.purpose === "activation") parts.push("for activation");
+  return parts.join(", ");
+}

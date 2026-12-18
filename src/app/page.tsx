@@ -196,7 +196,7 @@ export default function StoryPage() {
         <SectionTitle eyebrow="Grounded AI" title="AI is only as good as the data it stands on" lead={MATURITY_LEAD} />
         <MaturityTiles runs={evals} />
         <div className="mt-6 grid gap-6 lg:grid-cols-5">
-          <Card className="lg:col-span-3" title="Golden questions answered correctly, by maturity level" subtitle="Same agent, same data, same 43 questions. Deterministic engine; reference answers are computed independently of the agent.">
+          <Card className="lg:col-span-3" title="Golden questions answered correctly, by maturity level" subtitle="Same agent, same data, same golden questions. Deterministic engine; reference answers are computed independently of the agent.">
             <EvalClimb data={evals.map((r) => ({ label: levelName(r.ontologyId, r.ontologyLabel), value: r.score }))} />
           </Card>
           <Card className="lg:col-span-2" title="Why a glossary and an ontology">

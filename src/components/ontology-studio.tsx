@@ -265,7 +265,7 @@ export function OntologyStudio() {
                   disabled={busy || issues.some((i) => i.level === "error")}
                   className="inline-flex items-center gap-2 rounded-xl bg-fg px-3.5 py-2 text-[13.5px] font-semibold text-paper hover:bg-pink hover:text-fg disabled:opacity-40"
                 >
-                  <FlaskConical size={15} aria-hidden /> {busy ? "Evaluating 43 questions…" : "Save version and run evals"}
+                  <FlaskConical size={15} aria-hidden /> {busy ? "Evaluating golden questions…" : "Save version and run evals"}
                 </button>
                 <button type="button" onClick={() => setDraft(null)} className="rounded-xl border border-line px-3.5 py-2 text-[13.5px] text-muted hover:text-fg">
                   Discard

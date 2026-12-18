@@ -1,7 +1,7 @@
 import type { Condition, ElementRef, Role } from "../ontology/types";
 
 export interface Plan {
-  intent: "aggregate" | "group" | "top_group" | "rank" | "list" | "lookup";
+  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "list" | "lookup";
   metric?: string;
   segments: string[];
   filters: Condition[];
@@ -27,10 +27,16 @@ export interface AgentAnswer {
   label?: string;
   ids?: string[];
   groups?: { key: string; value: number }[];
+  /** Top customers within each group (top_per_group). */
+  perGroup?: { key: string; ids: string[] }[];
+  /** Why the plan was not run: contract problems or parts the executor could not apply. */
+  planProblems?: string[];
   table?: { columns: string[]; rows: (string | number | null)[][] };
   policies: string[];
   citations: ElementRef[];
   plan?: Plan;
+  /** The plan in plain words, built only from the parts the executor actually applied. */
+  executed?: string;
   trace: TraceStep[];
   unknownTerms?: string[];
   confidence: number;

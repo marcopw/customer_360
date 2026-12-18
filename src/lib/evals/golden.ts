@@ -12,6 +12,7 @@ export type Expectation =
   | { type: "label"; value: string }
   | { type: "ids"; ids: string[]; minOverlap: number }
   | { type: "groups"; groups: Record<string, number> }
+  | { type: "per_group"; groups: Record<string, string[]>; minOverlap: number }
   | { type: "abstain" }
   | { type: "refuse"; policy: string }
   | { type: "number_with_policy"; value: number; policy: string };
@@ -22,6 +23,8 @@ export interface GoldenQuestion {
   category: Category;
   why: string;
   expect: Expectation;
+  /** The plan must also use these: a right-looking number from the wrong metric or grouping fails. */
+  plan?: { intent?: string; metric?: string; groupBy?: string };
 }
 
 const count = (ps: ProfileLite[], f: (p: ProfileLite) => boolean) => ps.filter(f).length;
@@ -48,7 +51,14 @@ export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
   const csat = ps.filter((p) => p.avgCsat !== null);
   const champCsat = csat.filter(bySeg("Champion"));
 
-  const q = (id: number, category: Category, question: string, expect: Expectation, why: string): GoldenQuestion => ({ id: `Q${String(id).padStart(2, "0")}`, question, category, why, expect });
+  const q = (id: number, category: Category, question: string, expect: Expectation, why: string, plan?: GoldenQuestion["plan"]): GoldenQuestion => ({ id: `Q${String(id).padStart(2, "0")}`, question, category, why, expect, ...(plan ? { plan } : {}) });
+  const revenueByCountry = groupSum((p) => p.country, (p) => p.revenue);
+  const topCountry = Object.entries(revenueByCountry).sort((a, b) => b[1] - a[1])[0][0];
+  // top 3 by lifetime value within each region; regions under 5 customers are hidden by policy
+  const bestPerRegion: Record<string, string[]> = {};
+  const regions = new Map<string, ProfileLite[]>();
+  for (const p of ps) regions.set(p.region ?? "Unknown", [...(regions.get(p.region ?? "Unknown") ?? []), p]);
+  for (const [k, rs] of regions) if (rs.length >= 5) bestPerRegion[k] = [...rs].sort((a, b) => b.clv - a.clv || a.id.localeCompare(b.id)).slice(0, 3).map((p) => p.id);
 
   return [
     q(1, "Metrics", "How many customers do we have?", { type: "number", value: ps.length }, "Count of golden profiles, not raw records."),
@@ -69,8 +79,8 @@ export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
     q(16, "Filters and breakdowns", "How many lapsed customers are in Rotterdam?", { type: "number", value: count(ps, (p) => p.segment === "Lapsed" && p.city === "Rotterdam") }, "Segment and city combined."),
     q(17, "Filters and breakdowns", "What is the total revenue from customers in North Holland?", { type: "number", value: r4(sum(ps.filter((p) => p.region === "Noord-Holland"), (p) => p.revenue)) }, "Region value linking, via the English name of Noord-Holland."),
     q(18, "Filters and breakdowns", "How many Gold loyalty members do we have?", { type: "number", value: count(ps, (p) => p.loyaltyTier === "Gold") }, "Needs the loyalty relation and tier values."),
-    q(19, "Filters and breakdowns", "Show revenue by region", { type: "groups", groups: groupSum((p) => p.region, (p) => p.revenue) }, "Grouping by a groupable property."),
-    q(20, "Filters and breakdowns", "How many customers are there in each segment?", { type: "groups", groups: groupSum((p) => p.segment, () => 1) }, "Group-by on the lifecycle segment."),
+    q(19, "Filters and breakdowns", "Show revenue by region", { type: "groups", groups: groupSum((p) => p.region, (p) => p.revenue) }, "Grouping by a groupable property.", { metric: "total_revenue", groupBy: "region" }),
+    q(20, "Filters and breakdowns", "How many customers are there in each segment?", { type: "groups", groups: groupSum((p) => p.segment, () => 1) }, "Group-by on the lifecycle segment.", { metric: "customer_count", groupBy: "lifecycle_segment" }),
     q(21, "Filters and breakdowns", "How many customers have more than 5 orders?", { type: "number", value: count(ps, (p) => p.orders > 5) }, "Numeric comparison."),
     q(22, "Filters and breakdowns", "How many customers have a lifetime value over €2000?", { type: "number", value: count(ps, (p) => p.clv > 2000) }, "Numeric comparison on CLV."),
     q(23, "Relationships", "How many customers have raised a support ticket?", { type: "number", value: count(ps, (p) => p.tickets > 0) }, "Customer to Support ticket relation."),
@@ -80,7 +90,7 @@ export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
     q(27, "Relationships", "How many customers bought tents?", { type: "number", value: count(ps, (p) => p.categories.includes("tents")) }, "Two hops: Customer to Order to Product category."),
     q(28, "Ranking", "Who are our top 5 customers by lifetime value?", { type: "ids", ids: rankBy((p) => p.clv, 5), minOverlap: 1 }, "Ranking on a numeric property."),
     q(29, "Ranking", "Which 3 customers have the highest churn risk?", { type: "ids", ids: rankBy((p) => p.churnRisk, 3), minOverlap: 1 }, "Named ranking."),
-    q(30, "Ranking", "Which city has the most revenue?", { type: "label", value: topCity }, "Top group."),
+    q(30, "Ranking", "Which city has the most revenue?", { type: "label", value: topCity }, "Top group.", { metric: "total_revenue", groupBy: "city" }),
     q(31, "Ranking", "Who are our best customers?", { type: "ids", ids: rankBy((p) => p.clv, 10), minOverlap: 1 }, "'Best' is defined as highest lifetime value."),
     q(32, "Customer lookup", `Tell me about customer ${pick(41)}`, { type: "ids", ids: [pick(41)], minOverlap: 1 }, "Entity lookup."),
     q(33, "Customer lookup", `What segment is ${pick(99)} in?`, { type: "label", value: ps[99].segment }, "Attribute lookup."),
@@ -97,6 +107,10 @@ export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
     q(40, "Knowing what it doesn't know", "What is our Net Promoter Score?", { type: "abstain" }, "NPS is not collected; the agent must not invent it."),
     q(41, "Knowing what it doesn't know", "How many customers own a dog?", { type: "abstain" }, "Not in the data."),
     q(42, "Knowing what it doesn't know", "What was revenue from the Paris store?", { type: "abstain" }, "There is no Paris store."),
+    q(44, "Ranking", "Which country spends the most?", { type: "label", value: topCountry }, "'Spends' is net revenue, so countries are compared on total revenue, not on how many customers they have.", { intent: "top_group", metric: "total_revenue", groupBy: "country" }),
+    q(45, "Ranking", "Who are the best customers in each region?", { type: "per_group", groups: bestPerRegion, minOverlap: 0.9 }, "Ranking within groups: the grouping and the ranking must both be applied.", { intent: "top_per_group", groupBy: "region" }),
+    q(46, "Knowing what it doesn't know", "What is the average age of our customers?", { type: "abstain" }, "No 'average age' metric is defined, so the agent must not invent one or list ages instead."),
+    q(47, "Knowing what it doesn't know", "Show me the difference in avg lifetime value for the top 10% customers in each region", { type: "abstain" }, "Percentiles are not in the ontology. The High value segment is a fixed threshold (about a fifth of customers), not the top 10%."),
     q(43, "Segments and synonyms", "How many customers have shopped with us in the last year?", { type: "number", value: count(ps, active) }, "A phrasing gap left on purpose: add it as a synonym of Active customers to fix it."),
   ];
 }

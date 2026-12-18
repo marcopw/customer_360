@@ -30,7 +30,7 @@ const STRUCTURAL = new Set(
     "do does did have has had there their them they me my i show list give tell about all top best highest most lowest least largest biggest smallest " +
     "number count total average avg mean more than over above under below less fewer greater and or that this these those any some it its " +
     "live lives living based located can could please into build create make find get audience target send export activate " +
-    "overall currently now today right sum leads lead largest compare breakdown split rank ranked"
+    "overall currently now today right sum leads lead largest compare breakdown split rank ranked one ones"
   ).split(" "),
 );
 
@@ -39,6 +39,10 @@ const ASC_WORDS = new Set(["lowest", "least", "smallest"]);
 const ACTIVATION_WORDS = new Set(["audience", "target", "send", "export", "activate", "build"]);
 const LIST_WORDS = new Set(["list", "show", "who", "give"]);
 const GROUP_WORDS = new Set(["by", "per", "each", "across"]);
+const QUESTION_GROUP_WORDS = new Set(["which", "what"]);
+const QUALITY_WORDS = new Set(["best", "top"]);
+const AVG_WORDS = new Set(["average", "avg", "mean"]);
+const TOTAL_WORDS = new Set(["total", "sum"]);
 const COMPARATORS: [string[], ">" | ">=" | "<" | "<="][] = [
   [["more", "than"], ">"],
   [["greater", "than"], ">"],
@@ -180,13 +184,13 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
 
   // group by: "by region", "in each segment", "which city"
   let groupBy: string | undefined;
-  for (const l of links) {
+  for (const l of entity ? [] : links) {
     const ref = l.ref;
     if (ref.kind !== "property") continue;
     const prev = tokens[l.start - 1];
     const prop = o.properties.find((p) => p.id === ref.id);
     if (!prop?.groupable) continue;
-    if (prev && (GROUP_WORDS.has(prev) || (prev === "which" && l.start === 1))) {
+    if (prev && (GROUP_WORDS.has(prev) || QUESTION_GROUP_WORDS.has(prev))) {
       groupBy = prop.id;
       consumed.add(l.start);
     }
@@ -216,6 +220,40 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
   const n = tokens.find((t, i) => isNum(t) && (RANK_WORDS.has(tokens[i - 1]) || tokens[i - 1] === "which"));
   const rankWord = tokens.find((t) => RANK_WORDS.has(t));
   if (plan.rank && n) plan.rank.limit = num(n);
+  const propOf = (id: string) => o.properties.find((p) => p.id === id)!;
+  const wantsAvg = tokens.some((t) => AVG_WORDS.has(t));
+  const wantsTotal = tokens.some((t) => TOTAL_WORDS.has(t));
+  const abstainWith = (reason: string, terms: string[] = []): PlannerResult => {
+    trace.push({ step: "Plan", detail: reason });
+    return { plan: null, links, unknown: terms, trace, reason };
+  };
+
+  /**
+   * Aggregations always name their metric. A numeric property asked about ("which country
+   * spends the most", "average churn risk") becomes the ontology metric that sums or
+   * averages it; if the ontology defines no such metric, the agent abstains.
+   */
+  const resolveMetric = (): string | { reason: string } => {
+    if (plan.metric) return plan.metric;
+    const numeric = plan.fields.map(propOf).find((p) => p.datatype === "number");
+    if (numeric) {
+      const kind = wantsAvg ? "avg" : "sum";
+      const m = o.metrics.find((x) => x.calc.kind === kind && x.calc.property === numeric.id);
+      if (!m) return { reason: `The ontology has no metric for the ${kind === "avg" ? "average" : "total"} of "${numeric.label}", so I won't compute one. Define it as a metric in the Ontology Studio if the business agrees on it.` };
+      plan.fields = plan.fields.filter((f) => f !== numeric.id);
+      return m.id;
+    }
+    const count = o.metrics.find((x) => x.calc.kind === "count");
+    return count ? count.id : { reason: "No metric is defined for counting customers in this ontology version." };
+  };
+  const setMetric = (): PlannerResult | null => {
+    const m = resolveMetric();
+    if (typeof m !== "string") return abstainWith(m.reason);
+    plan.metric = m;
+    // properties mentioned only as context ("customers by city") are not extra output
+    plan.fields = [];
+    return null;
+  };
 
   if (entity) {
     plan.intent = "lookup";
@@ -226,27 +264,39 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
       if (m.calc.kind === "sum" || m.calc.kind === "avg") plan.fields.push(m.calc.property);
       plan.metric = undefined;
     }
+  } else if (groupBy && plan.rank) {
+    // "best customers in each region": rank within every group
+    plan.groupBy = groupBy;
+    plan.intent = "top_per_group";
+    if (!n) plan.rank.limit = 3;
+    if (plan.metric) return abstainWith(`"${o.metrics.find((x) => x.id === plan.metric)?.label}" is a metric, but this question ranks individual customers within groups. Ask for one or the other.`);
   } else if (groupBy) {
     plan.groupBy = groupBy;
-    plan.intent = rankWord && tokens[0] === "which" ? "top_group" : "group";
-  } else if (plan.rank || (rankWord && !has("how"))) {
+    plan.intent = rankWord && QUESTION_GROUP_WORDS.has(tokens[0]) ? "top_group" : "group";
+    const measured = !!plan.metric || plan.fields.some((f) => propOf(f).datatype === "number");
+    // "most customers" is a count, but "best" is a judgement: it needs a measure the ontology defines
+    if (!measured && rankWord && QUALITY_WORDS.has(rankWord))
+      return abstainWith(`"${rankWord}" needs a measure, and this question names none. The ontology defines "best customers" as highest lifetime value: try "best customers in each ${o.properties.find((p) => p.id === groupBy)!.label.toLowerCase()}".`, [rankWord]);
+    const stop = setMetric();
+    if (stop) return stop;
+  } else if (plan.rank || (rankWord && !has("how") && !wantsAvg && !wantsTotal)) {
     if (!plan.rank) {
-      const numericField = plan.fields.map((f) => o.properties.find((p) => p.id === f)!).find((p) => p.datatype === "number");
-      if (!numericField) {
-        const reason = `"${rankWord}" needs a measure to rank by, and none is defined for this question in the ontology.`;
-        trace.push({ step: "Plan", detail: reason });
-        return { plan: null, links, unknown: [rankWord!], trace, reason };
-      }
+      const numericField = plan.fields.map(propOf).find((p) => p.datatype === "number");
+      if (!numericField) return abstainWith(`"${rankWord}" needs a measure to rank by, and none is defined for this question in the ontology.`, [rankWord!]);
       plan.fields = plan.fields.filter((f) => f !== numericField.id);
       plan.rank = { property: numericField.id, order: ASC_WORDS.has(rankWord!) ? "asc" : "desc", limit: n ? num(n) : 10 };
     }
     plan.intent = "rank";
-  } else if (plan.fields.some((f) => o.properties.find((p) => p.id === f)?.pii !== "none") || (tokens.some((t) => LIST_WORDS.has(t)) && !has("how"))) {
+  } else if (!plan.metric && (wantsAvg || wantsTotal) && plan.fields.some((f) => propOf(f).datatype === "number")) {
+    plan.intent = "aggregate";
+    const stop = setMetric();
+    if (stop) return stop;
+  } else if (!plan.metric && (plan.fields.some((f) => propOf(f).pii !== "none") || (tokens.some((t) => LIST_WORDS.has(t)) && !has("how")))) {
     plan.intent = "list";
   } else {
     plan.intent = "aggregate";
-    // numeric property asked about in aggregate ("what is the churn risk") becomes its average if no metric
-    plan.fields = [];
+    const stop = setMetric();
+    if (stop) return stop;
   }
 
   trace.push({ step: "Plan", detail: describePlan(plan, o) });
