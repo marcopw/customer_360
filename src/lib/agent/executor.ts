@@ -101,7 +101,10 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
   }
   trace.push({ step: "Check plan", detail: `Shape and types match the ${plan.intent} contract (${PLAN_CONTRACT[plan.intent].meaning}).` });
   const applied = new Set<Slot>();
-  const ans = run(plan, { ...ctx, trace }, applied);
+  const personal = new Set<string>();
+  const ran = run(plan, { ...ctx, trace }, applied, personal);
+  // every personal value the answer shows, so the language-model layer can keep them from the model
+  const ans = personal.size ? { ...ran, personal: [...personal] } : ran;
   if (ans.status !== "answered") return ans;
   const missed = uncoveredSlots(plan, applied);
   if (missed.length) {
@@ -114,8 +117,13 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
   return { ...ans, executed };
 }
 
-function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>): AgentAnswer {
+function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<string>): AgentAnswer {
   const o = ctx.ontology;
+  /** Records a shown value of a personal (pii or sensitive) property and returns it. */
+  const pv = (s: string) => {
+    if (s && s !== "—") personal.add(s);
+    return s;
+  };
   const trace: TraceStep[] = [...(ctx.trace ?? [])];
   const cites = new Map<string, ElementRef>();
   for (const c of ctx.citations ?? []) cites.set(`${c.kind}:${c.id}`, c);
@@ -319,7 +327,7 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>): AgentAnswer {
   if (plan.intent === "lookup") {
     const r = rows[0];
     const shown = fieldProps.length ? fieldProps : (["lifecycle_segment", "order_count", "lifetime_value", "churn_risk", "city"].map(prop).filter(Boolean) as OntProperty[]);
-    const masked = (p: OntProperty) => (p.pii !== "none" && policy("mask_pii") ? maskValue(p.binding, r[p.binding]) : displayValue(p, r[p.binding]));
+    const masked = (p: OntProperty) => (p.pii === "none" ? displayValue(p, r[p.binding]) : pv(policy("mask_pii") ? maskValue(p.binding, r[p.binding]) : displayValue(p, r[p.binding])));
     const nameProp = prop("full_name");
     const who = nameProp ? masked(nameProp) : String(r.id);
     const facts = shown.map((p) => `${p.label}: ${masked(p)}`);
@@ -467,9 +475,9 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>): AgentAnswer {
         g.rows.map((r) => [
           glabel(g.key),
           String(r.id),
-          ...(nameProp ? [maskNames ? maskValue("name", r.name) : String(r.name)] : []),
+          ...(nameProp ? [pv(maskNames ? maskValue("name", r.name) : String(r.name))] : []),
           displayValue(rankProp!, r[b]),
-          ...fieldProps.map((p) => (p.pii !== "none" && maskNames ? maskValue(p.binding, r[p.binding]) : displayValue(p, r[p.binding]))),
+          ...fieldProps.map((p) => (p.pii === "none" ? displayValue(p, r[p.binding]) : pv(maskNames ? maskValue(p.binding, r[p.binding]) : displayValue(p, r[p.binding])))),
         ]),
       ),
     };
@@ -511,9 +519,9 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>): AgentAnswer {
       columns: cols,
       rows: rs.map((r) => [
         String(r.id),
-        ...(nameProp ? [maskNames ? maskValue("name", r.name) : String(r.name)] : []),
+        ...(nameProp ? [pv(maskNames ? maskValue("name", r.name) : String(r.name))] : []),
         ...(rankProp ? [displayValue(rankProp, r[rankProp.binding])] : []),
-        ...fieldProps.map((p) => (p.pii !== "none" && maskNames ? maskValue(p.binding, r[p.binding]) : displayValue(p, r[p.binding]))),
+        ...fieldProps.map((p) => (p.pii === "none" ? displayValue(p, r[p.binding]) : pv(maskNames ? maskValue(p.binding, r[p.binding]) : displayValue(p, r[p.binding])))),
       ]),
     };
     const ids = rs.map((r) => String(r.id));

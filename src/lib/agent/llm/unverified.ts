@@ -2,8 +2,11 @@
  * Opt-in fallback after the grounded agent abstains: a language model writes its own SQL
  * over the masked views of the visitor's role. It is labelled unverified because nothing
  * checks its definitions against the ontology, and it never counts towards the evals.
- * Personal data stays protected by the role's views, not by the model.
+ * The model only ever queries the masked analyst views, and even the masked personal values
+ * in its results are replaced by placeholders, so no personal data reaches the model for any
+ * role. The user then sees the same query run on the views their role may read.
  */
+import { Redactor } from "./redact";
 import { CAPS, unsupportedNumbers, type Provider } from "./shared";
 
 export const RUN_SQL = {
@@ -31,7 +34,7 @@ export interface UnverifiedAnswer {
 
 const SYSTEM = (catalog: string) => `You answer a question about Kestrel Outdoor B.V.'s customers by writing DuckDB SQL.
 
-The governed agent could not answer it, so this answer is shown as UNVERIFIED. Work only through the run_sql tool and only over these views (they already mask personal data for the user's role):
+The governed agent could not answer it, so this answer is shown as UNVERIFIED. Work only through the run_sql tool and only over these views. Personal values in results are replaced by placeholders like [[personal_1]]; refer to them by placeholder if needed, never guess them:
 
 ${catalog}
 
@@ -42,14 +45,25 @@ Rules:
 
 const cell = (v: unknown): string | number | null => (v === null || v === undefined ? null : typeof v === "number" ? Math.round(v * 100) / 100 : typeof v === "object" ? JSON.stringify(v) : String(v as string));
 
-export async function answerUnverified(p: Provider, question: string, catalog: string, run: (sql: string) => Promise<SqlRun>): Promise<UnverifiedAnswer> {
+/** Masked personal values in the analyst views all contain a bullet. */
+const personalCells = (r: SqlRun) => r.rows.flatMap((row) => row.filter((c): c is string => typeof c === "string" && c.includes("•")));
+
+export async function answerUnverified(
+  p: Provider,
+  question: string,
+  catalog: string,
+  run: (sql: string) => Promise<SqlRun>,
+  display?: (sql: string) => Promise<SqlRun>,
+): Promise<UnverifiedAnswer> {
   let last: { sql: string; result: SqlRun } | null = null;
+  const redactor = new Redactor();
   const runTool = async (input: unknown) => {
     const sql = typeof input === "object" && input && "sql" in input ? String((input as { sql: unknown }).sql) : "";
     try {
       const result = await run(sql);
       last = { sql, result };
-      return JSON.stringify({ columns: result.columns.map((c) => c.name), rows: result.rows.slice(0, CAPS.maxCustomers).map((r) => r.map(cell)), truncated: result.truncated || result.rows.length > CAPS.maxCustomers });
+      const rows = result.rows.slice(0, CAPS.maxCustomers).map((r) => r.map(cell));
+      return JSON.stringify({ columns: result.columns.map((c) => c.name), rows: redactor.redact(rows, personalCells(result)), truncated: result.truncated || result.rows.length > CAPS.maxCustomers });
     } catch (e) {
       return `Invalid query: ${e instanceof Error ? e.message : String(e)}`;
     }
@@ -58,13 +72,16 @@ export async function answerUnverified(p: Provider, question: string, catalog: s
   const base = { engine: p.id, model: p.model, usage: out.usage };
   const warnings = [
     "Unverified: the model chose its own definitions. The ontology did not check them, and the evals do not cover this answer.",
-    "Personal data is still masked by the database views for your role.",
+    "No personal data was sent to the model: it queried masked views and saw placeholders for personal values.",
   ];
   const got = last as { sql: string; result: SqlRun } | null;
   if (!got || out.refused) return { ...base, status: "failed", text: "The model could not produce a query that runs.", warnings };
-  const table = { columns: got.result.columns.map((c) => c.name), rows: got.result.rows.slice(0, CAPS.maxCustomers).map((r) => r.map(cell)) };
-  let text = out.text || "Here is the result of the query.";
-  const invented = unsupportedNumbers(text, [question, got.sql, JSON.stringify(table)]);
+  // the user sees the query on the views their role may read (unmasked for stewards)
+  let shown = got.result;
+  if (display) shown = await display(got.sql).catch(() => got.result);
+  const table = { columns: shown.columns.map((c) => c.name), rows: shown.rows.slice(0, CAPS.maxCustomers).map((r) => r.map(cell)) };
+  let text = out.text ? redactor.restore(out.text) : "Here is the result of the query.";
+  const invented = unsupportedNumbers(text, [question, got.sql, JSON.stringify(table), JSON.stringify(got.result.rows.map((r) => r.map(cell)))]);
   if (invented.length) {
     warnings.push(`The model's wording stated ${invented.map((x) => `"${x}"`).join(", ")}, which is not in the query result, so only the table is shown.`);
     text = "See the query result below.";

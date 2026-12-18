@@ -9,6 +9,7 @@ import type { ElementRef, Ontology, Role } from "../../ontology/types";
 import { PLANNED } from "../../ontology/types";
 import { execute } from "../executor";
 import { PLAN_CONTRACT } from "../validate";
+import { Redactor } from "./redact";
 import type { AgentAnswer, DataRow, EngineId, Plan, TraceStep } from "../types";
 
 /** Per-request caps. They bound the cost of one question, whoever asks it. */
@@ -156,6 +157,7 @@ export async function answerWithProvider(p: Provider, question: string, o: Ontol
   let lastPlan: Plan | undefined;
   const citations = new Map<string, ElementRef>();
 
+  const redactor = new Redactor();
   const runTool = (input: unknown): string => {
     const parsed = PlanSchema.safeParse(input);
     if (!parsed.success) return `Invalid plan: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
@@ -166,7 +168,8 @@ export async function answerWithProvider(p: Provider, question: string, o: Ontol
     for (const c of res.citations) citations.set(`${c.kind}:${c.id}`, c);
     trace.push({ step: `Tool run_plan (${res.status})`, detail: JSON.stringify(plan) });
     for (const t of res.trace) trace.push({ step: `  ${t.step}`, detail: t.detail });
-    return JSON.stringify({
+    // personal values never leave the server: the model gets placeholders instead
+    const payload = redactor.redact({
       status: res.status,
       text: res.text,
       value: res.value,
@@ -177,7 +180,9 @@ export async function answerWithProvider(p: Provider, question: string, o: Ontol
       policies: res.policies,
       planProblems: res.planProblems,
       executed: res.executed,
-    });
+    }, res.personal ?? []);
+    if (res.personal?.length) trace.push({ step: "  Protect personal data", detail: `${res.personal.length} personal value(s) replaced by placeholders before the result went to ${p.vendor}` });
+    return JSON.stringify(payload);
   };
 
   const out = await p.loop({ system: `${SYSTEM}\n\n${catalogue(o)}`, user: `User role: ${role}\nQuestion: ${question}`, runTool });
@@ -187,16 +192,18 @@ export async function answerWithProvider(p: Provider, question: string, o: Ontol
   const answer = last as AgentAnswer | null;
   if (answer?.table) answer.table = { ...answer.table, rows: answer.table.rows.slice(0, CAPS.maxCustomers) };
   // The model's wording may not add figures: every number it states must come from the result.
-  let text = out.text || answer?.text || "No answer.";
+  // put personal values back for the user (as their role may see them), then check the figures
+  let text = out.text ? redactor.restore(out.text) : answer?.text || "No answer.";
   let notice: string | undefined;
   if (answer && out.text) {
-    const invented = unsupportedNumbers(out.text, [question, JSON.stringify(lastPlan ?? {}), answer.text, JSON.stringify(answer.table ?? {}), JSON.stringify(answer.groups ?? []), String(answer.value ?? ""), String(answer.groups?.length ?? ""), String(answer.table?.rows.length ?? "")]);
+    const invented = unsupportedNumbers(text, [question, JSON.stringify(lastPlan ?? {}), answer.text, JSON.stringify(answer.table ?? {}), JSON.stringify(answer.groups ?? []), String(answer.value ?? ""), String(answer.groups?.length ?? ""), String(answer.table?.rows.length ?? "")]);
     if (invented.length) {
       notice = `${p.label}'s wording stated ${invented.map((x) => `"${x}"`).join(", ")}, which is not in the result, so the executor's own answer is shown instead.`;
       trace.push({ step: "Check wording", detail: notice });
       text = answer.text;
     } else trace.push({ step: "Check wording", detail: "Every figure in the answer comes from the result." });
   }
+  if (answer) delete answer.personal;
   return {
     ...(answer ?? { status: "abstained", policies: [], confidence: 0.3 }),
     ...base,

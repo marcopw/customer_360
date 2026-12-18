@@ -35,6 +35,8 @@ export interface AgentAnswer {
   comparison?: { overall: number; highest: string; lowest: string; gap: number };
   /** Top customers within each group (top_per_group). */
   perGroup?: { key: string; ids: string[] }[];
+  /** Personal values shown in this answer. Server-side only: used to keep them from language models, then removed. */
+  personal?: string[];
   /** Why the plan was not run: contract problems or parts the executor could not apply. */
   planProblems?: string[];
   table?: { columns: string[]; rows: (string | number | null)[][] };

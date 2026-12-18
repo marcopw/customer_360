@@ -398,6 +398,7 @@ export function answerDeterministic(question: string, o: Ontology, rows: DataRow
       latencyMs: Date.now() - t0,
     };
   }
-  const ans = execute(res.plan, { ontology: o, rows, role, engine: "deterministic", trace: res.trace, citations });
+  const { personal: _personal, ...ans } = execute(res.plan, { ontology: o, rows, role, engine: "deterministic", trace: res.trace, citations });
+  void _personal;
   return { ...ans, latencyMs: Date.now() - t0 };
 }
