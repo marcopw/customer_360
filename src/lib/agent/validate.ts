@@ -31,6 +31,9 @@ export const PLAN_CONTRACT: Record<Intent, { required: Slot[]; optional: Slot[];
   lookup: { required: ["entity"], optional: ["fields"], meaning: "attributes of one customer" },
 };
 
+/** "top 10%" or "top 10" in words. */
+export const shareWords = (s: NonNullable<Plan["share"]>) => `${s.order === "desc" ? "top" : "bottom"} ${s.count !== undefined ? s.count : `${s.percent}%`}`;
+
 export interface PlanProblem {
   slot: Slot | "intent";
   message: string;
@@ -120,7 +123,10 @@ export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
     const p = prop(plan.share.property);
     if (!p) problems.push({ slot: "share", message: `"${plan.share.property}" is not a property in this ontology version.` });
     else if (p.datatype !== "number") problems.push({ slot: "share", message: `${label(p)} is not numeric, so there is no top percentage of it.` });
-    if (!(plan.share.percent > 0 && plan.share.percent < 100)) problems.push({ slot: "share", message: "A top percentage must be between 0 and 100." });
+    const { percent, count } = plan.share;
+    if ((percent === undefined) === (count === undefined)) problems.push({ slot: "share", message: "A top-share operator needs either a percentage or a number of customers, not both." });
+    if (percent !== undefined && !(percent > 0 && percent < 100)) problems.push({ slot: "share", message: "A top percentage must be between 0 and 100." });
+    if (count !== undefined && !(Number.isInteger(count) && count >= 1 && count <= 1000)) problems.push({ slot: "share", message: "A top number of customers must be a whole number from 1 to 1000." });
     if (plan.share.perGroup && !plan.groupBy) problems.push({ slot: "share", message: "A top percentage within each group needs a grouping." });
   }
   if (plan.compare && plan.compare !== "spread") problems.push({ slot: "compare", message: `"${plan.compare}" is not a known comparison.` });
@@ -143,7 +149,7 @@ export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): strin
   const scope: string[] = [];
   if (used("segments")) for (const s of plan.segments ?? []) scope.push(o.segments.find((x) => x.id === s)?.label ?? s);
   if (used("filters")) for (const f of plan.filters ?? []) scope.push(`${prop(f.property)} ${f.op} ${f.value}`);
-  const share = plan.share && used("share") ? `the ${plan.share.order === "desc" ? "top" : "bottom"} ${plan.share.percent}% by ${prop(plan.share.property)}${plan.share.perGroup ? " within each group" : ""}` : null;
+  const share = plan.share && used("share") ? `the ${shareWords(plan.share)}${plan.share.count !== undefined ? " customers" : ""} by ${prop(plan.share.property)}${plan.share.perGroup ? " within each group" : ""}` : null;
   const group = plan.groupBy && used("groupBy") ? prop(plan.groupBy) : null;
   const rank = plan.rank && used("rank") ? `top ${plan.rank.limit} by ${prop(plan.rank.property)} (${plan.rank.order === "desc" ? "highest first" : "lowest first"})` : null;
   switch (plan.intent) {

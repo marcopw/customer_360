@@ -104,3 +104,19 @@ describe("requirement proposals", () => {
     expect(url.searchParams.get("body")).toContain("Missing: last, month");
   });
 });
+
+describe("top N customers as an operator", () => {
+  it("parses a count share and keeps rank questions as rankings", () => {
+    expect(planQuestion("What is the average lifetime value of the top 10 customers in each region?", V3).plan).toMatchObject({ intent: "group", metric: "average_clv", groupBy: "region", share: { property: "lifetime_value", order: "desc", count: 10, perGroup: true } });
+    expect(planQuestion("Who are our top 5 customers by lifetime value?", V3).plan).toMatchObject({ intent: "rank", rank: { property: "lifetime_value", limit: 5 } });
+  });
+  it("rejects a share with both a percent and a count", () => {
+    expect(validatePlan(plan({ metric: "customer_count", share: { property: "lifetime_value", order: "desc", percent: 10, count: 5, perGroup: false } }), V3)[0].slot).toBe("share");
+  });
+  it("reports a repeated problem once", () => {
+    const filters = Array.from({ length: 30 }, (_, i) => ({ property: "customer_id", op: "=" as const, value: `K-0000${i % 10}` }));
+    const a = execute(plan({ intent: "group", metric: "average_clv", groupBy: "region", filters }), { ontology: V3, rows, role: "analyst", engine: "mistral" });
+    expect(a.planProblems).toEqual(['"Customer ID" cannot be used as a filter.']);
+    expect(a.text).toMatch(/30 problems in total, 29 repeated/);
+  });
+});

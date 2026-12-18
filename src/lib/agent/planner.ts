@@ -162,6 +162,15 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
     const before = tokens[i - 1];
     if (before && RANK_WORDS.has(before)) sharePhrase = { percent, order: ASC_WORDS.has(before) ? "asc" : "desc", at: i };
   });
+  // "average lifetime value of the top 10 customers": a count of customers, when the question aggregates them
+  let countPhrase: { count: number; order: "asc" | "desc"; at: number } | undefined;
+  const aggregating = tokens.some((t) => AVG_WORDS.has(t) || TOTAL_WORDS.has(t)) || links.some((l) => l.ref.kind === "metric") || (tokens.includes("how") && tokens.includes("many"));
+  if (!sharePhrase && aggregating)
+    tokens.forEach((t, i) => {
+      if (countPhrase || !/^\d+$/.test(t) || !RANK_WORDS.has(tokens[i - 1] ?? "")) return;
+      const next = links.find((l) => l.start === i + 1);
+      if (next?.ref.kind === "class" && next.ref.id === "customer") countPhrase = { count: Number(t), order: ASC_WORDS.has(tokens[i - 1]) ? "asc" : "desc", at: i };
+    });
   const wantsCompare = tokens.some((t) => COMPARE_WORDS.has(t)) || tokens.includes("compare");
 
   const unknown = tokens.filter((t, i) => !covered[i] && !STRUCTURAL.has(t));
@@ -212,8 +221,9 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
 
   // "top 10% ... by lifetime value": the property after "by" is the operator's measure
   let shareMeasure: string | undefined;
-  if (sharePhrase) {
-    const byLink = links.find((l) => l.start > sharePhrase!.at && tokens[l.start - 1] === "by" && l.ref.kind === "property" && o.properties.find((p) => p.id === (l.ref as { id: string }).id)?.datatype === "number");
+  if (sharePhrase || countPhrase) {
+    const at = (sharePhrase ?? countPhrase)!.at;
+    const byLink = links.find((l) => l.start > at && tokens[l.start - 1] === "by" && l.ref.kind === "property" && o.properties.find((p) => p.id === (l.ref as { id: string }).id)?.datatype === "number");
     if (byLink) {
       shareMeasure = (byLink.ref as { id: string }).id;
       consumed.add(byLink.start);
@@ -241,9 +251,10 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
     }
   }
 
-  const n = tokens.find((t, i) => isNum(t) && (RANK_WORDS.has(tokens[i - 1]) || tokens[i - 1] === "which"));
+  const n = countPhrase ? undefined : tokens.find((t, i) => isNum(t) && (RANK_WORDS.has(tokens[i - 1]) || tokens[i - 1] === "which"));
   // a rank word that opens a percentage ("top 10%") belongs to that operator
-  const rankWord = tokens.find((t, i) => RANK_WORDS.has(t) && !(sharePhrase && i === sharePhrase.at - 1));
+  const opAt = sharePhrase?.at ?? countPhrase?.at;
+  const rankWord = tokens.find((t, i) => RANK_WORDS.has(t) && !(opAt !== undefined && i === opAt - 1));
   if (plan.rank && n) plan.rank.limit = num(n);
   const propOf = (id: string) => o.properties.find((p) => p.id === id)!;
   const wantsAvg = tokens.some((t) => AVG_WORDS.has(t));
@@ -327,15 +338,19 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
   }
 
   // operators: they only attach to an intent whose contract allows them (checked again by the executor)
-  if (sharePhrase) {
+  const op = sharePhrase ?? countPhrase;
+  if (op) {
+    const opWord = sharePhrase ? `${sharePhrase.percent}%` : `${countPhrase!.count}`;
     if (!["aggregate", "group", "top_group", "list"].includes(plan.intent))
-      return abstainWith(`A top percentage can't be combined with this kind of question (${plan.intent}).`, [`${sharePhrase.percent}%`]);
+      return abstainWith(`A top share of customers can't be combined with this kind of question (${plan.intent}).`, [opWord]);
     // the measure: a named ranking, else the property the metric is computed from
     const rankingLink = links.find((l) => l.ref.kind === "ranking");
     const m = plan.metric ? o.metrics.find((x) => x.id === plan.metric) : undefined;
     const measure = shareMeasure ?? (rankingLink ? o.rankings.find((r) => r.id === (rankingLink.ref as { id: string }).id)!.property : m && (m.calc.kind === "avg" || m.calc.kind === "sum") ? m.calc.property : plan.fields.find((f) => propOf(f).datatype === "number"));
-    if (!measure) return abstainWith(`"${rankWord ?? "top"} ${sharePhrase.percent}%" needs a measure to rank customers by, and this question names none.`, [`${sharePhrase.percent}%`]);
-    plan.share = { property: measure, order: sharePhrase.order, percent: sharePhrase.percent, perGroup: !!plan.groupBy };
+    if (!measure) return abstainWith(`"${tokens[op.at - 1] ?? "top"} ${opWord}" needs a measure to rank customers by, and this question names none.`, [opWord]);
+    plan.share = sharePhrase
+      ? { property: measure, order: sharePhrase.order, percent: sharePhrase.percent, perGroup: !!plan.groupBy }
+      : { property: measure, order: countPhrase!.order, count: countPhrase!.count, perGroup: !!plan.groupBy };
     if (plan.rank && plan.intent !== "top_per_group") plan.rank = undefined;
   }
   if (wantsCompare) {

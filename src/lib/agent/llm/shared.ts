@@ -30,7 +30,7 @@ export const PlanSchema = z.object({
   entity: z.string().optional(),
   fields: z.array(z.string()).default([]),
   purpose: z.enum(["analysis", "activation"]).default("analysis"),
-  share: z.object({ property: z.string(), order: z.enum(["asc", "desc"]), percent: z.number().gt(0).lt(100), perGroup: z.boolean().default(false) }).optional(),
+  share: z.object({ property: z.string(), order: z.enum(["asc", "desc"]), percent: z.number().optional(), count: z.number().int().optional(), perGroup: z.boolean().default(false) }).optional(),
   compare: z.literal("spread").optional(),
 });
 
@@ -64,9 +64,10 @@ export const RUN_PLAN = {
       purpose: { type: "string", enum: ["analysis", "activation"] },
       share: {
         type: "object",
-        description: "Operator: keep only the top (desc) or bottom (asc) percent of customers by a numeric property before computing. perGroup applies it within each group of groupBy.",
-        properties: { property: { type: "string" }, order: { type: "string", enum: ["asc", "desc"] }, percent: { type: "number" }, perGroup: { type: "boolean" } },
-        required: ["property", "order", "percent"],
+        description:
+          "Operator: before computing, keep only the top (desc) or bottom (asc) customers by a numeric property, either a percent or a count (give exactly one). perGroup applies it within each group of groupBy. Example: average lifetime value of the top 10 customers in each region = intent group, metric average_clv, groupBy region, share {property lifetime_value, order desc, count 10, perGroup true}.",
+        properties: { property: { type: "string" }, order: { type: "string", enum: ["asc", "desc"] }, percent: { type: "number" }, count: { type: "integer" }, perGroup: { type: "boolean" } },
+        required: ["property", "order"],
       },
       compare: { type: "string", enum: ["spread"], description: "Operator for group plans: add each group's difference from the overall value and the gap between highest and lowest." },
     },
@@ -106,6 +107,8 @@ How to work:
 - Each intent has a fixed contract. Fill only the slots it lists: the tool rejects a plan with a slot its intent does not use, and never ignores part of a plan.
 ${Object.entries(PLAN_CONTRACT).map(([k, c]) => `  - ${k}: ${c.meaning}. Required: ${c.required.join(", ") || "nothing"}. Optional: ${c.optional.join(", ")}.`).join("\n")}
 - Rank limits are at most ${CAPS.maxCustomers}. For top_per_group the limit applies within each group.
+- To compute a metric over the top or bottom customers ("average lifetime value of the top 10 customers in each region", "revenue of the top 5%"), use the share operator. Never list customer ids as filters: customer_id is not filterable, and one plan must express the whole question.
+- If the tool rejects a plan, read the reason and fix the plan once; if no contract fits, say what is missing.
 - If the question needs something no contract expresses (percentiles, differences between groups, time periods, a definition the ontology lacks), say so instead of answering a nearby question.
 - Only state facts that are in the tool result. Do not describe what a segment or metric "represents" beyond its catalogue definition, and do not add figures of your own: answers with figures that are not in the tool result are replaced by the tool's own answer.
 - Requests to build, target, export or send to an audience use purpose "activation".

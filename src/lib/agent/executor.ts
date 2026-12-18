@@ -9,7 +9,7 @@ import type { Condition, ElementRef, OntProperty, Ontology, Role } from "../onto
 import { PLANNED } from "../ontology/types";
 import { relationPath } from "../ontology/utils";
 import type { AgentAnswer, DataRow, Plan, TraceStep } from "./types";
-import { explainPlan, PLAN_CONTRACT, type Slot, uncoveredSlots, validatePlan } from "./validate";
+import { explainPlan, PLAN_CONTRACT, shareWords, type Slot, uncoveredSlots, validatePlan } from "./validate";
 
 const fmtNumber = (v: number, unit?: string) => {
   if (unit === "eur") return eur(v, v % 1 ? 2 : 0);
@@ -85,13 +85,17 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
   const problems = validatePlan(plan, o);
   const base = { policies: [] as string[], engine: ctx.engine, role: ctx.role, plan, citations: ctx.citations ?? [] };
   if (problems.length) {
-    trace.push({ step: "Check plan", detail: problems.map((p) => p.message).join(" ") });
+    // one line per distinct problem: a plan with 30 bad filters is one mistake, not 30
+    const messages = [...new Set(problems.map((p) => p.message))];
+    const repeats = problems.length - messages.length;
+    const summary = `${messages.slice(0, 4).join(" ")}${messages.length > 4 ? ` And ${messages.length - 4} more problems.` : ""}${repeats ? ` (${problems.length} problems in total, ${repeats} repeated.)` : ""}`;
+    trace.push({ step: "Check plan", detail: summary });
     return {
       ...base,
       trace,
       status: "abstained",
-      text: `I won't run this plan, because it doesn't hold together: ${problems.map((p) => p.message).join(" ")}`,
-      planProblems: problems.map((p) => p.message),
+      text: `I won't run this plan, because it doesn't hold together: ${summary}`,
+      planProblems: messages,
       confidence: 0.2,
     };
   }
@@ -264,7 +268,7 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>): AgentAnswer {
       if (typeof g === "string") return abstain(g);
       gp = g;
     }
-    const { percent, order } = plan.share;
+    const { percent, count, order } = plan.share;
     const dir = order === "asc" ? 1 : -1;
     const buckets = new Map<string, DataRow[]>();
     for (const r of rows) {
@@ -275,13 +279,13 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>): AgentAnswer {
     const before = rows.length;
     rows = [...buckets.values()].flatMap((rs) => {
       // like PERCENT_RANK: keep the first ceil(n × p%) customers, ties broken by id
-      const keep = Math.ceil((rs.length * percent) / 100);
+      const keep = count !== undefined ? Math.min(count, rs.length) : Math.ceil((rs.length * percent!) / 100);
       return [...rs].sort((x, y) => dir * ((x[sp.binding] as number) - (y[sp.binding] as number)) || String(x.id).localeCompare(String(y.id))).slice(0, keep);
     });
     applied.add("share");
     trace.push({
       step: "Apply operator",
-      detail: `${order === "desc" ? "Top" : "Bottom"} ${percent}% by ${sp.label}${gp ? ` within each ${gp.label.toLowerCase()}` : ""}: ${num(before)} → ${num(rows.length)} customers`,
+      detail: `${shareWords(plan.share)} by ${sp.label}${gp ? ` within each ${gp.label.toLowerCase()}` : ""}: ${num(before)} → ${num(rows.length)} customers`,
     });
   }
   trace.push({
@@ -305,7 +309,7 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>): AgentAnswer {
   const unit = metric?.unit;
   const scopeText = () => {
     const parts = [
-      ...(plan.share ? [`${plan.share.order === "desc" ? "top" : "bottom"} ${plan.share.percent}% by ${prop(plan.share.property)!.label.toLowerCase()}${plan.share.perGroup ? " per group" : ""}`] : []),
+      ...(plan.share ? [`${shareWords(plan.share)} by ${prop(plan.share.property)!.label.toLowerCase()}${plan.share.perGroup ? " per group" : ""}`] : []),
       ...plan.segments.map((s) => o.segments.find((x) => x.id === s)!.label.toLowerCase()), ...plan.filters.map((f) => `${prop(f.property)!.label.toLowerCase()} ${f.op === "=" || f.op === "contains" ? "" : f.op + " "}${f.value}`)];
     return parts.length ? ` (${parts.join(", ")}${consent ? ", consented" : ""})` : consent ? " (consented)" : "";
   };

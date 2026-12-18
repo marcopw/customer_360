@@ -10,7 +10,7 @@ export interface Plan {
   entity?: string;
   fields: string[];
   /** Operator: keep only the top (or bottom) percent of customers by a numeric property, overall or within each group. */
-  share?: { property: string; order: "asc" | "desc"; percent: number; perGroup: boolean };
+  share?: { property: string; order: "asc" | "desc"; percent?: number; count?: number; perGroup: boolean };
   /** Operator: compare groups with each other and with the overall value. */
   compare?: "spread";
   purpose: "analysis" | "activation";
