@@ -19,8 +19,14 @@ export async function POST(req: Request) {
     const rows = await getRowsFromDb();
     const fallback = (notice: string): AgentAnswer => ({ ...answerDeterministic(question, ontology, rows, role), notice });
 
+    // follow-ups: the browser sends the previous question and plan back; nothing is stored here
+    const previous = body.previous && typeof body.previous === "object" && body.previous.plan ? { question: String(body.previous.question ?? ""), plan: body.previous.plan as unknown } : undefined;
+
     const engine = String(body.engine ?? "deterministic");
-    if (engine === "deterministic") return NextResponse.json(answerDeterministic(question, ontology, rows, role));
+    if (engine === "deterministic") {
+      const a = answerDeterministic(question, ontology, rows, role);
+      return NextResponse.json(previous && a.status === "abstained" ? { ...a, notice: "The ontology parser answers each question on its own. Pick Claude or Mistral to ask follow-up questions." } : a);
+    }
 
     const provider = providerById(engine);
     if (!provider) return NextResponse.json({ error: `Unknown engine "${engine}"` }, { status: 400 });
@@ -33,7 +39,7 @@ export async function POST(req: Request) {
     if (!slot.ok) return NextResponse.json(fallback(slot.reason));
     let tokens = 0;
     try {
-      const answer = await answerWithProvider(provider, question, ontology, rows, role);
+      const answer = await answerWithProvider(provider, question, ontology, rows, role, previous);
       tokens = answer.usage.input + answer.usage.output;
       return NextResponse.json(answer);
     } catch (e) {

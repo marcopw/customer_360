@@ -540,10 +540,54 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<
     };
   }
 
+  if (plan.intent === "pareto") {
+    const pp = referenceProp(plan.pareto!.property);
+    if (typeof pp === "string") return abstain(pp);
+    const vals = rows.map((r) => r[pp.binding]).filter((v): v is number => typeof v === "number" && v > 0).sort((a, b) => b - a);
+    const total = vals.reduce((s, v) => s + v, 0);
+    if (total <= 0) return abstain(`No customer in this selection has a positive ${pp.label.toLowerCase()}, so there is no total to divide.`, 0.6);
+    const target = (total * plan.pareto!.percent) / 100;
+    let acc = 0;
+    let n = 0;
+    while (n < vals.length && acc < target - 1e-9) acc += vals[n++];
+    applied.add("pareto");
+    const money = pp.binding === "clv" || pp.binding === "revenue";
+    const f = (v: number) => (money ? eur(v, 0) : num(v));
+    const customerShare = n / rows.length;
+    trace.push({ step: "Pareto", detail: `Sorted ${num(vals.length)} customers with a positive ${pp.label} from high to low and added them up until ${plan.pareto!.percent}% of ${f(total)} was reached: ${num(n)} customers` });
+    return {
+      ...base,
+      status: "answered",
+      text: `${num(n)} customers (${pct(customerShare)} of ${num(rows.length)}${scopeText()}) make up ${plan.pareto!.percent}% of ${pp.label.toLowerCase()}: ${f(acc)} of ${f(total)}.`,
+      value: n,
+      unit: "count",
+      pareto: { customers: n, ofCustomers: rows.length, customerShare: round(customerShare), value: round(acc), total: round(total), percent: plan.pareto!.percent },
+      citations: [...cites.values()],
+      confidence: 0.9,
+    };
+  }
+
   // aggregate
   const value = round(computeMetric(rows));
   trace.push({ step: "Aggregate", detail: `${metric!.label} = ${fmtNumber(value, unit)}` });
   const audience = plan.purpose === "activation" ? " This audience is ready to export." : "";
+  if (plan.compare === "share_of_total") {
+    // the same metric over every customer, with no filters, segments or operators
+    const total = round(computeMetric(ctx.rows));
+    const share = total ? round(value / total) : 0;
+    applied.add("compare");
+    trace.push({ step: "Compare with total", detail: `${fmtNumber(value, unit)} of ${fmtNumber(total, unit)} for all customers = ${pct(share)}` });
+    return {
+      ...base,
+      status: "answered",
+      text: `${metric!.label}${scopeText()}: ${fmtNumber(value, unit)}, which is ${pct(share)} of ${fmtNumber(total, unit)} for all customers.`,
+      value,
+      unit,
+      shareOfTotal: { value, total, share },
+      citations: [...cites.values()],
+      confidence: 0.9,
+    };
+  }
   return {
     ...base,
     status: "answered",

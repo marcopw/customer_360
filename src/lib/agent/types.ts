@@ -1,7 +1,7 @@
 import type { Condition, ElementRef, Role } from "../ontology/types";
 
 export interface Plan {
-  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "list" | "lookup";
+  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup";
   metric?: string;
   segments: string[];
   filters: Condition[];
@@ -11,8 +11,10 @@ export interface Plan {
   fields: string[];
   /** Operator: keep only the top (or bottom) percent of customers by a numeric property, overall or within each group. */
   share?: { property: string; order: "asc" | "desc"; percent?: number; count?: number; perGroup: boolean };
-  /** Operator: compare groups with each other and with the overall value. */
-  compare?: "spread";
+  /** Operator: compare groups with each other and the overall value (spread), or a filtered value with the value for all customers (share_of_total). */
+  compare?: "spread" | "share_of_total";
+  /** Operator: the fewest customers whose combined measure reaches a percent of the total (a Pareto question). */
+  pareto?: { property: string; percent: number };
   purpose: "analysis" | "activation";
 }
 
@@ -33,10 +35,16 @@ export interface AgentAnswer {
   groups?: { key: string; value: number; diff?: number }[];
   /** Overall value and the gap between highest and lowest group (compare operator). */
   comparison?: { overall: number; highest: string; lowest: string; gap: number };
+  /** Value of the selection against the value for all customers (share_of_total). */
+  shareOfTotal?: { value: number; total: number; share: number };
+  /** Result of a Pareto question. */
+  pareto?: { customers: number; ofCustomers: number; customerShare: number; value: number; total: number; percent: number };
   /** Top customers within each group (top_per_group). */
   perGroup?: { key: string; ids: string[] }[];
   /** Personal values shown in this answer. Server-side only: used to keep them from language models, then removed. */
   personal?: string[];
+  /** For a follow-up: the previous answer's plan in words, which this answer could build on. */
+  followUpOf?: string;
   /** Why the plan was not run: contract problems or parts the executor could not apply. */
   planProblems?: string[];
   table?: { columns: string[]; rows: (string | number | null)[][] };

@@ -30,7 +30,7 @@ const STRUCTURAL = new Set(
     "do does did have has had there their them they me my i show list give tell about all top best highest most lowest least largest biggest smallest " +
     "number count total average avg mean more than over above under below less fewer greater and or that this these those any some it its " +
     "live lives living based located can could please into build create make find get audience target send export activate " +
-    "overall currently now today right sum leads lead largest compare breakdown split rank ranked one ones between bottom"
+    "overall currently now today right sum leads lead largest compare breakdown split rank ranked one ones between bottom determine determines account accounts drive drives represent represents generate generates contribute contributes responsible up share hold holds proportion percentage compared"
   ).split(" "),
 );
 
@@ -162,6 +162,7 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
     const before = tokens[i - 1];
     if (before && RANK_WORDS.has(before)) sharePhrase = { percent, order: ASC_WORDS.has(before) ? "asc" : "desc", at: i };
   });
+  let consumedPareto: number | undefined;
   // "average lifetime value of the top 10 customers": a count of customers, when the question aggregates them
   let countPhrase: { count: number; order: "asc" | "desc"; at: number } | undefined;
   const aggregating = tokens.some((t) => AVG_WORDS.has(t) || TOTAL_WORDS.has(t)) || links.some((l) => l.ref.kind === "metric") || (tokens.includes("how") && tokens.includes("many"));
@@ -171,6 +172,33 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
       const next = links.find((l) => l.start === i + 1);
       if (next?.ref.kind === "class" && next.ref.id === "customer") countPhrase = { count: Number(t), order: ASC_WORDS.has(tokens[i - 1]) ? "asc" : "desc", at: i };
     });
+  // Pareto: "how many customers make up 80% of revenue" (a percent of a measure, not of customers)
+  let paretoPhrase: { percent: number; property: string; at: number } | undefined;
+  if (!sharePhrase)
+    tokens.forEach((t, i) => {
+      if (paretoPhrase) return;
+      const pm = t.match(PERCENT_RE);
+      const percent = pm ? Number(pm[1]) : (tokens[i + 1] === "percent" || tokens[i + 1] === "pct") && isNum(t) ? num(t) : null;
+      if (percent === null) return;
+      let j = i + (pm ? 1 : 2);
+      if (tokens[j] !== "of") return;
+      j++;
+      if (tokens[j] === "the" || tokens[j] === "our" || tokens[j] === "all") j++;
+      const l = links.find((x) => x.start === j);
+      if (!l) return;
+      let property: string | undefined;
+      if (l.ref.kind === "property" && o.properties.find((p) => p.id === (l.ref as { id: string }).id)?.datatype === "number") property = l.ref.id;
+      if (l.ref.kind === "metric") {
+        const m = o.metrics.find((x) => x.id === (l.ref as { id: string }).id);
+        if (m?.calc.kind === "sum") property = m.calc.property;
+      }
+      if (property) {
+        paretoPhrase = { percent, property, at: i };
+        consumedPareto = l.start;
+      }
+    });
+  const wantsShareOfTotal =
+    tokens.includes("proportion") || tokens.includes("percentage") || (tokens.includes("share") && tokens.includes("total")) || ((tokens.includes("vs") || tokens.includes("versus") || tokens.includes("compared")) && tokens.includes("total"));
   const wantsCompare = tokens.some((t) => COMPARE_WORDS.has(t)) || tokens.includes("compare");
 
   const unknown = tokens.filter((t, i) => !covered[i] && !STRUCTURAL.has(t));
@@ -230,6 +258,7 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
     }
   }
 
+  if (consumedPareto !== undefined) consumed.add(consumedPareto);
   for (const l of links) {
     if (consumed.has(l.start)) continue;
     const r = l.ref;
@@ -293,6 +322,14 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
     return null;
   };
 
+  if (paretoPhrase && !entity) {
+    plan.intent = "pareto";
+    plan.pareto = { property: paretoPhrase.property, percent: paretoPhrase.percent };
+    plan.fields = [];
+    plan.metric = undefined;
+    trace.push({ step: "Plan", detail: describePlan(plan, o) });
+    return { plan, links, unknown: [], trace };
+  }
   if (entity) {
     plan.intent = "lookup";
     plan.entity = entity;
@@ -353,7 +390,11 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
       : { property: measure, order: countPhrase!.order, count: countPhrase!.count, perGroup: !!plan.groupBy };
     if (plan.rank && plan.intent !== "top_per_group") plan.rank = undefined;
   }
-  if (wantsCompare) {
+  if (wantsShareOfTotal && plan.intent === "aggregate") {
+    const m = o.metrics.find((x) => x.id === plan.metric);
+    if (m && m.calc.kind !== "sum" && m.calc.kind !== "count") return abstainWith(`"${m.label}" is an average or a ratio, so a share of its total has no meaning.`, ["share"]);
+    plan.compare = "share_of_total";
+  } else if (wantsCompare) {
     if (plan.intent !== "group" && plan.intent !== "top_group") return abstainWith("A comparison needs groups to compare, such as \"in each region\".", ["difference"]);
     plan.intent = "group";
     plan.compare = "spread";

@@ -88,3 +88,37 @@ describe("Redactor", () => {
     expect(r.redact({ t: "Age 34, revenue 1345", n: 34 }, ["34"])).toEqual({ t: "Age [[personal_1]], revenue 1345", n: 34 });
   });
 });
+
+describe("follow-up questions", () => {
+  it("re-runs the previous plan, sends it with placeholders, and marks the answer", async () => {
+    let user = "";
+    const p: Provider = {
+      ...fakeProvider(null, []),
+      async loop({ user: u, runTool }) {
+        user = u;
+        await runTool({ intent: "lookup", entity: "K-00003", fields: ["city"] });
+        return { text: "They live in Utrecht.", turns: 1, usage: { input: 0, output: 0 } };
+      },
+    };
+    const previous = { question: "best customers", plan: { intent: "rank", rank: { property: "lifetime_value", order: "desc", limit: 3 } } };
+    const a = await answerWithProvider(p, "where do they live?", V3, rows, "steward", previous);
+    expect(user).toContain("Previous question: best customers");
+    expect(user).toContain("Previous plan (validated and re-run now)");
+    expect(user).toContain("[[personal_1]]");
+    expect(user).not.toMatch(/Anna|Jansen/);
+    expect(a.followUpOf).toBe("customers, top 3 by Lifetime value (highest first)");
+  });
+  it("ignores a previous plan that does not validate", async () => {
+    let user = "";
+    const p: Provider = {
+      ...fakeProvider(null, []),
+      async loop({ user: u }) {
+        user = u;
+        return { text: "", turns: 1, usage: { input: 0, output: 0 } };
+      },
+    };
+    const a = await answerWithProvider(p, "and by region?", V3, rows, "analyst", { question: "x", plan: { intent: "group", groupBy: "region" } });
+    expect(user).not.toContain("Previous plan");
+    expect(a.followUpOf).toBeUndefined();
+  });
+});
