@@ -9,6 +9,10 @@ export interface Plan {
   rank?: { property: string; order: "asc" | "desc"; limit: number; ranking?: string };
   entity?: string;
   fields: string[];
+  /** Operator: keep only the top (or bottom) percent of customers by a numeric property, overall or within each group. */
+  share?: { property: string; order: "asc" | "desc"; percent?: number; count?: number; perGroup: boolean };
+  /** Operator: compare groups with each other and with the overall value. */
+  compare?: "spread";
   purpose: "analysis" | "activation";
 }
 
@@ -26,7 +30,9 @@ export interface AgentAnswer {
   unit?: string;
   label?: string;
   ids?: string[];
-  groups?: { key: string; value: number }[];
+  groups?: { key: string; value: number; diff?: number }[];
+  /** Overall value and the gap between highest and lowest group (compare operator). */
+  comparison?: { overall: number; highest: string; lowest: string; gap: number };
   /** Top customers within each group (top_per_group). */
   perGroup?: { key: string; ids: string[] }[];
   /** Why the plan was not run: contract problems or parts the executor could not apply. */

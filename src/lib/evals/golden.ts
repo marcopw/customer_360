@@ -58,6 +58,16 @@ export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
   const bestPerRegion: Record<string, string[]> = {};
   const regions = new Map<string, ProfileLite[]>();
   for (const p of ps) regions.set(p.region ?? "Unknown", [...(regions.get(p.region ?? "Unknown") ?? []), p]);
+  const top10AvgClvByRegion: Record<string, number> = {};
+  for (const [k, rs] of regions) {
+    const top = [...rs].sort((a, b) => b.clv - a.clv || a.id.localeCompare(b.id)).slice(0, Math.ceil(rs.length * 0.1));
+    if (top.length >= 5) top10AvgClvByRegion[k] = r4(sum(top, (p) => p.clv) / top.length);
+  }
+  const top10CustomersAvgClvByRegion: Record<string, number> = {};
+  for (const [k, rs] of regions) {
+    const top = [...rs].sort((a, b) => b.clv - a.clv || a.id.localeCompare(b.id)).slice(0, 10);
+    if (top.length >= 5) top10CustomersAvgClvByRegion[k] = r4(sum(top, (p) => p.clv) / top.length);
+  }
   for (const [k, rs] of regions) if (rs.length >= 5) bestPerRegion[k] = [...rs].sort((a, b) => b.clv - a.clv || a.id.localeCompare(b.id)).slice(0, 3).map((p) => p.id);
 
   return [
@@ -110,7 +120,9 @@ export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
     q(44, "Ranking", "Which country spends the most?", { type: "label", value: topCountry }, "'Spends' is net revenue, so countries are compared on total revenue, not on how many customers they have.", { intent: "top_group", metric: "total_revenue", groupBy: "country" }),
     q(45, "Ranking", "Who are the best customers in each region?", { type: "per_group", groups: bestPerRegion, minOverlap: 0.9 }, "Ranking within groups: the grouping and the ranking must both be applied.", { intent: "top_per_group", groupBy: "region" }),
     q(46, "Knowing what it doesn't know", "What is the average age of our customers?", { type: "abstain" }, "No 'average age' metric is defined, so the agent must not invent one or list ages instead."),
-    q(47, "Knowing what it doesn't know", "Show me the difference in avg lifetime value for the top 10% customers in each region", { type: "abstain" }, "Percentiles are not in the ontology. The High value segment is a fixed threshold (about a fifth of customers), not the top 10%."),
+    q(47, "Filters and breakdowns", "Show me the difference in avg lifetime value for the top 10% customers in each region", { type: "groups", groups: top10AvgClvByRegion }, "Operators: the top 10% by lifetime value within each region, then a comparison. Not the High value segment, which is a fixed threshold covering about a fifth of customers.", { intent: "group", metric: "average_clv", groupBy: "region" }),
+    q(49, "Filters and breakdowns", "What is the average lifetime value of the top 10 customers in each region?", { type: "groups", groups: top10CustomersAvgClvByRegion }, "A metric over the top N customers per group, in one plan, not one filter per customer id.", { intent: "group", metric: "average_clv", groupBy: "region" }),
+    q(48, "Knowing what it doesn't know", "How did revenue change last month?", { type: "abstain" }, "There is no time dimension on profiles yet, so a period comparison must be refused."),
     q(43, "Segments and synonyms", "How many customers have shopped with us in the last year?", { type: "number", value: count(ps, active) }, "A phrasing gap left on purpose: add it as a synonym of Active customers to fix it."),
   ];
 }

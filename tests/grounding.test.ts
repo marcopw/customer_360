@@ -63,3 +63,60 @@ describe("language-model wording", () => {
     expect(unsupportedNumbers("Vlaams-Brabant leads at € 3,815.93 (K-00944).", ['["€ 3.815,93","K-00944"]'])).toEqual([]);
   });
 });
+
+describe("operators", () => {
+  it("parses top X% per group and a comparison", () => {
+    const r = planQuestion("Show me the difference in avg lifetime value for the top 10% customers in each region", V3);
+    expect(r.plan).toMatchObject({ intent: "group", metric: "average_clv", groupBy: "region", compare: "spread", share: { property: "lifetime_value", order: "desc", percent: 10, perGroup: true } });
+  });
+  it("uses the property after 'by' as the measure", () => {
+    const r = planQuestion("What is the total revenue of the bottom 20% customers by lifetime value in each country?", V3);
+    expect(r.plan?.share).toEqual({ property: "lifetime_value", order: "asc", percent: 20, perGroup: true });
+    expect(r.plan?.metric).toBe("total_revenue");
+  });
+  it("rejects a per-group share without a grouping, and a comparison outside group plans", () => {
+    expect(validatePlan(plan({ metric: "customer_count", share: { property: "lifetime_value", order: "desc", percent: 10, perGroup: true } }), V3)[0].slot).toBe("share");
+    expect(validatePlan(plan({ metric: "customer_count", compare: "spread" }), V3)[0].slot).toBe("compare");
+  });
+  it("keeps ceil(n × p%) customers per group, then compares groups", () => {
+    const a = execute(plan({ intent: "group", metric: "average_clv", groupBy: "region", compare: "spread", share: { property: "lifetime_value", order: "desc", percent: 50, perGroup: true } }), {
+      ontology: { ...V3, policies: V3.policies.filter((p) => p.kind !== "min_group_size") },
+      rows,
+      role: "analyst",
+      engine: "deterministic",
+    });
+    expect(a.status).toBe("answered");
+    // Utrecht clv 0..500 → top 3: 500, 400, 300; Berlin 600..1100 → 1100, 1000, 900
+    expect(a.groups).toEqual([
+      { key: "Berlin", value: 1000, diff: 300 },
+      { key: "Utrecht", value: 400, diff: -300 },
+    ]);
+    expect(a.comparison).toEqual({ overall: 700, highest: "Berlin", lowest: "Utrecht", gap: 600 });
+    expect(a.executed).toMatch(/top 50% by Lifetime value within each group/);
+  });
+});
+
+describe("requirement proposals", () => {
+  it("prefill a GitHub issue and store nothing", async () => {
+    const { requirementIssueUrl } = await import("../src/lib/site");
+    const url = new URL(requirementIssueUrl({ question: "How did revenue change last month?", ontology: "Level 3", engine: "deterministic", reason: "No time dimension", missing: ["last", "month"] }));
+    expect(url.pathname).toBe("/marcopw/customer_360/issues/new");
+    expect(url.searchParams.get("body")).toContain("Missing: last, month");
+  });
+});
+
+describe("top N customers as an operator", () => {
+  it("parses a count share and keeps rank questions as rankings", () => {
+    expect(planQuestion("What is the average lifetime value of the top 10 customers in each region?", V3).plan).toMatchObject({ intent: "group", metric: "average_clv", groupBy: "region", share: { property: "lifetime_value", order: "desc", count: 10, perGroup: true } });
+    expect(planQuestion("Who are our top 5 customers by lifetime value?", V3).plan).toMatchObject({ intent: "rank", rank: { property: "lifetime_value", limit: 5 } });
+  });
+  it("rejects a share with both a percent and a count", () => {
+    expect(validatePlan(plan({ metric: "customer_count", share: { property: "lifetime_value", order: "desc", percent: 10, count: 5, perGroup: false } }), V3)[0].slot).toBe("share");
+  });
+  it("reports a repeated problem once", () => {
+    const filters = Array.from({ length: 30 }, (_, i) => ({ property: "customer_id", op: "=" as const, value: `K-0000${i % 10}` }));
+    const a = execute(plan({ intent: "group", metric: "average_clv", groupBy: "region", filters }), { ontology: V3, rows, role: "analyst", engine: "mistral" });
+    expect(a.planProblems).toEqual(['"Customer ID" cannot be used as a filter.']);
+    expect(a.text).toMatch(/30 problems in total, 29 repeated/);
+  });
+});

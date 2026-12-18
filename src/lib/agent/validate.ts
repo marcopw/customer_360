@@ -17,19 +17,22 @@
 import type { OntProperty, Ontology } from "../ontology/types";
 import type { Plan } from "./types";
 
-export type Slot = "metric" | "segments" | "filters" | "groupBy" | "rank" | "entity" | "fields";
+export type Slot = "metric" | "segments" | "filters" | "share" | "groupBy" | "rank" | "compare" | "entity" | "fields";
 export type Intent = Plan["intent"];
 
 /** Which slots each intent needs and which it may use. Anything else must be empty. */
 export const PLAN_CONTRACT: Record<Intent, { required: Slot[]; optional: Slot[]; meaning: string }> = {
-  aggregate: { required: ["metric"], optional: ["segments", "filters"], meaning: "one number: a metric over the matching customers" },
-  group: { required: ["metric", "groupBy"], optional: ["segments", "filters"], meaning: "a metric for each value of a groupable property" },
-  top_group: { required: ["metric", "groupBy"], optional: ["segments", "filters"], meaning: "the group with the highest metric" },
+  aggregate: { required: ["metric"], optional: ["segments", "filters", "share"], meaning: "one number: a metric over the matching customers" },
+  group: { required: ["metric", "groupBy"], optional: ["segments", "filters", "share", "compare"], meaning: "a metric for each value of a groupable property" },
+  top_group: { required: ["metric", "groupBy"], optional: ["segments", "filters", "share"], meaning: "the group with the highest metric" },
   rank: { required: ["rank"], optional: ["segments", "filters", "fields"], meaning: "the top N customers by a numeric property" },
   top_per_group: { required: ["rank", "groupBy"], optional: ["segments", "filters", "fields"], meaning: "the top N customers by a numeric property within each group" },
-  list: { required: [], optional: ["segments", "filters", "fields"], meaning: "the customers that match the filters" },
+  list: { required: [], optional: ["segments", "filters", "share", "fields"], meaning: "the customers that match the filters" },
   lookup: { required: ["entity"], optional: ["fields"], meaning: "attributes of one customer" },
 };
+
+/** "top 10%" or "top 10" in words. */
+export const shareWords = (s: NonNullable<Plan["share"]>) => `${s.order === "desc" ? "top" : "bottom"} ${s.count !== undefined ? s.count : `${s.percent}%`}`;
 
 export interface PlanProblem {
   slot: Slot | "intent";
@@ -41,6 +44,8 @@ export function filledSlots(p: Plan): Slot[] {
   if (p.metric) out.push("metric");
   if (p.segments?.length) out.push("segments");
   if (p.filters?.length) out.push("filters");
+  if (p.share) out.push("share");
+  if (p.compare) out.push("compare");
   if (p.groupBy) out.push("groupBy");
   if (p.rank) out.push("rank");
   if (p.entity) out.push("entity");
@@ -52,6 +57,8 @@ const SLOT_WORDS: Record<Slot, string> = {
   metric: "a metric",
   segments: "segments",
   filters: "filters",
+  share: "a top-percentage operator",
+  compare: "a group comparison",
   groupBy: "a grouping",
   rank: "a ranking",
   entity: "a single customer",
@@ -112,6 +119,17 @@ export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
     }
     if (!Number.isInteger(plan.rank.limit) || plan.rank.limit < 1) problems.push({ slot: "rank", message: "A ranking needs a whole-number limit of at least 1." });
   }
+  if (plan.share) {
+    const p = prop(plan.share.property);
+    if (!p) problems.push({ slot: "share", message: `"${plan.share.property}" is not a property in this ontology version.` });
+    else if (p.datatype !== "number") problems.push({ slot: "share", message: `${label(p)} is not numeric, so there is no top percentage of it.` });
+    const { percent, count } = plan.share;
+    if ((percent === undefined) === (count === undefined)) problems.push({ slot: "share", message: "A top-share operator needs either a percentage or a number of customers, not both." });
+    if (percent !== undefined && !(percent > 0 && percent < 100)) problems.push({ slot: "share", message: "A top percentage must be between 0 and 100." });
+    if (count !== undefined && !(Number.isInteger(count) && count >= 1 && count <= 1000)) problems.push({ slot: "share", message: "A top number of customers must be a whole number from 1 to 1000." });
+    if (plan.share.perGroup && !plan.groupBy) problems.push({ slot: "share", message: "A top percentage within each group needs a grouping." });
+  }
+  if (plan.compare && plan.compare !== "spread") problems.push({ slot: "compare", message: `"${plan.compare}" is not a known comparison.` });
   for (const f of plan.fields ?? []) if (!prop(f)) problems.push({ slot: "fields", message: `"${f}" is not a property in this ontology version.` });
   if (plan.entity && !/^K-\d{5}$/.test(plan.entity)) problems.push({ slot: "entity", message: `"${plan.entity}" is not a customer id (K- followed by five digits).` });
   return problems;
@@ -131,6 +149,7 @@ export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): strin
   const scope: string[] = [];
   if (used("segments")) for (const s of plan.segments ?? []) scope.push(o.segments.find((x) => x.id === s)?.label ?? s);
   if (used("filters")) for (const f of plan.filters ?? []) scope.push(`${prop(f.property)} ${f.op} ${f.value}`);
+  const share = plan.share && used("share") ? `the ${shareWords(plan.share)}${plan.share.count !== undefined ? " customers" : ""} by ${prop(plan.share.property)}${plan.share.perGroup ? " within each group" : ""}` : null;
   const group = plan.groupBy && used("groupBy") ? prop(plan.groupBy) : null;
   const rank = plan.rank && used("rank") ? `top ${plan.rank.limit} by ${prop(plan.rank.property)} (${plan.rank.order === "desc" ? "highest first" : "lowest first"})` : null;
   switch (plan.intent) {
@@ -138,7 +157,7 @@ export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): strin
       parts.push(`${metric}`);
       break;
     case "group":
-      parts.push(`${metric} for each ${group}`);
+      parts.push(`${metric} for each ${group}${plan.compare && used("compare") ? ", compared with the overall value and the gap between highest and lowest" : ""}`);
       break;
     case "top_group":
       parts.push(`the ${group} with the highest ${metric}`);
@@ -156,6 +175,7 @@ export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): strin
       parts.push(`customer ${plan.entity}`);
       break;
   }
+  if (share) parts.push(`over ${share}`);
   if (scope.length) parts.push(`where ${scope.join(" and ")}`);
   if (used("fields") && plan.fields?.length) parts.push(`showing ${plan.fields.map(prop).join(", ")}`);
   if (plan.purpose === "activation") parts.push("for activation");
