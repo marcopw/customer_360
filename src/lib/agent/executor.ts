@@ -253,6 +253,37 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>): AgentAnswer {
   for (const { p, c } of conditions) rows = rows.filter((r) => test(r, p, c));
   if (plan.segments.length) applied.add("segments");
   if (plan.filters.length) applied.add("filters");
+
+  // operator: top or bottom X% by a numeric property, overall or within each group
+  if (plan.share) {
+    const sp = referenceProp(plan.share.property);
+    if (typeof sp === "string") return abstain(sp);
+    let gp: OntProperty | null = null;
+    if (plan.share.perGroup) {
+      const g = referenceProp(plan.groupBy!);
+      if (typeof g === "string") return abstain(g);
+      gp = g;
+    }
+    const { percent, order } = plan.share;
+    const dir = order === "asc" ? 1 : -1;
+    const buckets = new Map<string, DataRow[]>();
+    for (const r of rows) {
+      if (typeof r[sp.binding] !== "number") continue;
+      const key = gp ? String(r[gp.binding] ?? "Unknown") : "all";
+      buckets.set(key, [...(buckets.get(key) ?? []), r]);
+    }
+    const before = rows.length;
+    rows = [...buckets.values()].flatMap((rs) => {
+      // like PERCENT_RANK: keep the first ceil(n × p%) customers, ties broken by id
+      const keep = Math.ceil((rs.length * percent) / 100);
+      return [...rs].sort((x, y) => dir * ((x[sp.binding] as number) - (y[sp.binding] as number)) || String(x.id).localeCompare(String(y.id))).slice(0, keep);
+    });
+    applied.add("share");
+    trace.push({
+      step: "Apply operator",
+      detail: `${order === "desc" ? "Top" : "Bottom"} ${percent}% by ${sp.label}${gp ? ` within each ${gp.label.toLowerCase()}` : ""}: ${num(before)} → ${num(rows.length)} customers`,
+    });
+  }
   trace.push({
     step: "Filter",
     detail: conditions.length ? `${conditions.map(({ p, c }) => `${p.label} ${c.op} ${c.value}`).join(" AND ")} → ${num(rows.length)} customers` : `No filters → ${num(rows.length)} customers`,
@@ -273,7 +304,9 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>): AgentAnswer {
   };
   const unit = metric?.unit;
   const scopeText = () => {
-    const parts = [...plan.segments.map((s) => o.segments.find((x) => x.id === s)!.label.toLowerCase()), ...plan.filters.map((f) => `${prop(f.property)!.label.toLowerCase()} ${f.op === "=" || f.op === "contains" ? "" : f.op + " "}${f.value}`)];
+    const parts = [
+      ...(plan.share ? [`${plan.share.order === "desc" ? "top" : "bottom"} ${plan.share.percent}% by ${prop(plan.share.property)!.label.toLowerCase()}${plan.share.perGroup ? " per group" : ""}`] : []),
+      ...plan.segments.map((s) => o.segments.find((x) => x.id === s)!.label.toLowerCase()), ...plan.filters.map((f) => `${prop(f.property)!.label.toLowerCase()} ${f.op === "=" || f.op === "contains" ? "" : f.op + " "}${f.value}`)];
     return parts.length ? ` (${parts.join(", ")}${consent ? ", consented" : ""})` : consent ? " (consented)" : "";
   };
   const round = (v: number) => Math.round(v * 10000) / 10000;
@@ -323,6 +356,19 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>): AgentAnswer {
       out = out.filter((g) => g.n >= min);
     }
     out.sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
+    // operator: compare groups with the overall value and with each other
+    let comparison: AgentAnswer["comparison"];
+    if (plan.compare === "spread" && out.length >= 2) {
+      const overall = round(computeMetric(rows));
+      // customers without a value for the grouping are listed, but not ranked as highest or lowest
+      const known = out.filter((g) => g.key !== "Unknown");
+      const ranked = known.length >= 2 ? known : out;
+      const hi = ranked[0];
+      const lo = ranked[ranked.length - 1];
+      comparison = { overall, highest: hi.key, lowest: lo.key, gap: round(hi.value - lo.value) };
+      applied.add("compare");
+      trace.push({ step: "Compare groups", detail: `Overall ${fmtNumber(overall, unit)}; gap between highest and lowest ${fmtNumber(comparison.gap, unit)}` });
+    }
     const label = (key: string) => (groupProp!.binding === "topCategory" ? (CATEGORIES.find((c) => c.id === key)?.label ?? key) : key);
     trace.push({ step: "Aggregate", detail: `${metric!.label} by ${groupProp!.label}: ${out.length} groups` });
     if (plan.intent === "top_group") {
@@ -336,6 +382,23 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>): AgentAnswer {
         unit,
         groups: out.map(({ key, value }) => ({ key, value })),
         table: { columns: [groupProp!.label, metric!.label], rows: out.map((g) => [label(g.key), fmtNumber(g.value, unit)]) },
+        citations: [...cites.values()],
+        confidence: 0.9,
+      };
+    }
+    if (comparison) {
+      const c = comparison;
+      return {
+        ...base,
+        status: "answered",
+        text: `${metric!.label} by ${groupProp!.label.toLowerCase()}${scopeText()}: highest ${label(c.highest)} ${fmtNumber(out.find((g) => g.key === c.highest)!.value, unit)}, lowest ${label(c.lowest)} ${fmtNumber(out.find((g) => g.key === c.lowest)!.value, unit)}, a gap of ${fmtNumber(c.gap, unit)}. Overall: ${fmtNumber(c.overall, unit)}.`,
+        unit,
+        comparison: c,
+        groups: out.map(({ key, value }) => ({ key, value, diff: round(value - c.overall) })),
+        table: {
+          columns: [groupProp!.label, metric!.label, "Difference from overall"],
+          rows: out.map((g) => [label(g.key), fmtNumber(g.value, unit), `${g.value >= c.overall ? "+" : "−"}${fmtNumber(Math.abs(g.value - c.overall), unit)}`]),
+        },
         citations: [...cites.values()],
         confidence: 0.9,
       };

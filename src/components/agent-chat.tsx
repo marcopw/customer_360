@@ -3,7 +3,9 @@
 import { ArrowUp, Bot, ChevronDown, Cpu, ShieldAlert, Sparkles, User } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import type { UnverifiedAnswer } from "@/lib/agent/llm/unverified";
 import type { AgentAnswer, EngineId } from "@/lib/agent/types";
+import { requirementIssueUrl } from "@/lib/site";
 import { eur, num, pct } from "@/lib/money";
 import { SimpleBars } from "./charts";
 import { useApp } from "./providers";
@@ -144,7 +146,12 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
                   {t.error ? (
                     <p className="rounded-2xl border-2 border-fg bg-[#ff9aa6] px-4 py-3 text-[13.5px] text-s8">{t.error}</p>
                   ) : t.answer ? (
-                    <AnswerCard a={t.answer} ontologyLabel={t.ontologyLabel} />
+                    <AnswerCard
+                      a={t.answer}
+                      ontologyLabel={t.ontologyLabel}
+                      question={t.question}
+                      unverified={anyAvailable ? () => post<UnverifiedAnswer>("/api/ask/unverified", { question: t.question, engine, challenge: ai?.challenge, website: honeypot }).finally(() => void refreshAi()) : undefined}
+                    />
                   ) : (
                     <div className="h-16 w-64 animate-pulse rounded-2xl bg-panel-2/60" aria-label="Thinking" />
                   )}
@@ -207,7 +214,64 @@ interface AiStatus {
   challenge: string;
 }
 
-function AnswerCard({ a, ontologyLabel }: { a: AgentAnswer; ontologyLabel: string }) {
+function UnverifiedBox({ u }: { u: UnverifiedAnswer }) {
+  return (
+    <div className="mt-3 rounded-xl border-2 border-fg bg-yellow/70 px-3.5 py-3 text-fg">
+      <p className="mb-1 font-display text-[12px] uppercase tracking-wide">Unverified answer · {u.engine === "claude" ? "Claude" : "Mistral"} wrote its own SQL</p>
+      <ul className="mb-2 list-disc pl-4 text-[12px]">
+        {u.warnings.map((w) => (
+          <li key={w}>{w}</li>
+        ))}
+      </ul>
+      <p className="text-[13.5px]">{u.text}</p>
+      {u.table && u.table.rows.length > 0 && <Table dense className="mt-2 max-h-60" columns={u.table.columns} rows={u.table.rows.map((r) => r.map((c) => c ?? "–"))} />}
+      {u.sql && <pre className="mt-2 overflow-x-auto rounded-lg border border-fg/40 bg-paper/70 p-2 font-mono text-[11px] scrollbar-thin">{u.sql}</pre>}
+    </div>
+  );
+}
+
+function AbstainActions({ a, question, ontologyLabel, unverified }: { a: AgentAnswer; question: string; ontologyLabel: string; unverified?: () => Promise<UnverifiedAnswer> }) {
+  const [u, setU] = useState<UnverifiedAnswer | null>(null);
+  const [state, setState] = useState<"idle" | "busy" | "error">("idle");
+  const [error, setError] = useState("");
+  const issue = requirementIssueUrl({
+    question,
+    ontology: ontologyLabel,
+    engine: a.engine,
+    reason: a.text,
+    missing: [...(a.unknownTerms ?? []), ...(a.planProblems ?? [])],
+  });
+  const run = async () => {
+    if (!unverified) return;
+    setState("busy");
+    try {
+      setU(await unverified());
+      setState("idle");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Request failed");
+      setState("error");
+    }
+  };
+  return (
+    <div className="mt-3">
+      <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+        <a href={issue} target="_blank" rel="noreferrer" className="rounded-full border-[1.5px] border-fg px-2.5 py-1 hover:bg-yellow">
+          Propose as a requirement
+        </a>
+        {unverified && !u && (
+          <button type="button" onClick={run} disabled={state === "busy"} className="rounded-full border-[1.5px] border-fg bg-yellow px-2.5 py-1 hover:brightness-95 disabled:opacity-60">
+            {state === "busy" ? "Writing SQL…" : "Try an unverified SQL answer"}
+          </button>
+        )}
+      </div>
+      <p className="mt-1 text-[11.5px] text-faint">Proposals open a GitHub issue in your own account; this site stores nothing.</p>
+      {state === "error" && <p className="mt-1 text-[12.5px] text-warn">{error}</p>}
+      {u && <UnverifiedBox u={u} />}
+    </div>
+  );
+}
+
+function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer; ontologyLabel: string; question: string; unverified?: () => Promise<UnverifiedAnswer> }) {
   const [open, setOpen] = useState(false);
   const v = fmtValue(a);
   return (
@@ -271,6 +335,8 @@ function AnswerCard({ a, ontologyLabel }: { a: AgentAnswer; ontologyLabel: strin
           .
         </p>
       )}
+
+      {a.status === "abstained" && <AbstainActions a={a} question={question} ontologyLabel={ontologyLabel} unverified={unverified} />}
 
       {(a.citations.length > 0 || a.policies.length > 0) && (
         <div className="mt-3 flex flex-wrap items-center gap-1.5">

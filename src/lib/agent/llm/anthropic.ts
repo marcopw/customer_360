@@ -11,9 +11,9 @@ export const anthropicProvider: Provider = {
   model: MODEL,
   keyEnv: "ANTHROPIC_API_KEY",
   available: () => !!process.env.ANTHROPIC_API_KEY,
-  async loop({ system, user, runTool }) {
+  async loop({ system, user, runTool, tool = RUN_PLAN }) {
     const client = new Anthropic();
-    const tools: Anthropic.Beta.BetaTool[] = [{ name: RUN_PLAN.name, description: RUN_PLAN.description, input_schema: RUN_PLAN.parameters as unknown as Anthropic.Beta.BetaTool.InputSchema }];
+    const tools: Anthropic.Beta.BetaTool[] = [{ name: tool.name, description: tool.description, input_schema: tool.parameters as unknown as Anthropic.Beta.BetaTool.InputSchema }];
     const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: user }];
     const usage = { input: 0, output: 0 };
     for (let turn = 0; turn < CAPS.maxTurns; turn++) {
@@ -42,10 +42,12 @@ export const anthropicProvider: Provider = {
       }
       messages.push({
         role: "user",
-        content: toolUses.map((tu) => {
-          const content = runTool(tu.input);
-          return { type: "tool_result" as const, tool_use_id: tu.id, content, is_error: content.startsWith("Invalid plan") };
-        }),
+        content: await Promise.all(
+          toolUses.map(async (tu) => {
+            const content = await runTool(tu.input);
+            return { type: "tool_result" as const, tool_use_id: tu.id, content, is_error: content.startsWith("Invalid") };
+          }),
+        ),
       });
     }
     return { text: "", turns: CAPS.maxTurns, usage };

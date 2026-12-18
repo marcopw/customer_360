@@ -30,6 +30,8 @@ export const PlanSchema = z.object({
   entity: z.string().optional(),
   fields: z.array(z.string()).default([]),
   purpose: z.enum(["analysis", "activation"]).default("analysis"),
+  share: z.object({ property: z.string(), order: z.enum(["asc", "desc"]), percent: z.number().gt(0).lt(100), perGroup: z.boolean().default(false) }).optional(),
+  compare: z.literal("spread").optional(),
 });
 
 /** JSON Schema of the single tool, shared by every provider. */
@@ -60,6 +62,13 @@ export const RUN_PLAN = {
       entity: { type: "string", description: "Customer id for lookup, e.g. K-00042" },
       fields: { type: "array", items: { type: "string" }, description: "Property ids to return for lookup or list" },
       purpose: { type: "string", enum: ["analysis", "activation"] },
+      share: {
+        type: "object",
+        description: "Operator: keep only the top (desc) or bottom (asc) percent of customers by a numeric property before computing. perGroup applies it within each group of groupBy.",
+        properties: { property: { type: "string" }, order: { type: "string", enum: ["asc", "desc"] }, percent: { type: "number" }, perGroup: { type: "boolean" } },
+        required: ["property", "order", "percent"],
+      },
+      compare: { type: "string", enum: ["spread"], description: "Operator for group plans: add each group's difference from the overall value and the gap between highest and lowest." },
     },
     required: ["intent"],
   },
@@ -104,11 +113,18 @@ ${Object.entries(PLAN_CONTRACT).map(([k, c]) => `  - ${k}: ${c.meaning}. Require
 - Keep the final answer to two or three sentences, lead with the number or the result, and name the ontology concepts you used.`;
 
 /** What a provider adapter must do: run a tool loop and report what it used. */
+export interface ToolSpec {
+  name: string;
+  description: string;
+  parameters: unknown;
+}
 export interface ToolLoopArgs {
   system: string;
   user: string;
-  /** Runs one run_plan call and returns the tool result text for the model. */
-  runTool: (input: unknown) => string;
+  /** The one tool the model may call; run_plan unless stated. */
+  tool?: ToolSpec;
+  /** Runs one tool call and returns the tool result text for the model. */
+  runTool: (input: unknown) => string | Promise<string>;
 }
 export interface ToolLoopResult {
   text: string;
