@@ -543,7 +543,7 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<
       status: "answered",
       text:
         plan.intent === "rank"
-          ? `Top ${ids.length} customers by ${rankProp!.label.toLowerCase()}${scopeText()}: ${ids.slice(0, 5).join(", ")}${ids.length > 5 ? "…" : ""}.`
+          ? `${ids.length === 1 ? "Top customer" : `Top ${ids.length} customers`} by ${rankProp!.label.toLowerCase()}${scopeText()}: ${ids.slice(0, 5).join(", ")}${ids.length > 5 ? "…" : ""}.`
           : `${num(rows.length)} customers match${scopeText()}${plan.purpose === "activation" ? ", ready to export as an audience" : ""}. Showing ${ids.length}.`,
       value: plan.intent === "list" ? rows.length : undefined,
       ids,

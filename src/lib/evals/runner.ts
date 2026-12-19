@@ -1,7 +1,15 @@
 import { answerDeterministic } from "../agent/planner";
 import type { AgentAnswer, DataRow } from "../agent/types";
 import type { Ontology, Role } from "../ontology/types";
-import type { Category, GoldenQuestion } from "./golden";
+import type { Category, GoldenQuestion, PlanExpect } from "./golden";
+
+/** The plan field a golden plan assertion checks. */
+function planField(a: AgentAnswer, k: keyof PlanExpect): unknown {
+  const p = a.plan;
+  if (!p) return undefined;
+  if (k === "rankLimit") return p.rank?.limit;
+  return p[k];
+}
 
 export interface EvalCase {
   id: string;
@@ -62,7 +70,7 @@ export function scoreCase(q: GoldenQuestion, a: AgentAnswer): EvalCase {
       expected = e.ids.slice(0, 5).join(", ");
       const got = new Set(a.ids ?? []);
       const overlap = e.ids.filter((x) => got.has(x)).length / e.ids.length;
-      passed = a.status === "answered" && overlap >= e.minOverlap;
+      passed = a.status === "answered" && (e.exact ? JSON.stringify(a.ids ?? []) === JSON.stringify(e.ids) : overlap >= e.minOverlap);
       break;
     }
     case "groups": {
@@ -95,10 +103,10 @@ export function scoreCase(q: GoldenQuestion, a: AgentAnswer): EvalCase {
   // the plan must use the expected metric and grouping, not just land on a plausible number
   let planMismatch: string | undefined;
   if (passed && q.plan) {
-    const wrong = (Object.entries(q.plan) as [keyof NonNullable<GoldenQuestion["plan"]>, string][]).filter(([k, v]) => a.plan?.[k] !== v);
+    const wrong = (Object.entries(q.plan) as [keyof PlanExpect, unknown][]).filter(([k, v]) => planField(a, k) !== v);
     if (wrong.length) {
       passed = false;
-      planMismatch = `Wrong plan: ${wrong.map(([k, v]) => `${k} should be ${v}, was ${a.plan?.[k] ?? "missing"}`).join("; ")}`;
+      planMismatch = `Wrong plan: ${wrong.map(([k, v]) => `${k} should be ${v}, was ${planField(a, k) ?? "missing"}`).join("; ")}`;
     }
   }
   if (planMismatch) failure = planMismatch;

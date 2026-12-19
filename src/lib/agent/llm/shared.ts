@@ -231,6 +231,11 @@ export async function answerWithProvider(
     const parsed = PlanSchema.safeParse(input);
     if (!parsed.success) return `Invalid plan: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
     const plan = parsed.data as Plan;
+    const mismatch = orderCountMismatch(question, plan, o);
+    if (mismatch) {
+      trace.push({ step: "Tool run_plan (rejected)", detail: `${JSON.stringify(plan)}: ${mismatch}` });
+      return `Rejected before execution: ${mismatch}`;
+    }
     const res = execute(plan, { ontology: o, rows, role, engine: p.id });
     runs.push({ plan, res });
     for (const c of res.citations) citations.set(`${c.kind}:${c.id}`, c);
@@ -317,4 +322,19 @@ export function unsupportedNumbers(text: string, sources: string[]): string[] {
     if (d && !allowed.has(d) && !out.includes(m)) out.push(m.replace(/[.,]$/, ""));
   }
   return out;
+}
+
+/** "How many orders", "number of purchases", "orders placed": the question counts orders. */
+const ORDER_COUNT_RE = /\b(?:how many|number of|count of|total)\s+(?:\w+\s+)?(?:orders|purchases)\b|\b(?:orders|purchases)\s+(?:were\s+|have\s+been\s+)?placed\b/i;
+/** The question clearly counts people, not orders. */
+const COUNTS_PEOPLE_RE = /\b(?:customers?|clients?|people|buyers?|shoppers?)\b/i;
+
+/**
+ * Mechanical question check for model plans (R-FID-5). The deterministic linker cannot judge a
+ * model's plan, but one mistake is easy to see: counting customers when the question counts orders.
+ */
+export function orderCountMismatch(question: string, plan: Plan, o: Ontology): string | null {
+  if (plan.metric !== "customer_count" || !ORDER_COUNT_RE.test(question) || COUNTS_PEOPLE_RE.test(question)) return null;
+  const orderMetric = o.metrics.find((m) => m.calc.kind === "sum" && m.calc.property === "order_count");
+  return `the question counts orders, but the plan counts customers (customer_count).${orderMetric ? ` Use the metric ${orderMetric.id}.` : " The ontology has no metric for counting orders, so say that instead of counting customers."}`;
 }
