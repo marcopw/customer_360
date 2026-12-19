@@ -7,7 +7,7 @@
  * so a compiler bug cannot become a read outside the role's schema.
  */
 import type { Condition, OntMetric, OntProperty, Ontology, Role } from "../ontology/types";
-import { ORDER_FACT_COLUMNS, PROFILE_COLUMNS } from "../warehouse/agent-layer";
+import { ORDER_FACT_COLUMNS, PROFILE_COLUMNS } from "../warehouse/agent-columns";
 import { toSnake } from "../warehouse/layers";
 import type { Plan } from "./types";
 import { propertyGrain } from "./validate";

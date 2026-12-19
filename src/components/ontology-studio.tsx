@@ -2,7 +2,8 @@
 
 import { Download, FlaskConical, Pencil, Plus, Search, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { compareRuns, type EvalCase, type EvalRun } from "@/lib/evals/runner";
+import { compareRuns } from "@/lib/evals/compare";
+import type { EvalCase, EvalRun } from "@/lib/evals/runner";
 import { PLANNED, type Condition, type ElementKind, type OntPolicy, type Ontology, type Role } from "@/lib/ontology/types";
 import { diffOntologies, elementCount, validateOntology, type ValidationIssue } from "@/lib/ontology/utils";
 import { maturityFor } from "@/lib/ontology/maturity";

@@ -168,11 +168,4 @@ export function summarise(cases: EvalCase[], ontology: Ontology, engine: AgentAn
   };
 }
 
-export function compareRuns(before: EvalRun, after: EvalRun) {
-  const prev = new Map(before.cases.map((c) => [c.id, c.passed]));
-  return {
-    fixed: after.cases.filter((c) => c.passed && prev.get(c.id) === false),
-    broken: after.cases.filter((c) => !c.passed && prev.get(c.id) === true),
-    delta: after.score - before.score,
-  };
-}
+export { compareRuns } from "./compare";
