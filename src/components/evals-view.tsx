@@ -114,6 +114,12 @@ export function EvalsView({ runs }: { runs: EvalRun[] }) {
                       <td colSpan={all.length + 1} className="px-3 py-3">
                         <p className="text-[12.5px] text-muted">
                           <span className="text-fg">Expected:</span> {c.expected}
+                          {c.chart && (
+                            <>
+                              {" "}
+                              · <span className="text-fg">Chart:</span> {c.chart.expected.replace(/_/g, " ")}
+                            </>
+                          )}
                         </p>
                         <ul className="mt-2 flex flex-col gap-1.5">
                           {all.map((r, i) => {
@@ -121,6 +127,7 @@ export function EvalsView({ runs }: { runs: EvalRun[] }) {
                             return (
                               <li key={i} className="text-[12.5px]">
                                 <span className="font-mono text-faint">{short(r)}</span> <span className="text-muted">{x.got}</span>
+                                {x.chart && !x.chart.passed && <span className="text-s8"> · chart {x.chart.got.replace(/_/g, " ")}</span>}
                                 {x.failure && <span className="text-s8"> · {x.failure}</span>}
                               </li>
                             );

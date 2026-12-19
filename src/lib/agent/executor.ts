@@ -9,6 +9,7 @@ import type { Condition, ElementRef, OntProperty, Ontology, Role } from "../onto
 import { PLANNED } from "../ontology/types";
 import { relationPath } from "../ontology/utils";
 import type { AgentAnswer, DataRow, Plan, TraceStep } from "./types";
+import { decideChart, describeChart, SUPPRESS_WORDS } from "./chart-spec";
 import { explainPlan, PLAN_CONTRACT, shareWords, type Slot, uncoveredSlots, validatePlan } from "./validate";
 
 const fmtNumber = (v: number, unit?: string) => {
@@ -114,7 +115,11 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
   }
   const executed = explainPlan(plan, o, applied);
   ans.trace.push({ step: "Check coverage of plan", detail: `Every part of the plan was applied: ${executed}.` });
-  return { ...ans, executed };
+  // the chart is chosen from what actually ran, after coverage, never by a language model
+  const done: AgentAnswer = { ...ans, executed };
+  const decision = decideChart(plan, done, o);
+  done.trace.push({ step: "Chart", detail: decision.chart ? describeChart(decision.chart) : `None: ${SUPPRESS_WORDS[decision.reason]}.` });
+  return decision.chart ? { ...done, chart: decision.chart } : done;
 }
 
 function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<string>): AgentAnswer {
@@ -357,9 +362,11 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<
     }
     let out = [...groups.entries()].map(([key, rs]) => ({ key, value: round(computeMetric(rs)), n: rs.length }));
     const k = policy("min_group_size");
+    let hiddenGroups = 0;
     if (k) {
       const min = Number(k.params?.k ?? 5);
       const hidden = out.filter((g) => g.n < min).length;
+      hiddenGroups = hidden;
       if (hidden) {
         policies.push(k.id);
         cite("policy", k.id, k.label);
@@ -382,6 +389,9 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<
       trace.push({ step: "Compare groups", detail: `Overall ${fmtNumber(overall, unit)}; gap between highest and lowest ${fmtNumber(comparison.gap, unit)}` });
     }
     const label = (key: string) => (groupProp!.binding === "topCategory" ? (CATEGORIES.find((c) => c.id === key)?.label ?? key) : key);
+    // group size and display label travel with each group, for charts and tooltips
+    const withN = (g: { key: string; value: number; n: number }) => ({ key: g.key, value: g.value, n: g.n, ...(label(g.key) !== g.key ? { label: label(g.key) } : {}) });
+    const hiddenField = hiddenGroups ? { hiddenGroups } : {};
     trace.push({ step: "Aggregate", detail: `${metric!.label} by ${groupProp!.label}: ${out.length} groups` });
     if (plan.intent === "top_group") {
       const top = out[0];
@@ -392,7 +402,8 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<
         label: top?.key,
         value: top?.value,
         unit,
-        groups: out.map(({ key, value }) => ({ key, value })),
+        groups: out.map(withN),
+        ...hiddenField,
         table: { columns: [groupProp!.label, metric!.label], rows: out.map((g) => [label(g.key), fmtNumber(g.value, unit)]) },
         citations: [...cites.values()],
         confidence: 0.9,
@@ -406,7 +417,8 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<
         text: `${metric!.label} by ${groupProp!.label.toLowerCase()}${scopeText()}: highest ${label(c.highest)} ${fmtNumber(out.find((g) => g.key === c.highest)!.value, unit)}, lowest ${label(c.lowest)} ${fmtNumber(out.find((g) => g.key === c.lowest)!.value, unit)}, a gap of ${fmtNumber(c.gap, unit)}. Overall: ${fmtNumber(c.overall, unit)}.`,
         unit,
         comparison: c,
-        groups: out.map(({ key, value }) => ({ key, value, diff: round(value - c.overall) })),
+        groups: out.map((g) => ({ ...withN(g), diff: round(g.value - c.overall) })),
+        ...hiddenField,
         table: {
           columns: [groupProp!.label, metric!.label, "Difference from overall"],
           rows: out.map((g) => [label(g.key), fmtNumber(g.value, unit), `${g.value >= c.overall ? "+" : "−"}${fmtNumber(Math.abs(g.value - c.overall), unit)}`]),
@@ -423,7 +435,8 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<
         .map((g) => `${label(g.key)} ${fmtNumber(g.value, unit)}`)
         .join(", ")}${out.length > 4 ? ` and ${out.length - 4} more` : ""}.`,
       unit,
-      groups: out.map(({ key, value }) => ({ key, value })),
+      groups: out.map(withN),
+      ...hiddenField,
       table: { columns: [groupProp!.label, metric!.label], rows: out.map((g) => [label(g.key), fmtNumber(g.value, unit)]) },
       citations: [...cites.values()],
       confidence: 0.9,
@@ -554,6 +567,14 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<
     const money = pp.binding === "clv" || pp.binding === "revenue";
     const f = (v: number) => (money ? eur(v, 0) : num(v));
     const customerShare = n / rows.length;
+    // concentration curve at every whole percent of customers, ranked high to low; customers
+    // without a positive value add nothing, so the curve flattens once they are reached
+    const cum = [0];
+    for (const v of vals) cum.push(cum[cum.length - 1] + v);
+    const curve = Array.from({ length: 101 }, (_, p) => {
+      const k = Math.min(vals.length, Math.round((p / 100) * rows.length));
+      return { x: p / 100, y: round(cum[k] / total) };
+    });
     trace.push({ step: "Pareto", detail: `Sorted ${num(vals.length)} customers with a positive ${pp.label} from high to low and added them up until ${plan.pareto!.percent}% of ${f(total)} was reached: ${num(n)} customers` });
     return {
       ...base,
@@ -561,7 +582,7 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<
       text: `${num(n)} customers (${pct(customerShare)} of ${num(rows.length)}${scopeText()}) make up ${plan.pareto!.percent}% of ${pp.label.toLowerCase()}: ${f(acc)} of ${f(total)}.`,
       value: n,
       unit: "count",
-      pareto: { customers: n, ofCustomers: rows.length, customerShare: round(customerShare), value: round(acc), total: round(total), percent: plan.pareto!.percent },
+      pareto: { customers: n, ofCustomers: rows.length, customerShare: round(customerShare), value: round(acc), total: round(total), percent: plan.pareto!.percent, curve },
       citations: [...cites.values()],
       confidence: 0.9,
     };

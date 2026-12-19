@@ -42,6 +42,8 @@ export interface OntProperty {
   groupable: boolean;
   /** Allowed values the agent may link from text (for enum-like properties). */
   values?: string[];
+  /** The allowed values have a natural order (as listed), so charts keep that order instead of sorting by value. */
+  ordered?: boolean;
   valueSynonyms?: Record<string, string[]>;
 }
 

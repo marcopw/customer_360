@@ -3,6 +3,7 @@
  * directly against the data with the business's agreed definitions, independent of any
  * ontology version. An ontology that encodes a different definition therefore fails.
  */
+import type { ChartKind } from "../agent/types";
 import type { ProfileLite } from "../profile/types";
 
 export type Category = "Metrics" | "Segments and synonyms" | "Filters and breakdowns" | "Relationships" | "Ranking" | "Customer lookup" | "Governance" | "Knowing what it doesn't know";
@@ -25,7 +26,22 @@ export interface GoldenQuestion {
   expect: Expectation;
   /** The plan must also use these: a right-looking number from the wrong metric or grouping fails. */
   plan?: { intent?: string; metric?: string; groupBy?: string };
+  /** The chart the answer must carry ("none" = no chart). Chart choice is deterministic, so CI requires every one to match. */
+  chart: ChartKind | "none";
 }
+
+/** Questions whose answer must carry a chart; every other golden question must carry none. */
+export const CHART_EXPECT: Record<string, ChartKind> = {
+  Q19: "ranked_bars", // revenue by region: 16 regions, sorted
+  Q20: "ranked_bars", // customers per lifecycle segment
+  Q30: "ranked_bars", // city with the most revenue: winner highlighted
+  Q44: "ranked_bars", // country that spends the most: winner highlighted
+  Q47: "deviation_dots", // spread of average lifetime value around the overall value
+  Q49: "ranked_bars", // average lifetime value of the top 10 per region
+  Q50: "concentration_curve", // Pareto
+  Q51: "part_of_whole", // share of total revenue
+  Q52: "ordered_bars", // churn risk by loyalty tier, in tier order
+};
 
 const count = (ps: ProfileLite[], f: (p: ProfileLite) => boolean) => ps.filter(f).length;
 const sum = (ps: ProfileLite[], f: (p: ProfileLite) => number) => ps.reduce((s, p) => s + f(p), 0);
@@ -51,7 +67,15 @@ export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
   const csat = ps.filter((p) => p.avgCsat !== null);
   const champCsat = csat.filter(bySeg("Champion"));
 
-  const q = (id: number, category: Category, question: string, expect: Expectation, why: string, plan?: GoldenQuestion["plan"]): GoldenQuestion => ({ id: `Q${String(id).padStart(2, "0")}`, question, category, why, expect, ...(plan ? { plan } : {}) });
+  const q = (id: number, category: Category, question: string, expect: Expectation, why: string, plan?: GoldenQuestion["plan"]): GoldenQuestion => {
+    const qid = `Q${String(id).padStart(2, "0")}`;
+    return { id: qid, question, category, why, expect, chart: CHART_EXPECT[qid] ?? "none", ...(plan ? { plan } : {}) };
+  };
+  const churnByTier: Record<string, number> = {};
+  for (const t of ["Gold", "Silver", "Bronze"]) {
+    const xs = ps.filter((p) => p.loyaltyTier === t);
+    churnByTier[t] = r4(xs.reduce((a, p) => a + p.churnRisk, 0) / xs.length);
+  }
   const revenueByCountry = groupSum((p) => p.country, (p) => p.revenue);
   const topCountry = Object.entries(revenueByCountry).sort((a, b) => b[1] - a[1])[0][0];
   // top 3 by lifetime value within each region; regions under 5 customers are hidden by policy
@@ -129,6 +153,7 @@ export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
     q(49, "Filters and breakdowns", "What is the average lifetime value of the top 10 customers in each region?", { type: "groups", groups: top10CustomersAvgClvByRegion }, "A metric over the top N customers per group, in one plan, not one filter per customer id.", { intent: "group", metric: "average_clv", groupBy: "region" }),
     q(50, "Ranking", "How many customers make up 80% of our lifetime value?", { type: "number", value: paretoClv80 }, "A Pareto question: the fewest customers whose lifetime value adds up to 80% of the total, not 80% of the customers.", { intent: "pareto" }),
     q(51, "Filters and breakdowns", "What share of total revenue do the top 20% of customers by revenue hold?", { type: "number", value: top20RevenueValue }, "The top 20% of customers by revenue, compared with total revenue.", { intent: "aggregate", metric: "total_revenue" }),
+    q(52, "Filters and breakdowns", "Show average churn risk by loyalty tier", { type: "groups", groups: churnByTier }, "An ordered property: the chart keeps the order Gold, Silver, Bronze instead of sorting by value.", { intent: "group", metric: "average_churn_risk", groupBy: "loyalty_tier" }),
     q(48, "Knowing what it doesn't know", "How did revenue change last month?", { type: "abstain" }, "There is no time dimension on profiles yet, so a period comparison must be refused."),
     q(43, "Segments and synonyms", "How many customers have shopped with us in the last year?", { type: "number", value: count(ps, active) }, "A phrasing gap left on purpose: add it as a synonym of Active customers to fix it."),
   ];

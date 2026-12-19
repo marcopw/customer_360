@@ -82,7 +82,7 @@ const properties: OntProperty[] = [
     },
   }),
   p({ id: "top_category", classId: "product_category", label: "Favourite category", synonyms: ["favourite category", "top category"], description: "Category with the highest spend.", binding: "topCategory", datatype: "enum", pii: "none", groupable: true, values: CATEGORIES.map((c) => c.id) }),
-  p({ id: "loyalty_tier", classId: "loyalty_membership", label: "Loyalty tier", synonyms: ["loyalty tier", "tier"], description: "Kestrel Rewards tier.", binding: "loyaltyTier", datatype: "enum", pii: "none", groupable: true, values: ["Gold", "Silver", "Bronze"] }),
+  p({ id: "loyalty_tier", classId: "loyalty_membership", label: "Loyalty tier", synonyms: ["loyalty tier", "tier"], description: "Kestrel Rewards tier.", binding: "loyaltyTier", datatype: "enum", pii: "none", groupable: true, values: ["Gold", "Silver", "Bronze"], ordered: true }),
   p({ id: "ticket_count", classId: "support_ticket", label: "Support tickets", synonyms: ["number of tickets"], description: "Tickets raised by the customer.", binding: "tickets", datatype: "number", pii: "none" }),
   p({ id: "avg_csat", classId: "support_ticket", label: "CSAT", synonyms: ["csat", "satisfaction"], description: "Average satisfaction score (1 to 5) across rated tickets.", binding: "avgCsat", datatype: "number", pii: "none" }),
   p({ id: "emails_sent", classId: "email_engagement", label: "Emails sent", synonyms: ["emails sent"], description: "Campaign emails delivered.", binding: "emailSent", datatype: "number", pii: "none" }),
