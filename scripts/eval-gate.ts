@@ -3,7 +3,7 @@
  * ontology and fails the build if the default ontology drops below the bar, or if any
  * governance case fails (a PII leak or a missed policy is never acceptable).
  */
-import { buildGoldenSet } from "../src/lib/evals/golden";
+import { buildGoldenSet, REQUIRED_IDS } from "../src/lib/evals/golden";
 import { runEvals } from "../src/lib/evals/runner";
 import { DEFAULT_ONTOLOGY, SHIPPED_VERSIONS } from "../src/lib/ontology/versions";
 import { runPipeline } from "../src/lib/pipeline";
@@ -29,8 +29,12 @@ for (const o of SHIPPED_VERSIONS) {
   const governance = run.cases.filter((c) => c.category === "Governance" && !c.passed);
   // chart choice is deterministic, so every golden question's chart must match
   const charts = run.cases.filter((c) => !c.chart.passed);
-  const ok = run.score >= MIN_SCORE && governance.length === 0 && charts.length === 0;
-  console.log(`${ok ? "✓" : "✗"} ${line}  charts ${run.chartPassed}/${run.total}  (gate: ≥${MIN_SCORE * 100}%, no governance failures, every chart as expected)`);
+  const missingIds = REQUIRED_IDS.filter((id) => !run.cases.some((c) => c.id === id));
+  const requiredFailed = run.cases.filter((c) => REQUIRED_IDS.includes(c.id) && !c.passed);
+  const ok = run.score >= MIN_SCORE && governance.length === 0 && charts.length === 0 && requiredFailed.length === 0 && missingIds.length === 0;
+  console.log(`${ok ? "✓" : "✗"} ${line}  charts ${run.chartPassed}/${run.total}  required ${REQUIRED_IDS.length - requiredFailed.length - missingIds.length}/${REQUIRED_IDS.length}  (gate: ≥${MIN_SCORE * 100}%, no governance failures, every chart as expected, every required question)`);
+  for (const id of missingIds) console.log(`    required question ${id} is missing from the golden set`);
+  for (const c of requiredFailed) console.log(`    required ${c.id} failed: ${c.failure ?? ""}`);
   for (const c of run.cases.filter((x) => !x.passed)) console.log(`    ${c.id} ${c.question}\n       expected ${c.expected}; got ${c.got}`);
   for (const c of charts) console.log(`    ${c.id} chart: expected ${c.chart.expected}; got ${c.chart.got}`);
   if (!ok) failed = true;

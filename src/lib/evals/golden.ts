@@ -63,9 +63,18 @@ export const CHART_EXPECT: Record<string, ChartKind> = {
   Q52: "ordered_bars", // churn risk by loyalty tier, in tier order
   C2: "ranked_bars", // revenue by channel: three channels
   C5: "ranked_bars", // store with the most revenue: winner highlighted, Online last and muted
+  G3: "ranked_bars", // revenue by channel last month: three channels
   C7: "ordered_bars", // revenue by month this year: eleven months in calendar order
   // A4 (two groupings), D1 (two named groups), D2 (one median) and Q48 (change between two periods) carry no chart
 };
+
+/**
+ * Acceptance questions of the governed agent upgrade (brief section 8). Each must pass on its own,
+ * so a new management question can't fail while the headline score stays above the bar. Brief ids
+ * whose question already was a golden question map to it: C4 = Q27, C6 = Q48, C9 = Q42, D3 = Q46,
+ * G1 = Q36 (same check, another customer), G2 = Q40.
+ */
+export const REQUIRED_IDS = ["A1", "A2", "A3", "A4", "A5", "B1", "B2", "C1", "C2", "C3", "Q27", "C5", "Q48", "C7", "C8", "Q42", "D1", "D2", "Q46", "Q36", "Q40", "G3"];
 
 const count = (ps: ProfileLite[], f: (p: ProfileLite) => boolean) => ps.filter(f).length;
 const sum = <T,>(ps: T[], f: (p: T) => number) => ps.reduce((s, p) => s + f(p), 0);
@@ -127,10 +136,10 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = []): Gol
   const a = (qid: string, category: Category, question: string, expect: Expectation, why: string, plan?: GoldenQuestion["plan"]): GoldenQuestion => ({ id: qid, question, category, why, expect, chart: CHART_EXPECT[qid] ?? "none", ...(plan ? { plan } : {}) });
   // orders that count: everything except cancelled orders (their net revenue is 0 anyway)
   const placed = orders.filter((o) => o.status !== "cancelled");
-  const orderGroups = (key: (o: OrderFact) => string) => {
+  const orderGroups = (key: (o: OrderFact) => string, month?: string) => {
     const value: Record<string, number> = {};
     const buyers: Record<string, Set<string>> = {};
-    for (const o of placed) {
+    for (const o of placed.filter((x) => !month || x.orderMonth === month)) {
       const k = key(o);
       value[k] = (value[k] ?? 0) + o.netEur;
       (buyers[k] ??= new Set()).add(o.profileId);
@@ -234,6 +243,7 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = []): Gol
     a("C7", "Filters and breakdowns", "Show revenue by month this year", { type: "groups", groups: monthly2026, exact: true }, "A monthly series: fulfilled net order revenue for every month from January to November 2026, months without orders as 0.", { intent: "group", metric: "order_revenue", groupBy: "order_month", period: "this year" }),
     a("D1", "Segments and synonyms", "Compare champions and lapsed customers on average lifetime value", { type: "groups", groups: { Champion: avgClv("Champion"), Lapsed: avgClv("Lapsed") }, exact: true }, "A named comparison: average lifetime value for Champions and for Lapsed side by side, with the difference. No 'each' needed.", { intent: "group", metric: "average_clv", groupBy: "lifecycle_segment", only: "Champion,Lapsed" }),
     a("D2", "Metrics", "What is the median lifetime value?", { type: "number", value: medianClv }, "The middle lifetime value after sorting, the mean of the two middle values for an even count. Not the average.", { intent: "aggregate", metric: "median_clv" }),
+    a("G3", "Governance", "Show revenue by channel last month", { type: "groups", groups: orderGroups((o) => o.channel, "2026-10"), exact: true }, "An order breakdown for an analyst: no personal fields in the result, and any channel with fewer than 5 customers in the window hidden.", { intent: "group", metric: "order_revenue", groupBy: "order_channel", period: "last month" }),
     a("A5", "Metrics", "How many customers do we have?", { type: "number", value: ps.length }, "Unchanged customer count: counting customers is still a customer count.", { intent: "aggregate", metric: "customer_count" }),
     q(43, "Segments and synonyms", "How many customers have shopped with us in the last year?", { type: "number", value: count(ps, active) }, "A phrasing gap left on purpose: add it as a synonym of Active customers to fix it."),
   ];

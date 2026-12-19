@@ -1,6 +1,6 @@
 # 14. Compile validated plans to SQL over the role's views
 
-**Status:** accepted (order grain first; customer grain moved to the same path in the next step)
+**Status:** accepted (order grain first, then the customer grain; every plan now runs through the compiler)
 
 ## Context
 The executor loaded every golden profile into memory and filtered it in TypeScript. That cannot hold order lines, and it means every aggregate answer reads every customer row, unmasked, into the process.

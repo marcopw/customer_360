@@ -12,7 +12,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 | Identity records → golden profiles | 5,084 → 1,643 (1,500 real people in the answer key) |
 | Matching quality | F1 96.1%, precision 99.4%, unsupervised, on Dutch, Flemish and German names |
 | Warehouse | One DuckDB file: raw, staging, core, marts and masked role views (24 tables, 15 views) |
-| Agent eval score | 33% → 76% → 98% as the ontology matures (same agent, same data) |
+| Agent eval score | 26% → 81% → 99% as the ontology matures (same agent, same data, 68 golden questions) |
 | Full rebuild | about 3 seconds, including the DuckDB file |
 
 ## What's inside
@@ -30,7 +30,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 | **Ontology studio** | Edit synonyms, definitions, conditions, PII classes and policies; validate, diff, save a version and see which eval cases it fixes or breaks |
 | **Knowledge graph** | Ego networks and whole-graph counts that change with the ontology version |
 | **Ask the agent** | Plain-English questions answered with a plan, trace, citations and policy decisions. Deterministic engine by default, Claude optional |
-| **Evals** | 67 golden questions in eight capability areas, per version, with a live re-run; breakdowns are also checked for the right metric and grouping, and every answer for the expected chart (or no chart) |
+| **Evals** | 68 golden questions in eight capability areas, per version, with a live re-run; breakdowns are also checked for the right metric and grouping, and every answer for the expected chart (or no chart) |
 | **Governance** | Role matrix, policies, PII catalogue, data card, model card and the controls a production deployment would add |
 
 ## Architecture
@@ -41,7 +41,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
  loyalty, support,        failures, monitor         names, dates         Bayes factors          first-name guardrails
  email, web events        30 daily loads                                 in bits                        │
                                                                                                          ▼
-   evals (67 golden)  ◄──  agent (parser or Claude) ◄──  ontology v1/v2/v3  ◄──  golden profiles + survivorship lineage
+   evals (68 golden)  ◄──  agent (parser or Claude) ◄──  ontology v1/v2/v3  ◄──  golden profiles + survivorship lineage
    CI gate at 90%          plan → validate → policy        classes, metrics,       RFM, CLV, churn, NBA,
                            → execute → cite                segments, policies      consent, households
 ```
@@ -50,6 +50,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 * **Run time:** Next.js App Router. The agent, customer list, customer profiles, evals and the SQL console query DuckDB, opened read-only with file access switched off. Governance (masking, consent, minimum group size) is applied on the server before anything reaches the browser.
 * **SQL console:** `/sql` runs one SELECT at a time (500 rows, 5 seconds). DuckDB parses the query and every table it touches is checked against the schemas of the role in the top bar: analysts and marketers only reach their masked views; stewards read every layer.
 * **Agent:** both engines produce a `Plan` that the same executor validates against the ontology and runs under the same policies. Claude never sees raw rows; it gets the ontology catalogue and policy-filtered tool results.
+* **What the agent can answer:** customer questions (counts, totals, averages, medians, rankings, Pareto) and order questions (revenue, orders and return rate by period, channel, store and product category). Periods are fixed windows from one calendar module ("last month" is 1 to 31 October 2026), and the answer always names the window, the metric and the grouping. It can break a number down by one or two groupings, compare named groups ("champions and lapsed customers"), compare a period with the one before, and show a monthly series. Every term the question names is either applied or the agent abstains and says which term it could not use, so it never answers a smaller question than the one asked. Every plan runs as one parameterised SQL query over the role's DuckDB views (ADRs 0012 to 0015).
 
 Design decisions are recorded in [`docs/adr`](docs/adr).
 
