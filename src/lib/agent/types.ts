@@ -32,13 +32,25 @@ export interface AgentAnswer {
   unit?: string;
   label?: string;
   ids?: string[];
-  groups?: { key: string; value: number; diff?: number }[];
+  /** One entry per group: key, value, customers in the group (n) and a display label when it differs from the key. */
+  groups?: { key: string; value: number; diff?: number; n?: number; label?: string }[];
+  /** Groups hidden by the minimum group size policy. */
+  hiddenGroups?: number;
   /** Overall value and the gap between highest and lowest group (compare operator). */
   comparison?: { overall: number; highest: string; lowest: string; gap: number };
   /** Value of the selection against the value for all customers (share_of_total). */
   shareOfTotal?: { value: number; total: number; share: number };
   /** Result of a Pareto question. */
-  pareto?: { customers: number; ofCustomers: number; customerShare: number; value: number; total: number; percent: number };
+  pareto?: {
+    customers: number;
+    ofCustomers: number;
+    customerShare: number;
+    value: number;
+    total: number;
+    percent: number;
+    /** Concentration curve at every whole percent of customers (ranked high to low): x = share of customers, y = cumulative share of the total. */
+    curve?: { x: number; y: number }[];
+  };
   /** Top customers within each group (top_per_group). */
   perGroup?: { key: string; ids: string[] }[];
   /** Personal values shown in this answer. Server-side only: used to keep them from language models, then removed. */
@@ -63,6 +75,50 @@ export interface AgentAnswer {
   notice?: string;
   role: Role;
   latencyMs?: number;
+  /** The chart chosen from the executed plan (see chart-spec.ts). Absent means no chart; the trace says why. */
+  chart?: ChartSpec;
+}
+
+/** Chart kinds the Ask page can draw. Each serves one kind of analysis; see docs/adr/0011. */
+export type ChartKind = "ranked_bars" | "ordered_bars" | "deviation_dots" | "concentration_curve" | "part_of_whole";
+
+/** Why an answer has no chart. Logged as a trace step and asserted in tests. */
+export type SuppressReason =
+  | "not_answered"
+  | "table_is_answer"
+  | "single_value"
+  | "too_few_points"
+  | "no_variation"
+  | "not_additive"
+  | "kind_rule_failed"
+  | "no_chart_kind";
+
+/**
+ * A chart derived deterministically from the validated, executed plan. Every number in it is
+ * copied from the answer's own fields, so the chart cannot show anything the answer does not.
+ */
+export interface ChartSpec {
+  specVersion: 1;
+  kind: ChartKind;
+  /** Built from the executed plan in words, never free text. */
+  title: string;
+  unit?: string;
+  /** Name of the measure, for axes and tooltips. */
+  measure: string;
+  rows: { key: string; label: string; value: number; n?: number; muted?: boolean }[];
+  /** A reference value drawn as a line: the overall value for a comparison. */
+  reference?: { label: string; value: number };
+  /** Keys drawn in the accent colour. */
+  highlight?: string[];
+  /** value_desc = sorted high to low; ontology = the property's natural order. */
+  order?: "value_desc" | "ontology";
+  /** Concentration curve points (0..1 on both axes) and the answered point. */
+  points?: { x: number; y: number }[];
+  marker?: { x: number; y: number };
+  /** Truncation and policy notes shown under the chart. */
+  notes: string[];
+  /** One sentence for screen readers. */
+  summary: string;
 }
 
 /** The physical row the executor reads. Mirrors ProfileLite. */

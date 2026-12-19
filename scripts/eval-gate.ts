@@ -23,9 +23,12 @@ for (const o of SHIPPED_VERSIONS) {
     continue;
   }
   const governance = run.cases.filter((c) => c.category === "Governance" && !c.passed);
-  const ok = run.score >= MIN_SCORE && governance.length === 0;
-  console.log(`${ok ? "✓" : "✗"} ${line}  (gate: ≥${MIN_SCORE * 100}% and no governance failures)`);
+  // chart choice is deterministic, so every golden question's chart must match
+  const charts = run.cases.filter((c) => !c.chart.passed);
+  const ok = run.score >= MIN_SCORE && governance.length === 0 && charts.length === 0;
+  console.log(`${ok ? "✓" : "✗"} ${line}  charts ${run.chartPassed}/${run.total}  (gate: ≥${MIN_SCORE * 100}%, no governance failures, every chart as expected)`);
   for (const c of run.cases.filter((x) => !x.passed)) console.log(`    ${c.id} ${c.question}\n       expected ${c.expected}; got ${c.got}`);
+  for (const c of charts) console.log(`    ${c.id} chart: expected ${c.chart.expected}; got ${c.chart.got}`);
   if (!ok) failed = true;
 }
 
