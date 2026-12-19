@@ -338,6 +338,7 @@ export function toLite(p: Profile): ProfileLite {
     postcode: p.identity.postcode.value,
     age: p.age,
     fulfilledOrders: p.orders.fulfilled,
+    returns: p.orders.returns,
     aov: p.orders.aov,
     categories: Object.keys(p.orders.byCategory).sort(),
     emailSent: p.email.sent,

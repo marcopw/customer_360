@@ -32,6 +32,15 @@ describe("a named measure is never a customer count (R-FID-2)", () => {
       const r = planQuestion(q, V3);
       expect(r.plan?.metric).not.toBe("customer_count");
     });
+  it("uses the order metrics once they exist (R-MET-1, R-MET-2)", () => {
+    expect(planQuestion("How many orders were placed in Germany?", V3).plan).toMatchObject({ metric: "orders_placed", filters: [{ property: "country", value: "Germany" }] });
+    expect(planQuestion("How many fulfilled orders do we have?", V3).plan).toMatchObject({ metric: "fulfilled_orders" });
+    expect(planQuestion("How many orders were returned?", V3).plan).toMatchObject({ metric: "returned_orders" });
+    expect(planQuestion("What is the return rate?", V3).plan).toMatchObject({ metric: "return_rate" });
+  });
+  it("keeps a total named in a comparison as a filter on customers", () => {
+    expect(planQuestion("How many customers placed more than 5 orders?", V3).plan).toMatchObject({ metric: "customer_count", filters: [{ property: "order_count", op: ">", value: 5 }] });
+  });
   it("still counts tickets with the ticket metric", () => {
     expect(planQuestion("How many support tickets have customers raised?", V3).plan).toMatchObject({ metric: "tickets_raised" });
   });
@@ -56,5 +65,15 @@ describe("model plans get the order-count check (R-FID-5)", () => {
   it("lets questions that count customers through", () => {
     expect(orderCountMismatch("How many customers placed more than 5 orders?", plan({ metric: "customer_count" }), V3)).toBeNull();
     expect(orderCountMismatch("How many orders were placed?", plan({ metric: "total_revenue" }), V3)).toBeNull();
+  });
+});
+
+describe("ratios over nothing (R-MET-4)", () => {
+  it("abstains instead of returning a 0% return rate when there are no orders", async () => {
+    const { execute } = await import("../src/lib/agent/executor");
+    const rows = [{ id: "K-00001", orders: 0, returns: 0, country: "Germany" }];
+    const a = execute(plan({ metric: "return_rate" }), { ontology: V3, rows, role: "analyst", engine: "deterministic" });
+    expect(a.status).toBe("abstained");
+    expect(a.text).toMatch(/undefined/);
   });
 });

@@ -213,11 +213,20 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
       if (tokens[j] === "€") j++;
       if (!isNum(tokens[j] ?? "")) continue;
       const value = num(tokens[j]);
+      // the measure compared: a numeric property, or the property a total metric sums ("more than 5 orders")
+      const measureOf = (l: Link | undefined): string | undefined => {
+        if (l?.ref.kind === "property") return l.ref.id;
+        if (l?.ref.kind === "metric") {
+          const m = o.metrics.find((x) => x.id === (l.ref as { id: string }).id);
+          return m?.calc.kind === "sum" ? m.calc.property : undefined;
+        }
+        return undefined;
+      };
       const after = linkAt(j + 1);
       const before = linkAt(i - 1);
-      const target = after?.ref.kind === "property" ? after : before?.ref.kind === "property" ? before : null;
-      if (target && target.ref.kind === "property") {
-        plan.filters.push({ property: target.ref.id, op, value });
+      const target = measureOf(after) ? after : measureOf(before) ? before : undefined;
+      if (target) {
+        plan.filters.push({ property: measureOf(target)!, op, value });
         consumed.add(target.start);
       }
     }

@@ -69,7 +69,10 @@ export function represented(l: Link, plan: Plan, o: Ontology, props = planProper
       if (plan.metric === r.id) return true;
       // a metric named in a lookup ("lifetime value of K-00001") or a Pareto question is read through its property
       const m = o.metrics.find((x) => x.id === r.id);
-      return !!m && (m.calc.kind === "sum" || m.calc.kind === "avg") && (plan.intent === "lookup" || plan.intent === "pareto") && props.has(m.calc.property);
+      if (!m || (m.calc.kind !== "sum" && m.calc.kind !== "avg")) return false;
+      const via = m.calc.property;
+      // ...and a total named in a comparison ("more than 5 orders") is a filter on the property it sums
+      return ((plan.intent === "lookup" || plan.intent === "pareto") && props.has(via)) || (m.calc.kind === "sum" && (plan.filters ?? []).some((f) => f.property === via && f.op !== "=" && f.op !== "contains"));
     }
     case "segment":
       return (plan.segments ?? []).includes(r.id);
