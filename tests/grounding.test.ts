@@ -120,3 +120,19 @@ describe("top N customers as an operator", () => {
     expect(a.text).toMatch(/30 problems in total, 29 repeated/);
   });
 });
+
+describe("Pareto and share of total", () => {
+  it("reads 'make up 80% of revenue' as a Pareto question, not as 80% of customers", () => {
+    expect(planQuestion("How many customers make up 80% of revenue?", V3).plan).toMatchObject({ intent: "pareto", pareto: { property: "customer_revenue", percent: 80 } });
+    expect(planQuestion("how many customers determine 80% of the value?", V3).plan).toMatchObject({ intent: "pareto", pareto: { property: "lifetime_value", percent: 80 } });
+  });
+  it("finds the fewest customers that reach the share", () => {
+    // clv 0..1100 in steps of 100 → total 6600; 80% = 5280 → 1100+1000+900+800+700+600 = 5100 < 5280, +500 = 5600 → 7 customers
+    const a = execute(plan({ intent: "pareto", pareto: { property: "lifetime_value", percent: 80 } }), { ontology: V3, rows, role: "analyst", engine: "deterministic" });
+    expect(a.pareto).toMatchObject({ customers: 7, ofCustomers: 12, value: 5600, total: 6600 });
+  });
+  it("compares a selection with the total, and refuses it for averages", () => {
+    expect(planQuestion("what is the total revenue of champions vs the total", V3).plan).toMatchObject({ intent: "aggregate", metric: "total_revenue", compare: "share_of_total" });
+    expect(validatePlan(plan({ metric: "average_clv", compare: "share_of_total" }), V3)[0].slot).toBe("compare");
+  });
+});

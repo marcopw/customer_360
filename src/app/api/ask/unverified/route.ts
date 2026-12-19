@@ -28,13 +28,19 @@ export async function POST(req: Request) {
     let tokens = 0;
     try {
       const { tables } = await getCatalog();
-      const schemas = ROLE_SCHEMAS[role].slice(0, 2);
+      // the model only ever sees the masked analyst views, whatever the user's role
       const catalog = tables
-        .filter((t) => schemas.includes(t.schema))
+        .filter((t) => t.schema === "analyst")
         .map((t) => `- ${t.schema}.${t.name}${t.comment ? ` (${t.comment})` : ""}: ${t.columns.map((c) => `${c.name} ${c.type}`).join(", ")}`)
         .join("\n")
         .slice(0, 12000);
-      const answer = await answerUnverified(provider, question, catalog, (sql) => runConsoleQuery(sql, role));
+      const answer = await answerUnverified(
+        provider,
+        question,
+        catalog,
+        (sql) => runConsoleQuery(sql, "analyst"),
+        role === "analyst" ? undefined : (sql) => runConsoleQuery(sql.replace(/\banalyst\./g, `${ROLE_SCHEMAS[role][0]}.`), role),
+      );
       tokens = answer.usage.input + answer.usage.output;
       return NextResponse.json(answer);
     } finally {

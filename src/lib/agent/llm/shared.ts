@@ -8,7 +8,8 @@ import { z } from "zod";
 import type { ElementRef, Ontology, Role } from "../../ontology/types";
 import { PLANNED } from "../../ontology/types";
 import { execute } from "../executor";
-import { PLAN_CONTRACT } from "../validate";
+import { explainPlan, PLAN_CONTRACT } from "../validate";
+import { Redactor } from "./redact";
 import type { AgentAnswer, DataRow, EngineId, Plan, TraceStep } from "../types";
 
 /** Per-request caps. They bound the cost of one question, whoever asks it. */
@@ -21,7 +22,7 @@ export const CAPS = {
 } as const;
 
 export const PlanSchema = z.object({
-  intent: z.enum(["aggregate", "group", "top_group", "rank", "top_per_group", "list", "lookup"]),
+  intent: z.enum(["aggregate", "group", "top_group", "rank", "top_per_group", "pareto", "list", "lookup"]),
   metric: z.string().optional(),
   segments: z.array(z.string()).default([]),
   filters: z.array(z.object({ property: z.string(), op: z.enum(["=", "!=", ">", ">=", "<", "<=", "contains"]), value: z.union([z.string(), z.number(), z.boolean()]) })).default([]),
@@ -31,7 +32,8 @@ export const PlanSchema = z.object({
   fields: z.array(z.string()).default([]),
   purpose: z.enum(["analysis", "activation"]).default("analysis"),
   share: z.object({ property: z.string(), order: z.enum(["asc", "desc"]), percent: z.number().optional(), count: z.number().int().optional(), perGroup: z.boolean().default(false) }).optional(),
-  compare: z.literal("spread").optional(),
+  compare: z.enum(["spread", "share_of_total"]).optional(),
+  pareto: z.object({ property: z.string(), percent: z.number() }).optional(),
 });
 
 /** JSON Schema of the single tool, shared by every provider. */
@@ -42,7 +44,7 @@ export const RUN_PLAN = {
   parameters: {
     type: "object",
     properties: {
-      intent: { type: "string", enum: ["aggregate", "group", "top_group", "rank", "top_per_group", "list", "lookup"] },
+      intent: { type: "string", enum: ["aggregate", "group", "top_group", "rank", "top_per_group", "pareto", "list", "lookup"] },
       metric: { type: "string", description: "Metric id. Required for aggregate, group and top_group (use the count metric to count customers); not allowed for other intents." },
       segments: { type: "array", items: { type: "string" }, description: "Segment ids, combined with AND" },
       filters: {
@@ -69,7 +71,17 @@ export const RUN_PLAN = {
         properties: { property: { type: "string" }, order: { type: "string", enum: ["asc", "desc"] }, percent: { type: "number" }, count: { type: "integer" }, perGroup: { type: "boolean" } },
         required: ["property", "order"],
       },
-      compare: { type: "string", enum: ["spread"], description: "Operator for group plans: add each group's difference from the overall value and the gap between highest and lowest." },
+      compare: {
+        type: "string",
+        enum: ["spread", "share_of_total"],
+        description: "spread (group plans): each group's difference from the overall value and the gap between highest and lowest. share_of_total (aggregate plans with a sum or count metric): the value as a share of the same metric for all customers.",
+      },
+      pareto: {
+        type: "object",
+        description: "For intent pareto: the fewest customers whose numeric property adds up to percent of its total. 'How many customers make up 80% of revenue' = {property customer_revenue, percent 80}.",
+        properties: { property: { type: "string" }, percent: { type: "number" } },
+        required: ["property", "percent"],
+      },
     },
     required: ["intent"],
   },
@@ -107,7 +119,10 @@ How to work:
 - Each intent has a fixed contract. Fill only the slots it lists: the tool rejects a plan with a slot its intent does not use, and never ignores part of a plan.
 ${Object.entries(PLAN_CONTRACT).map(([k, c]) => `  - ${k}: ${c.meaning}. Required: ${c.required.join(", ") || "nothing"}. Optional: ${c.optional.join(", ")}.`).join("\n")}
 - Rank limits are at most ${CAPS.maxCustomers}. For top_per_group the limit applies within each group.
-- To compute a metric over the top or bottom customers ("average lifetime value of the top 10 customers in each region", "revenue of the top 5%"), use the share operator. Never list customer ids as filters: customer_id is not filterable, and one plan must express the whole question.
+- To compute a metric over the top or bottom customers ("average lifetime value of the top 10 customers in each region", "revenue of the top 5%"), use the share operator.
+- "X% of customers" is the share operator (a percent of customers). "Customers that make up X% of revenue or value" is the pareto intent (a percent of a measure). Do not swap them.
+- "Compared with the total" or "share of the total" for one number is compare share_of_total.
+- Never list customer ids as filters: customer_id is not filterable, and one plan must express the whole question.
 - If the tool rejects a plan, read the reason and fix the plan once; if no contract fits, say what is missing.
 - If the question needs something no contract expresses (percentiles, differences between groups, time periods, a definition the ontology lacks), say so instead of answering a nearby question.
 - Only state facts that are in the tool result. Do not describe what a segment or metric "represents" beyond its catalogue definition, and do not add figures of your own: answers with figures that are not in the tool result are replaced by the tool's own answer.
@@ -147,7 +162,20 @@ export interface Provider {
 }
 
 /** Runs a question through any provider, with the executor as the only way to data. */
-export async function answerWithProvider(p: Provider, question: string, o: Ontology, rows: DataRow[], role: Role): Promise<AgentAnswer & { usage: { input: number; output: number } }> {
+/** The previous turn, sent back by the browser: its question and validated plan, never its result. */
+export interface PreviousTurn {
+  question: string;
+  plan: unknown;
+}
+
+export async function answerWithProvider(
+  p: Provider,
+  question: string,
+  o: Ontology,
+  rows: DataRow[],
+  role: Role,
+  previous?: PreviousTurn,
+): Promise<AgentAnswer & { usage: { input: number; output: number } }> {
   const t0 = Date.now();
   const trace: TraceStep[] = [
     { step: "Ground", detail: `Sent the ${o.label} catalogue (${o.metrics.length} metrics, ${o.segments.length} segments, ${o.properties.length} properties) to ${p.vendor} ${p.model} as the only vocabulary` },
@@ -155,6 +183,47 @@ export async function answerWithProvider(p: Provider, question: string, o: Ontol
   let last: AgentAnswer | null = null;
   let lastPlan: Plan | undefined;
   const citations = new Map<string, ElementRef>();
+
+  const redactor = new Redactor();
+  const toModel = (res: AgentAnswer) =>
+    redactor.redact(
+      {
+        status: res.status,
+        text: res.text,
+        value: res.value,
+        unit: res.unit,
+        label: res.label,
+        groups: res.groups?.slice(0, 20),
+        table: res.table ? { columns: res.table.columns, rows: res.table.rows.slice(0, CAPS.maxCustomers) } : undefined,
+        policies: res.policies,
+        planProblems: res.planProblems,
+        executed: res.executed,
+      },
+      res.personal ?? [],
+    );
+
+  // Follow-up context: the previous plan is validated and re-run now for this role, so the model
+  // gets fresh, governed numbers (with placeholders for personal values), never a stored result.
+  let context = "";
+  let followUpOf: string | undefined;
+  if (previous) {
+    const prev = PlanSchema.safeParse(previous.plan);
+    if (prev.success) {
+      const prevPlan = prev.data as Plan;
+      const res = execute(prevPlan, { ontology: o, rows, role, engine: p.id });
+      if (res.status === "answered") {
+        followUpOf = explainPlan(prevPlan, o);
+        context = [
+          `Previous question: ${String(previous.question).slice(0, CAPS.questionChars)}`,
+          `Previous plan (validated and re-run now): ${JSON.stringify(prevPlan)}`,
+          `Previous result: ${JSON.stringify(toModel(res))}`,
+          "The new question may be a follow-up. If it refers to the previous one (they, those, them, and ...), send one complete new plan that repeats every part it still needs (segments, filters, operators). If the previous result already answers it, run the previous plan again and answer from that result. If it is a new question, ignore the previous one.",
+          "",
+        ].join("\n");
+        trace.push({ step: "Follow-up context", detail: `Re-ran the previous plan (${followUpOf}) and sent it with its result to ${p.vendor}` });
+      }
+    }
+  }
 
   const runTool = (input: unknown): string => {
     const parsed = PlanSchema.safeParse(input);
@@ -166,37 +235,31 @@ export async function answerWithProvider(p: Provider, question: string, o: Ontol
     for (const c of res.citations) citations.set(`${c.kind}:${c.id}`, c);
     trace.push({ step: `Tool run_plan (${res.status})`, detail: JSON.stringify(plan) });
     for (const t of res.trace) trace.push({ step: `  ${t.step}`, detail: t.detail });
-    return JSON.stringify({
-      status: res.status,
-      text: res.text,
-      value: res.value,
-      unit: res.unit,
-      label: res.label,
-      groups: res.groups?.slice(0, 20),
-      table: res.table ? { columns: res.table.columns, rows: res.table.rows.slice(0, CAPS.maxCustomers) } : undefined,
-      policies: res.policies,
-      planProblems: res.planProblems,
-      executed: res.executed,
-    });
+    // personal values never leave the server: the model gets placeholders instead
+    const payload = toModel(res);
+    if (res.personal?.length) trace.push({ step: "  Protect personal data", detail: `${res.personal.length} personal value(s) replaced by placeholders before the result went to ${p.vendor}` });
+    return JSON.stringify(payload);
   };
 
-  const out = await p.loop({ system: `${SYSTEM}\n\n${catalogue(o)}`, user: `User role: ${role}\nQuestion: ${question}`, runTool });
-  const base = { engine: p.id, model: p.model, role, trace, plan: lastPlan, latencyMs: Date.now() - t0, usage: out.usage };
+  const out = await p.loop({ system: `${SYSTEM}\n\n${catalogue(o)}`, user: `User role: ${role}\n${context}Question: ${question}`, runTool });
+  const base = { engine: p.id, model: p.model, role, trace, plan: lastPlan, ...(followUpOf ? { followUpOf } : {}), latencyMs: Date.now() - t0, usage: out.usage };
   if (out.refused) return { ...base, status: "abstained", text: "The model declined to answer this request.", policies: [], citations: [], confidence: 0 };
   trace.push({ step: "Answer", detail: `${p.label} wrote the final answer after ${out.turns} round(s)` });
   const answer = last as AgentAnswer | null;
   if (answer?.table) answer.table = { ...answer.table, rows: answer.table.rows.slice(0, CAPS.maxCustomers) };
   // The model's wording may not add figures: every number it states must come from the result.
-  let text = out.text || answer?.text || "No answer.";
+  // put personal values back for the user (as their role may see them), then check the figures
+  let text = out.text ? redactor.restore(out.text) : answer?.text || "No answer.";
   let notice: string | undefined;
   if (answer && out.text) {
-    const invented = unsupportedNumbers(out.text, [question, JSON.stringify(lastPlan ?? {}), answer.text, JSON.stringify(answer.table ?? {}), JSON.stringify(answer.groups ?? []), String(answer.value ?? ""), String(answer.groups?.length ?? ""), String(answer.table?.rows.length ?? "")]);
+    const invented = unsupportedNumbers(text, [question, JSON.stringify(lastPlan ?? {}), answer.text, JSON.stringify(answer.table ?? {}), JSON.stringify(answer.groups ?? []), String(answer.value ?? ""), String(answer.groups?.length ?? ""), String(answer.table?.rows.length ?? "")]);
     if (invented.length) {
       notice = `${p.label}'s wording stated ${invented.map((x) => `"${x}"`).join(", ")}, which is not in the result, so the executor's own answer is shown instead.`;
       trace.push({ step: "Check wording", detail: notice });
       text = answer.text;
     } else trace.push({ step: "Check wording", detail: "Every figure in the answer comes from the result." });
   }
+  if (answer) delete answer.personal;
   return {
     ...(answer ?? { status: "abstained", policies: [], confidence: 0.3 }),
     ...base,

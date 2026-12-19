@@ -17,16 +17,17 @@
 import type { OntProperty, Ontology } from "../ontology/types";
 import type { Plan } from "./types";
 
-export type Slot = "metric" | "segments" | "filters" | "share" | "groupBy" | "rank" | "compare" | "entity" | "fields";
+export type Slot = "metric" | "segments" | "filters" | "share" | "groupBy" | "rank" | "compare" | "pareto" | "entity" | "fields";
 export type Intent = Plan["intent"];
 
 /** Which slots each intent needs and which it may use. Anything else must be empty. */
 export const PLAN_CONTRACT: Record<Intent, { required: Slot[]; optional: Slot[]; meaning: string }> = {
-  aggregate: { required: ["metric"], optional: ["segments", "filters", "share"], meaning: "one number: a metric over the matching customers" },
+  aggregate: { required: ["metric"], optional: ["segments", "filters", "share", "compare"], meaning: "one number: a metric over the matching customers" },
   group: { required: ["metric", "groupBy"], optional: ["segments", "filters", "share", "compare"], meaning: "a metric for each value of a groupable property" },
   top_group: { required: ["metric", "groupBy"], optional: ["segments", "filters", "share"], meaning: "the group with the highest metric" },
   rank: { required: ["rank"], optional: ["segments", "filters", "fields"], meaning: "the top N customers by a numeric property" },
   top_per_group: { required: ["rank", "groupBy"], optional: ["segments", "filters", "fields"], meaning: "the top N customers by a numeric property within each group" },
+  pareto: { required: ["pareto"], optional: ["segments", "filters"], meaning: "the fewest customers whose combined measure reaches a percent of the total (how many customers make up 80% of revenue)" },
   list: { required: [], optional: ["segments", "filters", "share", "fields"], meaning: "the customers that match the filters" },
   lookup: { required: ["entity"], optional: ["fields"], meaning: "attributes of one customer" },
 };
@@ -46,6 +47,7 @@ export function filledSlots(p: Plan): Slot[] {
   if (p.filters?.length) out.push("filters");
   if (p.share) out.push("share");
   if (p.compare) out.push("compare");
+  if (p.pareto) out.push("pareto");
   if (p.groupBy) out.push("groupBy");
   if (p.rank) out.push("rank");
   if (p.entity) out.push("entity");
@@ -58,7 +60,8 @@ const SLOT_WORDS: Record<Slot, string> = {
   segments: "segments",
   filters: "filters",
   share: "a top-percentage operator",
-  compare: "a group comparison",
+  compare: "a comparison",
+  pareto: "a Pareto operator",
   groupBy: "a grouping",
   rank: "a ranking",
   entity: "a single customer",
@@ -129,7 +132,19 @@ export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
     if (count !== undefined && !(Number.isInteger(count) && count >= 1 && count <= 1000)) problems.push({ slot: "share", message: "A top number of customers must be a whole number from 1 to 1000." });
     if (plan.share.perGroup && !plan.groupBy) problems.push({ slot: "share", message: "A top percentage within each group needs a grouping." });
   }
-  if (plan.compare && plan.compare !== "spread") problems.push({ slot: "compare", message: `"${plan.compare}" is not a known comparison.` });
+  if (plan.compare === "spread" && plan.intent !== "group") problems.push({ slot: "compare", message: "Comparing groups (spread) needs a group plan." });
+  if (plan.compare === "share_of_total") {
+    const m = o.metrics.find((x) => x.id === plan.metric);
+    if (plan.intent !== "aggregate") problems.push({ slot: "compare", message: "A share of the total needs an aggregate plan." });
+    else if (m && m.calc.kind !== "sum" && m.calc.kind !== "count") problems.push({ slot: "compare", message: `"${m.label}" is an average or a ratio, so a share of its total has no meaning.` });
+  }
+  if (plan.compare && plan.compare !== "spread" && plan.compare !== "share_of_total") problems.push({ slot: "compare", message: `"${plan.compare}" is not a known comparison.` });
+  if (plan.pareto) {
+    const p = prop(plan.pareto.property);
+    if (!p) problems.push({ slot: "pareto", message: `"${plan.pareto.property}" is not a property in this ontology version.` });
+    else if (p.datatype !== "number") problems.push({ slot: "pareto", message: `${label(p)} is not numeric, so it cannot add up to a share of a total.` });
+    if (!(plan.pareto.percent > 0 && plan.pareto.percent <= 100)) problems.push({ slot: "pareto", message: "A Pareto share must be above 0 and at most 100 percent." });
+  }
   for (const f of plan.fields ?? []) if (!prop(f)) problems.push({ slot: "fields", message: `"${f}" is not a property in this ontology version.` });
   if (plan.entity && !/^K-\d{5}$/.test(plan.entity)) problems.push({ slot: "entity", message: `"${plan.entity}" is not a customer id (K- followed by five digits).` });
   return problems;
@@ -154,7 +169,7 @@ export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): strin
   const rank = plan.rank && used("rank") ? `top ${plan.rank.limit} by ${prop(plan.rank.property)} (${plan.rank.order === "desc" ? "highest first" : "lowest first"})` : null;
   switch (plan.intent) {
     case "aggregate":
-      parts.push(`${metric}`);
+      parts.push(`${metric}${plan.compare === "share_of_total" && used("compare") ? ", as a share of the same metric for all customers" : ""}`);
       break;
     case "group":
       parts.push(`${metric} for each ${group}${plan.compare && used("compare") ? ", compared with the overall value and the gap between highest and lowest" : ""}`);
@@ -167,6 +182,9 @@ export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): strin
       break;
     case "top_per_group":
       parts.push(`customers in each ${group}, ${rank}`);
+      break;
+    case "pareto":
+      parts.push(`the fewest customers whose ${prop(plan.pareto!.property)} adds up to ${plan.pareto!.percent}% of the total`);
       break;
     case "list":
       parts.push("customers that match");

@@ -40,6 +40,10 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
   const [ai, setAi] = useState<AiStatus | null>(null);
   const [honeypot, setHoneypot] = useState("");
   const [busy, setBusy] = useState(false);
+  // follow-ups: the last answered plan is sent back with the next question, until the user starts afresh
+  const [detached, setDetached] = useState(false);
+  const lastAnswered = [...turns].reverse().find((t) => t.answer?.status === "answered" && t.answer.plan);
+  const context = !detached && lastAnswered ? lastAnswered : undefined;
   const endRef = useRef<HTMLDivElement>(null);
 
   const refreshAi = () =>
@@ -75,7 +79,9 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
     setInput("");
     setBusy(true);
     try {
-      const answer = await post<AgentAnswer>("/api/ask", { question: q, engine, challenge: ai?.challenge, website: honeypot });
+      const previous = context ? { question: context.question, plan: context.answer!.plan } : undefined;
+      const answer = await post<AgentAnswer>("/api/ask", { question: q, engine, challenge: ai?.challenge, website: honeypot, previous });
+      setDetached(false);
       setTurns((t) => t.map((x) => (x.id === id ? { ...x, answer } : x)));
       if (engine !== "deterministic") void refreshAi();
     } catch (e) {
@@ -162,6 +168,16 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
           <div ref={endRef} />
         </div>
 
+        {context && (
+          <div className="flex items-center gap-2 border-t border-line px-4 pt-2 text-[12px] text-muted">
+            <span className="truncate">
+              {engine === "deterministic" ? "Follow-ups need Claude or Mistral. Last question:" : "Next question can build on:"} <span className="text-fg">“{context.question}”</span>
+            </span>
+            <button type="button" onClick={() => setDetached(true)} className="shrink-0 rounded-full border border-line px-2 py-0.5 hover:border-fg hover:text-fg">
+              New question
+            </button>
+          </div>
+        )}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -291,6 +307,11 @@ function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer
       {a.notice && <p className="mb-2 rounded-lg border-[1.5px] border-fg bg-yellow px-2.5 py-1.5 text-[12.5px] text-fg">{a.notice}</p>}
       {v && a.status === "answered" && <p className="font-display text-3xl tabular-nums text-fg">{v}</p>}
       <p className="text-[14px] leading-relaxed text-fg/90">{a.text}</p>
+      {a.followUpOf && (
+        <p className="mb-1 text-[12px] text-muted">
+          <span className="font-medium text-fg">Context from the previous answer:</span> {a.followUpOf}.
+        </p>
+      )}
       {a.executed && (
         <p className="mt-1.5 text-[12.5px] text-muted">
           <span className="font-medium text-fg">Computed:</span> {a.executed}.
