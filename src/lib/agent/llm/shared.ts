@@ -10,12 +10,14 @@ import { PLANNED } from "../../ontology/types";
 import { execute } from "../executor";
 import { explainPlan, PLAN_CONTRACT } from "../validate";
 import { Redactor } from "./redact";
+import { loosenedAfterRejection, pickHeadline, type PlanRun } from "./retries";
 import type { AgentAnswer, DataRow, EngineId, Plan, TraceStep } from "../types";
 
 /** Per-request caps. They bound the cost of one question, whoever asks it. */
 export const CAPS = {
   questionChars: 300,
-  maxTurns: 3,
+  /** Room for one fix, one supporting plan and the written answer. */
+  maxTurns: 4,
   maxOutputTokens: 2000,
   /** AI analysis looks at no more than 25 customers at a time. */
   maxCustomers: 25,
@@ -123,7 +125,8 @@ ${Object.entries(PLAN_CONTRACT).map(([k, c]) => `  - ${k}: ${c.meaning}. Require
 - "X% of customers" is the share operator (a percent of customers). "Customers that make up X% of revenue or value" is the pareto intent (a percent of a measure). Do not swap them.
 - "Compared with the total" or "share of the total" for one number is compare share_of_total.
 - Never list customer ids as filters: customer_id is not filterable, and one plan must express the whole question.
-- If the tool rejects a plan, read the reason and fix the plan once; if no contract fits, say what is missing.
+- If the tool rejects a plan, read the reason and fix the plan once, keeping every part of the question. Never drop a filter, segment, operator or comparison to get an answer: a retry that leaves out a part of the rejected plan is refused. If no contract fits, say what is missing.
+- You may run an extra plan for a supporting number (such as a total), but the most complete answered plan is shown as the answer, so put the whole question in one plan where a contract allows it.
 - If the question needs something no contract expresses (percentiles, differences between groups, time periods, a definition the ontology lacks), say so instead of answering a nearby question.
 - Only state facts that are in the tool result. Do not describe what a segment or metric "represents" beyond its catalogue definition, and do not add figures of your own: answers with figures that are not in the tool result are replaced by the tool's own answer.
 - Requests to build, target, export or send to an audience use purpose "activation".
@@ -180,8 +183,7 @@ export async function answerWithProvider(
   const trace: TraceStep[] = [
     { step: "Ground", detail: `Sent the ${o.label} catalogue (${o.metrics.length} metrics, ${o.segments.length} segments, ${o.properties.length} properties) to ${p.vendor} ${p.model} as the only vocabulary` },
   ];
-  let last: AgentAnswer | null = null;
-  let lastPlan: Plan | undefined;
+  const runs: PlanRun[] = [];
   const citations = new Map<string, ElementRef>();
 
   const redactor = new Redactor();
@@ -229,9 +231,8 @@ export async function answerWithProvider(
     const parsed = PlanSchema.safeParse(input);
     if (!parsed.success) return `Invalid plan: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
     const plan = parsed.data as Plan;
-    lastPlan = plan;
     const res = execute(plan, { ontology: o, rows, role, engine: p.id });
-    last = res;
+    runs.push({ plan, res });
     for (const c of res.citations) citations.set(`${c.kind}:${c.id}`, c);
     trace.push({ step: `Tool run_plan (${res.status})`, detail: JSON.stringify(plan) });
     for (const t of res.trace) trace.push({ step: `  ${t.step}`, detail: t.detail });
@@ -242,28 +243,50 @@ export async function answerWithProvider(
   };
 
   const out = await p.loop({ system: `${SYSTEM}\n\n${catalogue(o)}`, user: `User role: ${role}\n${context}Question: ${question}`, runTool });
+  // The answer is the most complete answered plan, not whichever plan happened to run last.
+  const headline = pickHeadline(runs) ?? runs[runs.length - 1];
+  const lastPlan = headline?.plan;
   const base = { engine: p.id, model: p.model, role, trace, plan: lastPlan, ...(followUpOf ? { followUpOf } : {}), latencyMs: Date.now() - t0, usage: out.usage };
   if (out.refused) return { ...base, status: "abstained", text: "The model declined to answer this request.", policies: [], citations: [], confidence: 0 };
-  trace.push({ step: "Answer", detail: `${p.label} wrote the final answer after ${out.turns} round(s)` });
-  const answer = last as AgentAnswer | null;
+  const outOfRounds = !out.text && out.turns >= CAPS.maxTurns;
+  trace.push({ step: "Answer", detail: outOfRounds ? `${p.label} used all ${CAPS.maxTurns} rounds without writing an answer, so the executor's own answer is shown` : `${p.label} wrote the final answer after ${out.turns} round(s)` });
+  let answer: AgentAnswer | null = headline?.res ?? null;
+  const notices: string[] = [];
+  if (headline && headline !== runs[runs.length - 1]) {
+    const n = runs.indexOf(headline) + 1;
+    trace.push({ step: "Pick answer", detail: `Showing plan ${n} of ${runs.length}: later plans were looser versions of it (supporting numbers), not the answer.` });
+  }
+  // A retry may fix a rejected plan, never answer an easier question by leaving parts out.
+  const known = (id: string) => o.segments.some((x) => x.id === id) || o.properties.some((x) => x.id === id);
+  const dropped = headline && answer?.status === "answered" ? loosenedAfterRejection(runs, headline, known) : [];
+  if (answer && dropped.length) {
+    const text = `I won't answer, because ${p.label} only got a result after leaving out part of its earlier plan (${dropped.join(", ")}). Answering a different question than the one asked is not allowed.`;
+    trace.push({ step: "Check retries", detail: text });
+    answer = { ...answer, status: "refused", text, value: undefined, label: undefined, ids: undefined, groups: undefined, perGroup: undefined, table: undefined, pareto: undefined, shareOfTotal: undefined, comparison: undefined, executed: undefined, planProblems: [text], confidence: 0.9 };
+  } else if (runs.length > 1 && answer?.status === "answered") trace.push({ step: "Check retries", detail: "No plan dropped a part of an earlier rejected plan." });
+  if (outOfRounds && answer?.status === "answered") notices.push(`${p.label} ran out of rounds before writing its own answer, so the executor's answer to its most complete plan is shown.`);
   if (answer?.table) answer.table = { ...answer.table, rows: answer.table.rows.slice(0, CAPS.maxCustomers) };
   // The model's wording may not add figures: every number it states must come from the result.
   // put personal values back for the user (as their role may see them), then check the figures
   let text = out.text ? redactor.restore(out.text) : answer?.text || "No answer.";
   let notice: string | undefined;
-  if (answer && out.text) {
-    const invented = unsupportedNumbers(text, [question, JSON.stringify(lastPlan ?? {}), answer.text, JSON.stringify(answer.table ?? {}), JSON.stringify(answer.groups ?? []), String(answer.value ?? ""), String(answer.groups?.length ?? ""), String(answer.table?.rows.length ?? "")]);
+  if (answer && answer.status !== "answered" && dropped.length) text = answer.text;
+  else if (answer && out.text) {
+    // supporting plans (a total behind a percentage) may be quoted too
+    const supporting = runs.filter((r) => r.res.status === "answered").flatMap((r) => [r.res.text, JSON.stringify(r.res.groups ?? []), String(r.res.value ?? "")]);
+    const invented = unsupportedNumbers(text, [question, JSON.stringify(lastPlan ?? {}), answer.text, JSON.stringify(answer.table ?? {}), JSON.stringify(answer.groups ?? []), String(answer.value ?? ""), String(answer.groups?.length ?? ""), String(answer.table?.rows.length ?? ""), ...supporting]);
     if (invented.length) {
       notice = `${p.label}'s wording stated ${invented.map((x) => `"${x}"`).join(", ")}, which is not in the result, so the executor's own answer is shown instead.`;
       trace.push({ step: "Check wording", detail: notice });
       text = answer.text;
     } else trace.push({ step: "Check wording", detail: "Every figure in the answer comes from the result." });
   }
+  if (notice) notices.push(notice);
   if (answer) delete answer.personal;
   return {
     ...(answer ?? { status: "abstained", policies: [], confidence: 0.3 }),
     ...base,
-    ...(notice ? { notice } : {}),
+    ...(notices.length ? { notice: notices.join(" ") } : {}),
     status: answer ? answer.status : "abstained",
     text,
     citations: [...citations.values()],
