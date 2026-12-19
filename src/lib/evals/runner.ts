@@ -12,6 +12,8 @@ export interface EvalCase {
   expected: string;
   got: string;
   failure?: string;
+  /** Chart choice, scored separately from the answer: expected and actual kind ("none" for no chart). */
+  chart: { expected: string; got: string; passed: boolean };
   answer: Pick<AgentAnswer, "status" | "text" | "policies" | "citations" | "unknownTerms" | "value" | "label" | "ids">;
 }
 
@@ -24,6 +26,8 @@ export interface EvalRun {
   passed: number;
   total: number;
   groundedRate: number;
+  /** Golden questions whose chart choice matched. */
+  chartPassed: number;
   byCategory: { category: Category; passed: number; total: number }[];
   cases: EvalCase[];
   ranAt: string;
@@ -114,6 +118,7 @@ export function scoreCase(q: GoldenQuestion, a: AgentAnswer): EvalCase {
     expected,
     got,
     failure,
+    chart: { expected: q.chart, got: a.chart?.kind ?? "none", passed: q.chart === (a.chart?.kind ?? "none") },
     answer: { status: a.status, text: a.text, policies: a.policies, citations: a.citations, unknownTerms: a.unknownTerms, value: a.value, label: a.label, ids: a.ids?.slice(0, 10) },
   };
 }
@@ -136,6 +141,7 @@ export function summarise(cases: EvalCase[], ontology: Ontology, engine: AgentAn
     passed,
     total: cases.length,
     groundedRate: cases.filter((c) => c.grounded).length / cases.length,
+    chartPassed: cases.filter((c) => c.chart?.passed).length,
     byCategory: cats.map((category) => ({ category, passed: cases.filter((c) => c.category === category && c.passed).length, total: cases.filter((c) => c.category === category).length })),
     cases,
     ranAt: new Date().toISOString(),

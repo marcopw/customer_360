@@ -7,7 +7,7 @@ import type { UnverifiedAnswer } from "@/lib/agent/llm/unverified";
 import type { AgentAnswer, EngineId } from "@/lib/agent/types";
 import { requirementIssueUrl } from "@/lib/site";
 import { eur, num, pct } from "@/lib/money";
-import { SimpleBars } from "./charts";
+import { canRender, ChartOrTable } from "./answer-chart";
 import { useApp } from "./providers";
 import { Badge, Table } from "./ui";
 
@@ -290,6 +290,25 @@ function AbstainActions({ a, question, ontologyLabel, unverified }: { a: AgentAn
 function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer; ontologyLabel: string; question: string; unverified?: () => Promise<UnverifiedAnswer> }) {
   const [open, setOpen] = useState(false);
   const v = fmtValue(a);
+  const tableNode =
+    a.table && a.table.rows.length > 0 ? (
+      <Table
+        dense
+        className="max-h-72"
+        columns={a.table.columns}
+        rows={a.table.rows.map((r) =>
+          r.map((c, i) =>
+            i === 0 && typeof c === "string" && /^K-\d{5}$/.test(c) ? (
+              <Link key={i} href={`/customers/${c}`} className="font-mono text-[12px] text-brand hover:underline">
+                {c}
+              </Link>
+            ) : (
+              (c ?? "–")
+            ),
+          ),
+        )}
+      />
+    ) : null;
   return (
     <div className={`rounded-2xl rounded-tl-md border px-4 py-3 ${a.status === "refused" ? "border-warn/40 bg-warn/5" : a.status === "abstained" ? "border-line-2 bg-panel-2/50" : "border-line bg-panel-2/40"}`}>
       <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
@@ -318,34 +337,10 @@ function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer
         </p>
       )}
 
-      {a.groups && a.groups.length > 0 && (
-        <div className="mt-3">
-          <SimpleBars
-            data={a.groups.slice(0, 15).map((g) => ({ label: g.key, value: g.value }))}
-            horizontal
-            height={Math.max(140, Math.min(15, a.groups.length) * 28)}
-            name={a.label ?? "Value"}
-            fmt={a.unit === "eur" ? (x) => eur(x) : a.unit === "pct" ? (x) => pct(x, 0) : undefined}
-          />
-        </div>
-      )}
-      {a.table && a.table.rows.length > 0 && (
-        <Table
-          dense
-          className="mt-3 max-h-72"
-          columns={a.table.columns}
-          rows={a.table.rows.map((r) =>
-            r.map((c, i) =>
-              i === 0 && typeof c === "string" && /^K-\d{5}$/.test(c) ? (
-                <Link key={i} href={`/customers/${c}`} className="font-mono text-[12px] text-brand hover:underline">
-                  {c}
-                </Link>
-              ) : (
-                (c ?? "–")
-              ),
-            ),
-          )}
-        />
+      {a.status === "answered" && canRender(a.chart) ? (
+        <ChartOrTable a={{ ...a, chart: a.chart }} table={tableNode} />
+      ) : (
+        tableNode && <div className="mt-3">{tableNode}</div>
       )}
       {a.status === "abstained" && a.unknownTerms && a.unknownTerms.length > 0 && (
         <p className="mt-2 text-[13px] text-muted">

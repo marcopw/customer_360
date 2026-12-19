@@ -88,8 +88,8 @@ describe("operators", () => {
     expect(a.status).toBe("answered");
     // Utrecht clv 0..500 → top 3: 500, 400, 300; Berlin 600..1100 → 1100, 1000, 900
     expect(a.groups).toEqual([
-      { key: "Berlin", value: 1000, diff: 300 },
-      { key: "Utrecht", value: 400, diff: -300 },
+      { key: "Berlin", value: 1000, n: 3, diff: 300 },
+      { key: "Utrecht", value: 400, n: 3, diff: -300 },
     ]);
     expect(a.comparison).toEqual({ overall: 700, highest: "Berlin", lowest: "Utrecht", gap: 600 });
     expect(a.executed).toMatch(/top 50% by Lifetime value within each group/);
