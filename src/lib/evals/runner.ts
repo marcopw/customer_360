@@ -1,5 +1,5 @@
 import { answerDeterministic } from "../agent/planner";
-import type { AgentAnswer, AgentSource } from "../agent/types";
+import { type AgentAnswer, type AgentSource, groupKeys } from "../agent/types";
 import type { Ontology, Role } from "../ontology/types";
 import type { Category, GoldenQuestion, PlanExpect } from "./golden";
 
@@ -9,6 +9,8 @@ function planField(a: AgentAnswer, k: keyof PlanExpect, expectFilter?: unknown):
   if (!p) return undefined;
   if (k === "rankLimit") return p.rank?.limit;
   if (k === "period") return p.period?.label;
+  if (k === "groupBy") return groupKeys(p).join(",") || undefined;
+  if (k === "only") return p.only?.join(",");
   if (k === "filter") return (p.filters ?? []).map((f) => `${f.property} ${f.op} ${f.value}`).find((x) => x === expectFilter) ?? (p.filters ?? []).map((f) => `${f.property} ${f.op} ${f.value}`).join(", ");
   return p[k];
 }
@@ -78,7 +80,13 @@ export function scoreCase(q: GoldenQuestion, a: AgentAnswer): EvalCase {
     case "groups": {
       expected = `${Object.keys(e.groups).length} groups`;
       const m = new Map((a.groups ?? []).map((g) => [g.key, g.value]));
-      passed = a.status === "answered" && Object.entries(e.groups).every(([k, v]) => m.has(k) && close(m.get(k)!, v));
+      passed = a.status === "answered" && Object.entries(e.groups).every(([k, v]) => m.has(k) && close(m.get(k)!, v)) && (!e.exact || m.size === Object.keys(e.groups).length);
+      break;
+    }
+    case "change": {
+      expected = `${e.current} against ${e.previous}`;
+      const c = a.periodChange;
+      passed = a.status === "answered" && !!c && close(c.current, e.current) && close(c.previous, e.previous) && close(c.change, e.current - e.previous);
       break;
     }
     case "per_group": {

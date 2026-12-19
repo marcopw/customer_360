@@ -5,20 +5,28 @@ export interface Plan {
   metric?: string;
   segments: string[];
   filters: Condition[];
-  groupBy?: string;
+  /** One groupable property, or an ordered pair of them (two-way breakdown; group intent only). */
+  groupBy?: string | string[];
+  /** Named comparison: keep only these values of the (single) grouping, in this order ("compare champions and lapsed"). */
+  only?: string[];
   rank?: { property: string; order: "asc" | "desc"; limit: number; ranking?: string };
   entity?: string;
   fields: string[];
   /** Operator: keep only the top (or bottom) percent of customers by a numeric property, overall or within each group. */
   share?: { property: string; order: "asc" | "desc"; percent?: number; count?: number; perGroup: boolean };
   /** Operator: compare groups with each other and the overall value (spread), or a filtered value with the value for all customers (share_of_total). */
-  compare?: "spread" | "share_of_total";
+  compare?: "spread" | "share_of_total" | "period_change";
   /** Operator: the fewest customers whose combined measure reaches a percent of the total (a Pareto question). */
   pareto?: { property: string; percent: number };
   /** Order date window (inclusive, YYYY-MM-DD) from the calendar module, for order-grain metrics only. */
   period?: { from: string; to: string; label: string };
   purpose: "analysis" | "activation";
 }
+
+/** The grouping properties of a plan, as a list (empty when it has none). */
+export const groupKeys = (p: Pick<Plan, "groupBy">): string[] => (p.groupBy === undefined ? [] : Array.isArray(p.groupBy) ? p.groupBy : [p.groupBy]);
+/** Separator between the two keys of a two-way group ("Noord-Holland · Netherlands"). */
+export const KEY_SEP = " · ";
 
 export type EngineId = "deterministic" | "claude" | "mistral";
 
@@ -35,11 +43,15 @@ export interface AgentAnswer {
   label?: string;
   ids?: string[];
   /** One entry per group: key, value, customers in the group (n) and a display label when it differs from the key. */
-  groups?: { key: string; value: number; diff?: number; n?: number; label?: string }[];
+  groups?: { key: string; value: number; diff?: number; n?: number; label?: string; /** Both keys of a two-way group. */ keys?: string[] }[];
   /** Groups hidden by the minimum group size policy. */
   hiddenGroups?: number;
   /** Overall value and the gap between highest and lowest group (compare operator). */
   comparison?: { overall: number; highest: string; lowest: string; gap: number };
+  /** Named comparison of exactly two groups: both values and the first minus the second. */
+  pair?: { first: string; second: string; firstValue: number; secondValue: number; difference: number };
+  /** The metric in the plan's period and in the period before it (period_change). Percent is null when the baseline is 0. */
+  periodChange?: { current: number; previous: number; change: number; percent: number | null; window: { from: string; to: string; label: string }; previousWindow: { from: string; to: string; label: string } };
   /** Value of the selection against the value for all customers (share_of_total). */
   shareOfTotal?: { value: number; total: number; share: number };
   /** Result of a Pareto question. */
@@ -93,6 +105,8 @@ export type SuppressReason =
   | "no_variation"
   | "not_additive"
   | "kind_rule_failed"
+  | "two_groupings"
+  | "period_comparison"
   | "no_chart_kind";
 
 /**

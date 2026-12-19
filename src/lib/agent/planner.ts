@@ -8,7 +8,7 @@
  */
 import type { ElementRef, Ontology, Role } from "../ontology/types";
 import { execute } from "./executor";
-import { type AgentAnswer, type AgentSource, type Plan, sourceCtx, type TraceStep } from "./types";
+import { type AgentAnswer, type AgentSource, groupKeys, type Plan, sourceCtx, type TraceStep } from "./types";
 import { findPeriod, periodWindows, type Period } from "./calendar";
 import { type Link, type LinkRef, unrepresentedLinks } from "./coverage";
 import { ORDER_INTENTS, metricGrain, propertyGrain } from "./validate";
@@ -33,6 +33,8 @@ const LIST_WORDS = new Set(["list", "show", "who", "give"]);
 const GROUP_WORDS = new Set(["by", "per", "each", "across", "between"]);
 const QUESTION_GROUP_WORDS = new Set(["which", "what"]);
 const COMPARE_WORDS = new Set(["difference", "differences", "differ", "gap", "spread", "versus", "vs"]);
+/** Words that ask how a measure moved from one period to the one before. */
+const CHANGE_WORDS = new Set(["change", "changed", "changes", "grow", "grew", "growth", "increase", "increased", "decrease", "decreased", "drop", "dropped", "rise", "rose", "fall", "fell"]);
 const PERCENT_RE = /^(\d+(?:\.\d+)?)%$/;
 const QUALITY_WORDS = new Set(["best", "top"]);
 const AVG_WORDS = new Set(["average", "avg", "mean"]);
@@ -127,7 +129,14 @@ export interface PlannerResult {
 export function planQuestion(question: string, o: Ontology): PlannerResult {
   const tokens = tokenize(question);
   const lex = buildLexicon(o);
-  const { links, covered } = linkTokens(tokens, lex);
+  // an agreed period ("last month") wins over a concept inside it ("month"), but not over a longer
+  // ontology phrase that contains it (a synonym such as "shopped with us in the last year")
+  let { links, covered } = linkTokens(tokens, lex);
+  const early = findPeriod(tokens);
+  if (early && !("unknown" in early)) {
+    const inside = (l: Link) => l.start < early.end && l.end > early.start && !(l.start <= early.start && l.end >= early.end && l.end - l.start > early.end - early.start);
+    if (links.some(inside)) ({ links, covered } = linkTokens(tokens.map((t, i) => (i >= early.start && i < early.end ? "\u0000" : t)), lex));
+  }
   const trace: TraceStep[] = [];
   trace.push({
     step: "Link terms",
@@ -159,7 +168,7 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
     }
     if (isNum(t) || t === "€") covered[i] = true;
     if (PERCENT_RE.test(t) || ((t === "percent" || t === "pct") && isNum(tokens[i - 1] ?? ""))) covered[i] = true;
-    if (COMPARE_WORDS.has(t)) covered[i] = true;
+    if (COMPARE_WORDS.has(t) || CHANGE_WORDS.has(t)) covered[i] = true;
   });
   // operator phrases: "top 10%", "bottom 5 percent"
   let sharePhrase: { percent: number; order: "asc" | "desc"; at: number } | undefined;
@@ -208,6 +217,7 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
   const wantsShareOfTotal =
     tokens.includes("proportion") || tokens.includes("percentage") || (tokens.includes("share") && tokens.includes("total")) || ((tokens.includes("vs") || tokens.includes("versus") || tokens.includes("compared")) && tokens.includes("total"));
   const wantsCompare = tokens.some((t) => COMPARE_WORDS.has(t)) || tokens.includes("compare");
+  const changeWord = tokens.find((t) => CHANGE_WORDS.has(t));
 
   const unknown = tokens.filter((t, i) => !covered[i] && !STRUCTURAL.has(t));
   if (unknown.length) {
@@ -252,13 +262,23 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
 
   // group by: "by region", "in each segment", "which city"
   let groupBy: string | undefined;
+  /** A second grouping: "by region and country". */
+  let groupBy2: string | undefined;
+  let lastGroupEnd = -1;
   for (const l of entity ? [] : links) {
     const ref = l.ref;
     if (ref.kind !== "property") continue;
     const prev = tokens[l.start - 1];
     const prop = o.properties.find((p) => p.id === ref.id);
     if (!prop?.groupable) continue;
-    if (prev && (GROUP_WORDS.has(prev) || QUESTION_GROUP_WORDS.has(prev))) {
+    if (prev && (GROUP_WORDS.has(prev) || QUESTION_GROUP_WORDS.has(prev) || (prev === "and" && groupBy && lastGroupEnd === l.start - 1))) {
+      if (!groupBy) groupBy = prop.id;
+      else if (prev === "and" && !groupBy2 && prop.id !== groupBy) groupBy2 = prop.id;
+      else groupBy = prop.id;
+      lastGroupEnd = l.end;
+      consumed.add(l.start);
+    } else if (l.text === "monthly" && !groupBy) {
+      // "monthly revenue this year" is a series by month
       groupBy = prop.id;
       consumed.add(l.start);
     }
@@ -362,13 +382,17 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
     }
   } else if (groupBy && plan.rank) {
     // "best customers in each region": rank within every group
+    if (groupBy2) return abstainWith(`Ranking customers within groups works on one grouping, not on ${propOf(groupBy).label.toLowerCase()} and ${propOf(groupBy2).label.toLowerCase()} together.`, [propOf(groupBy2).label.toLowerCase()]);
     plan.groupBy = groupBy;
     plan.intent = "top_per_group";
     if (!n) plan.rank.limit = 3;
     if (plan.metric) return abstainWith(`"${o.metrics.find((x) => x.id === plan.metric)?.label}" is a metric, but this question ranks individual customers within groups. Ask for one or the other.`);
   } else if (groupBy) {
-    plan.groupBy = groupBy;
+    plan.groupBy = groupBy2 ? [groupBy, groupBy2] : groupBy;
     plan.intent = rankWord && QUESTION_GROUP_WORDS.has(tokens[0]) ? "top_group" : "group";
+    // a winner over pairs ("which region and country has the most revenue") is not supported: say so
+    if (plan.intent === "top_group" && groupBy2)
+      return abstainWith(`Picking the top ${propOf(groupBy).label.toLowerCase()} and ${propOf(groupBy2).label.toLowerCase()} together is not supported; ask for the breakdown by both, or for the top ${propOf(groupBy).label.toLowerCase()}.`, [propOf(groupBy2).label.toLowerCase()]);
     const measured = !!plan.metric || plan.fields.some((f) => propOf(f).datatype === "number");
     // "most customers" is a count, but "best" is a judgement: it needs a measure the ontology defines
     if (!measured && rankWord && QUALITY_WORDS.has(rankWord))
@@ -411,11 +435,30 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
       : { property: measure, order: countPhrase!.order, count: countPhrase!.count, perGroup: !!plan.groupBy };
     if (plan.rank && plan.intent !== "top_per_group") plan.rank = undefined;
   }
+  // named comparison: "compare champions and lapsed customers on average lifetime value"
+  let named = false;
+  if (wantsCompare && plan.intent === "aggregate" && !plan.share && plan.purpose === "analysis") {
+    const segConds = plan.segments.map((s) => o.segments.find((x) => x.id === s)!.conditions);
+    const fromSegments = segConds.every((c) => c.length === 1 && c[0].op === "=") ? segConds.map((c) => ({ property: c[0].property, value: String(c[0].value) })) : null;
+    const fromValues = plan.filters.filter((f) => f.op === "=").map((f) => ({ property: f.property, value: String(f.value) }));
+    const candidates = [...(fromSegments ?? []), ...fromValues];
+    const props = new Set(candidates.map((c) => c.property));
+    const pick = props.size === 1 && candidates.length >= 2 ? [...props][0] : undefined;
+    const gp = pick ? propOf(pick) : undefined;
+    if (gp?.groupable && fromSegments && fromSegments.length + fromValues.length === candidates.length) {
+      plan.intent = "group";
+      plan.groupBy = gp.id;
+      plan.only = [...new Set(candidates.map((c) => c.value))];
+      plan.segments = [];
+      plan.filters = plan.filters.filter((f) => !(f.property === gp.id && f.op === "="));
+      named = true;
+    }
+  }
   if (wantsShareOfTotal && plan.intent === "aggregate") {
     const m = o.metrics.find((x) => x.id === plan.metric);
     if (m && m.calc.kind !== "sum" && m.calc.kind !== "count") return abstainWith(`"${m.label}" is an average or a ratio, so a share of its total has no meaning.`, ["share"]);
     plan.compare = "share_of_total";
-  } else if (wantsCompare) {
+  } else if (wantsCompare && !named) {
     if (plan.intent !== "group" && plan.intent !== "top_group") return abstainWith("A comparison needs groups to compare, such as \"in each region\".", ["difference"]);
     plan.intent = "group";
     plan.compare = "spread";
@@ -427,6 +470,12 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
   function finish(): PlannerResult {
     const grain = applyGrain();
     if (grain) return grain;
+    // "how did revenue change last month": the same measure in that period and the one before
+    if (changeWord) {
+      if (!plan.period) return abstainWith(`"${changeWord}" compares a period with the one before it, and this question names no agreed period (for example "last month" or "this year").`, [changeWord]);
+      if (plan.intent !== "aggregate" || plan.compare) return abstainWith(`"${changeWord}" compares one number across two periods, which can't be combined with a ${plan.compare ? "second comparison" : plan.intent}.`, [changeWord]);
+      plan.compare = "period_change";
+    }
     // "who is our most valuable customer": a singular head and no number means one row
     const heads = links.filter((l) => (l.ref.kind === "class" && l.ref.id === "customer") || l.ref.kind === "ranking");
     const singular = heads.length > 0 && heads.every((l) => isSingular(tokens[l.end - 1]));
@@ -492,7 +541,10 @@ export function describePlan(p: Plan, o: Ontology): string {
   if (p.metric) parts.push(`metric=${name("metric", p.metric)}`);
   if (p.segments.length) parts.push(`segments=${p.segments.map((s) => name("segment", s)).join("+")}`);
   if (p.filters.length) parts.push(`filters=${p.filters.map((f) => `${name("property", f.property)} ${f.op} ${f.value}`).join(", ")}`);
-  if (p.groupBy) parts.push(`groupBy=${name("property", p.groupBy)}`);
+  if (groupKeys(p).length) parts.push(`groupBy=${groupKeys(p).map((g) => name("property", g)).join(" + ")}`);
+  if (p.only?.length) parts.push(`only=${p.only.join(", ")}`);
+  if (p.compare) parts.push(`compare=${p.compare}`);
+  if (p.period) parts.push(`period=${p.period.label}`);
   if (p.rank) parts.push(`rank=${name("property", p.rank.property)} ${p.rank.order} limit ${p.rank.limit}`);
   if (p.entity) parts.push(`entity=${p.entity}`);
   if (p.fields.length) parts.push(`fields=${p.fields.map((f) => name("property", f)).join(", ")}`);

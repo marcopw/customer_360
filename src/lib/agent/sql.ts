@@ -66,6 +66,9 @@ export function metricSql(m: OntMetric, o: Ontology): string {
       return `coalesce(sum(${col(m.calc.property)}), 0)`;
     case "avg":
       return `avg(${col(m.calc.property)})`;
+    case "median":
+      // DuckDB's median on numbers interpolates: the mean of the two middle values for an even count
+      return `median(${col(m.calc.property)})`;
     case "ratio":
       return `sum(${col(m.calc.numerator)}) / nullif(sum(${col(m.calc.denominator)}), 0)`;
   }
@@ -78,6 +81,8 @@ export interface OrderQueryOptions {
   groupBy: OntProperty[];
   /** Apply the plan's period. */
   period: boolean;
+  /** A different date window than the plan's period (the baseline of a period change). */
+  window?: { from: string; to: string };
 }
 
 /**
@@ -92,7 +97,8 @@ export function compileOrderQuery(plan: Plan, o: Ontology, role: Role, opts: Ord
   const params = new Params();
   const where: string[] = [];
   if (!opts.conditions.some(({ p }) => p.id === "order_status")) where.push("f.status <> 'cancelled'");
-  if (opts.period && plan.period) where.push(`f.order_date BETWEEN CAST(${params.add(plan.period.from)} AS DATE) AND CAST(${params.add(plan.period.to)} AS DATE)`);
+  const win = opts.window ?? (opts.period ? plan.period : undefined);
+  if (win) where.push(`f.order_date BETWEEN CAST(${params.add(win.from)} AS DATE) AND CAST(${params.add(win.to)} AS DATE)`);
   for (const { p, c } of opts.conditions) where.push(conditionSql(p, c, params));
   const keys = opts.groupBy.map((g, i) => `coalesce(CAST(${columnOf(g)} AS VARCHAR), 'Unknown') AS g${i}`);
   const select = [...keys, `${metricSql(m, o)} AS value`, "count(DISTINCT f.profile_id) AS n", "count(*) AS orders"];

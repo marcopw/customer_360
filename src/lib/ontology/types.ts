@@ -17,7 +17,7 @@ export const BINDINGS = [
  * Columns of the order facts mart (one row per order). A property bound to one of these is on
  * the order grain: only order metrics can use it, and the plan runs over orders, not customers.
  */
-export const ORDER_BINDINGS = ["order.channel", "order.storeName", "order.category", "order.status", "order.orderDate", "order.netEur", "order.isFulfilled", "order.isReturned", "order.isPlaced"] as const;
+export const ORDER_BINDINGS = ["order.channel", "order.storeName", "order.category", "order.status", "order.orderDate", "order.orderMonth", "order.netEur", "order.isFulfilled", "order.isReturned", "order.isPlaced"] as const;
 export type Binding = (typeof BINDINGS)[number] | (typeof ORDER_BINDINGS)[number];
 export const ALL_BINDINGS: readonly string[] = [...BINDINGS, ...ORDER_BINDINGS];
 /** The grain a binding is read on. */
@@ -69,6 +69,8 @@ export type MetricCalc =
   | { kind: "count"; grain?: "order" }
   | { kind: "sum"; property: string }
   | { kind: "avg"; property: string }
+  /** Middle value after sorting (mean of the two middle values for an even count). Not additive. */
+  | { kind: "median"; property: string }
   | { kind: "ratio"; numerator: string; denominator: string };
 
 export interface OntMetric {

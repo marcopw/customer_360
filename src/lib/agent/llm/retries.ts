@@ -12,7 +12,7 @@
  *    wrong intent is fine; leaving out the comparison, the operator or a filter is answering a
  *    different question, which the agent refuses, as the coverage check does for one plan.
  */
-import type { AgentAnswer, Plan } from "../types";
+import { type AgentAnswer, groupKeys, type Plan } from "../types";
 
 export interface PlanRun {
   plan: Plan;
@@ -28,7 +28,10 @@ export function planParts(p: Plan, known: (id: string) => boolean = () => true):
   // an id the ontology doesn't have was never a real part, so replacing it is a fix, not a drop
   for (const s of p.segments ?? []) if (known(s)) parts.set(`segment:${s}`, `the segment ${s}`);
   for (const f of p.filters ?? []) if (known(f.property)) parts.set(`filter:${f.property}`, `the filter on ${f.property}`);
-  if (p.groupBy) parts.set("groupBy", `the grouping by ${p.groupBy}`);
+  // each grouping is its own part: a retry that drops the second grouping of a two-way breakdown drops a part
+  for (const g of groupKeys(p)) if (known(g)) parts.set(`groupBy:${g}`, `the grouping by ${g}`);
+  if (p.only?.length) parts.set("only", `the named groups ${p.only.join(", ")}`);
+  if (p.period) parts.set("period", `the period ${p.period.label}`);
   if (p.share) parts.set("share", "the top/bottom operator");
   if (p.compare) parts.set("compare", "the comparison");
   if (p.pareto) parts.set("pareto", "the Pareto operator");
