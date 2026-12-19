@@ -10,13 +10,13 @@ const req = (origin = "http://localhost:3000") => new Request("http://localhost:
 afterEach(() => vi.useRealTimers());
 
 describe("bot check", () => {
-  it("accepts a signed challenge after a human pause", () => {
+  it("accepts a signed challenge after a human pause", async () => {
     vi.useFakeTimers();
     const c = issueChallenge();
     vi.advanceTimersByTime(LIMITS.minHumanMs + 10);
     expect(verifyRequest(req(), { challenge: c })).toBeNull();
   });
-  it("rejects instant, forged, cross-origin and honeypot requests", () => {
+  it("rejects instant, forged, cross-origin and honeypot requests", async () => {
     vi.useFakeTimers();
     const c = issueChallenge();
     expect(verifyRequest(req(), { challenge: c })).toMatch(/faster/);
@@ -28,7 +28,7 @@ describe("bot check", () => {
 });
 
 describe("global daily budget", () => {
-  it("stops at the limit without knowing who asked", () => {
+  it("stops at the limit without knowing who asked", async () => {
     const slots = [];
     for (let i = 0; i < LIMITS.concurrent; i++) {
       const s = reserve();
@@ -51,9 +51,9 @@ describe("provider-neutral agent loop", () => {
     keyEnv: "NONE",
     available: () => true,
     async loop({ runTool }) {
-      const bad = runTool({ intent: "rank", rank: { property: "lifetime_value", order: "desc", limit: 500 } });
+      const bad = await runTool({ intent: "rank", rank: { property: "lifetime_value", order: "desc", limit: 500 } });
       expect(bad).toMatch(/Invalid plan/);
-      runTool({ intent: "rank", rank: { property: "lifetime_value", order: "desc", limit: 25 } });
+      await runTool({ intent: "rank", rank: { property: "lifetime_value", order: "desc", limit: 25 } });
       return { text: "Here are the top customers.", turns: 2, usage: { input: 100, output: 20 } };
     },
   };

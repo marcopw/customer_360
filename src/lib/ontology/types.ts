@@ -13,7 +13,15 @@ export const BINDINGS = [
   "churnRisk", "churnBand", "recencyDays", "topCategory", "categories", "emailConsent", "loyaltyTier", "tickets",
   "avgCsat", "emailSent", "emailOpens", "records", "householdSize", "sessions30d", "age",
 ] as const;
-export type Binding = (typeof BINDINGS)[number];
+/**
+ * Columns of the order facts mart (one row per order). A property bound to one of these is on
+ * the order grain: only order metrics can use it, and the plan runs over orders, not customers.
+ */
+export const ORDER_BINDINGS = ["order.channel", "order.storeName", "order.category", "order.status", "order.orderDate", "order.netEur", "order.isFulfilled", "order.isReturned", "order.isPlaced"] as const;
+export type Binding = (typeof BINDINGS)[number] | (typeof ORDER_BINDINGS)[number];
+export const ALL_BINDINGS: readonly string[] = [...BINDINGS, ...ORDER_BINDINGS];
+/** The grain a binding is read on. */
+export const bindingGrain = (b: string): "customer" | "order" => (b.startsWith("order.") ? "order" : "customer");
 /**
  * A concept the business has defined but the warehouse does not deliver yet. It can be
  * linked from questions, but the agent abstains and says the data is planned.
@@ -36,7 +44,7 @@ export interface OntProperty {
   synonyms: string[];
   description: string;
   binding: Binding | typeof PLANNED;
-  datatype: "string" | "number" | "boolean" | "enum" | "list";
+  datatype: "string" | "number" | "boolean" | "enum" | "list" | "date";
   pii: PiiClass;
   filterable: boolean;
   groupable: boolean;
@@ -57,7 +65,8 @@ export interface OntRelation {
 }
 
 export type MetricCalc =
-  | { kind: "count" }
+  /** Counts customers, or orders when grain is "order" (non-cancelled unless the plan filters on order status). */
+  | { kind: "count"; grain?: "order" }
   | { kind: "sum"; property: string }
   | { kind: "avg"; property: string }
   | { kind: "ratio"; numerator: string; denominator: string };
@@ -69,6 +78,11 @@ export interface OntMetric {
   description: string;
   calc: MetricCalc;
   unit: "eur" | "count" | "pct" | "score" | "number";
+  /**
+   * The same measure on the order grain, used when a question names a period, channel, store,
+   * order category or order status ("revenue last month" is order revenue in that window).
+   */
+  orderGrain?: { metric: string; status?: "fulfilled" | "returned" };
 }
 
 export interface Condition {

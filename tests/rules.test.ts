@@ -15,20 +15,20 @@ const run = (rules = defaultRules(l.threshold, ids), manual: ManualOps = NO_MANU
 };
 
 describe("configurable match rules", () => {
-  it("reproduces the pipeline's clustering with the default rules", () => {
+  it("reproduces the pipeline's clustering with the default rules", async () => {
     const { res, m } = run();
     expect(res.clusterCount).toBe(l.metrics.clusters);
     expect(m.f1).toBeCloseTo(l.metrics.f1, 6);
   });
 
-  it("hard email and phone rules link more records and cost precision", () => {
+  it("hard email and phone rules link more records and cost precision", async () => {
     const base = run().m;
     const hard = run({ ...defaultRules(l.threshold, ids), hardEmail: true, hardPhone: true }).m;
     expect(hard.clusters).toBeLessThanOrEqual(base.clusters);
     expect(hard.recall).toBeGreaterThanOrEqual(base.recall);
   });
 
-  it("splitting records out of a profile keeps the two groups apart, but each group stays together", () => {
+  it("splitting records out of a profile keeps the two groups apart, but each group stays together", async () => {
     const { res } = run();
     const sizes = new Map<number, number[]>();
     res.clusterOf.forEach((c, i) => sizes.set(c, [...(sizes.get(c) ?? []), i]));
@@ -40,7 +40,7 @@ describe("configurable match rules", () => {
     expect(after.clusterCount).toBeGreaterThan(res.clusterCount);
   });
 
-  it("a manual merge joins two profiles even past the guardrails", () => {
+  it("a manual merge joins two profiles even past the guardrails", async () => {
     const { res } = run();
     const a = 0;
     const b = res.clusterOf.findIndex((c) => c !== res.clusterOf[a]);

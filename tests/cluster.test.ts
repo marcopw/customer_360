@@ -12,7 +12,7 @@ describe("clustering and metrics", () => {
     { a: 1, b: 2, w: 14 },
   ];
 
-  it("merges above threshold and blocks household fusion with guardrails", () => {
+  it("merges above threshold and blocks household fusion with guardrails", async () => {
     const on = clusterPairs(3, pairs, 12, guards);
     expect(on.clusterCount).toBe(2);
     expect(on.mergesBlocked).toBe(1);
@@ -20,7 +20,7 @@ describe("clustering and metrics", () => {
     expect(off.clusterCount).toBe(1);
   });
 
-  it("scores pairwise precision and recall against the answer key", () => {
+  it("scores pairwise precision and recall against the answer key", async () => {
     const truth = ["p1", "p1", "p2"];
     const on = clusterPairs(3, pairs, 12, guards);
     const m = evaluateClusters(on.clusterOf, truth, 12);
@@ -32,7 +32,7 @@ describe("clustering and metrics", () => {
     expect(m2.overMerged).toBe(1);
   });
 
-  it("converts bits to probability", () => {
+  it("converts bits to probability", async () => {
     expect(weightToProb(0)).toBe(0.5);
     expect(weightToProb(10)).toBeGreaterThan(0.999);
   });

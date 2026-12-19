@@ -4,6 +4,7 @@
  * ontology version. An ontology that encodes a different definition therefore fails.
  */
 import type { ChartKind } from "../agent/types";
+import type { OrderFact } from "../profile/order-facts";
 import type { ProfileLite } from "../profile/types";
 
 export type Category = "Metrics" | "Segments and synonyms" | "Filters and breakdowns" | "Relationships" | "Ranking" | "Customer lookup" | "Governance" | "Knowing what it doesn't know";
@@ -25,6 +26,10 @@ export interface PlanExpect {
   groupBy?: string;
   /** rank.limit */
   rankLimit?: number;
+  /** period.label */
+  period?: string;
+  /** One filter the plan must contain, as "property op value". */
+  filter?: string;
 }
 
 export interface GoldenQuestion {
@@ -50,13 +55,15 @@ export const CHART_EXPECT: Record<string, ChartKind> = {
   Q50: "concentration_curve", // Pareto
   Q51: "part_of_whole", // share of total revenue
   Q52: "ordered_bars", // churn risk by loyalty tier, in tier order
+  C2: "ranked_bars", // revenue by channel: three channels
+  C5: "ranked_bars", // store with the most revenue: winner highlighted, Online last and muted
 };
 
 const count = (ps: ProfileLite[], f: (p: ProfileLite) => boolean) => ps.filter(f).length;
-const sum = (ps: ProfileLite[], f: (p: ProfileLite) => number) => ps.reduce((s, p) => s + f(p), 0);
+const sum = <T,>(ps: T[], f: (p: T) => number) => ps.reduce((s, p) => s + f(p), 0);
 const r4 = (x: number) => Math.round(x * 10000) / 10000;
 
-export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
+export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = []): GoldenQuestion[] {
   const active = (p: ProfileLite) => p.orders > 0 && p.recencyDays !== null && p.recencyDays <= 365;
   const bySeg = (s: string) => (p: ProfileLite) => p.segment === s;
   const groupSum = (key: (p: ProfileLite) => string | null, val: (p: ProfileLite) => number) => {
@@ -110,6 +117,21 @@ export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
 
   /** A question with an id from the requirements brief (A1, C3 ...) instead of a number. */
   const a = (qid: string, category: Category, question: string, expect: Expectation, why: string, plan?: GoldenQuestion["plan"]): GoldenQuestion => ({ id: qid, question, category, why, expect, chart: CHART_EXPECT[qid] ?? "none", ...(plan ? { plan } : {}) });
+  // orders that count: everything except cancelled orders (their net revenue is 0 anyway)
+  const placed = orders.filter((o) => o.status !== "cancelled");
+  const orderGroups = (key: (o: OrderFact) => string) => {
+    const value: Record<string, number> = {};
+    const buyers: Record<string, Set<string>> = {};
+    for (const o of placed) {
+      const k = key(o);
+      value[k] = (value[k] ?? 0) + o.netEur;
+      (buyers[k] ??= new Set()).add(o.profileId);
+    }
+    // groups with fewer than 5 distinct customers are hidden for analysts
+    return Object.fromEntries(Object.entries(value).filter(([k]) => buyers[k].size >= 5).map(([k, v]) => [k, r4(v)]));
+  };
+  const byStore = orderGroups((o) => o.storeName);
+  const topStore = Object.entries(byStore).filter(([k]) => k !== "Online").sort((x, y) => y[1] - x[1])[0]?.[0] ?? "";
   const amsterdamTop1 = [...ps].filter((p) => p.city === "Amsterdam").sort((x, y) => y.clv - x.clv || x.id.localeCompare(y.id)).slice(0, 1).map((p) => p.id);
 
   return [
@@ -173,6 +195,12 @@ export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
     a("A2", "Metrics", "How many fulfilled orders do we have?", { type: "number", value: sum(ps, (p) => p.fulfilledOrders) }, "The sum of fulfilled orders across customers, not the number of customers with one.", { intent: "aggregate", metric: "fulfilled_orders" }),
     a("B1", "Metrics", "What is the return rate?", { type: "number", value: r4(sum(ps, (p) => p.returns) / sum(ps, (p) => p.orders)) }, "Returned orders divided by non-cancelled orders; cancelled orders are on neither side.", { intent: "aggregate", metric: "return_rate" }),
     a("B2", "Metrics", "How many orders were returned?", { type: "number", value: sum(ps, (p) => p.returns) }, "Orders with status returned.", { intent: "aggregate", metric: "returned_orders" }),
+    // order grain: reference values come straight from the order facts, with the brief's windows written out
+    a("C1", "Metrics", "What is total revenue last month?", { type: "number", value: r4(sum(placed.filter((o) => o.orderDate.startsWith("2026-10")), (o) => o.netEur)) }, "Net fulfilled revenue of orders dated 1 to 31 October 2026, not customer lifetime revenue.", { intent: "aggregate", metric: "order_revenue", period: "last month" }),
+    a("C2", "Filters and breakdowns", "Show revenue by channel", { type: "groups", groups: orderGroups((o) => o.channel) }, "Fulfilled net revenue of orders grouped by web, app and store.", { intent: "group", metric: "order_revenue", groupBy: "order_channel" }),
+    a("C3", "Metrics", "What is revenue from tents?", { type: "number", value: r4(sum(placed.filter((o) => o.category === "tents"), (o) => o.netEur)) }, "Revenue of tent orders, not the lifetime revenue of customers who once bought a tent.", { intent: "aggregate", metric: "order_revenue", filter: "order_category = tents" }),
+    a("C5", "Ranking", "Which store has the most revenue?", { type: "label", value: topStore }, "The store with the most fulfilled net revenue. Web and app orders have no store, so they never win.", { intent: "top_group", metric: "order_revenue", groupBy: "order_store" }),
+    a("C8", "Knowing what it doesn't know", "How many lapsed customers last month?", { type: "abstain" }, "Lifecycle segment is a current attribute, not a monthly series, so the time words must not be dropped or applied silently."),
     a("A3", "Ranking", "Who is our most valuable customer in Amsterdam?", { type: "ids", ids: amsterdamTop1, minOverlap: 1, exact: true }, "A singular question ranks one customer: the highest lifetime value in Amsterdam, not the default top 10.", { intent: "rank", rankLimit: 1 }),
     a("A4", "Knowing what it doesn't know", "Show revenue by region and country", { type: "abstain" }, "Two groupings are not supported yet, so the agent names the unused term instead of answering revenue by region only."),
     a("A5", "Metrics", "How many customers do we have?", { type: "number", value: ps.length }, "Unchanged customer count: counting customers is still a customer count.", { intent: "aggregate", metric: "customer_count" }),

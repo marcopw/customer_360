@@ -8,15 +8,20 @@ import { buildGoldenSet } from "../src/lib/evals/golden";
 import { runEvals } from "../src/lib/evals/runner";
 import { DEFAULT_ONTOLOGY, SHIPPED_VERSIONS } from "../src/lib/ontology/versions";
 import { runPipeline } from "../src/lib/pipeline";
+import { openAgentDb } from "../src/lib/warehouse/agent-layer";
+import { agentDbFor } from "../src/lib/warehouse/agent-db";
 
 const MIN_SCORE = Number(process.env.EVAL_MIN_SCORE ?? 0.9);
 
-const { lite } = runPipeline();
-const golden = buildGoldenSet(lite);
+const { lite, orderFacts } = runPipeline();
+const golden = buildGoldenSet(lite, orderFacts);
+// the agent's role views in an in-memory DuckDB, built by the same code as the warehouse file
+const agent = await openAgentDb(lite, orderFacts);
+const db = agentDbFor(agent.con);
 let failed = false;
 
 for (const o of SHIPPED_VERSIONS) {
-  const run = runEvals(golden, o, lite as unknown as DataRow[]);
+  const run = await runEvals(golden, o, lite as unknown as DataRow[], "analyst", db);
   const line = `${o.label.padEnd(34)} ${String(run.passed).padStart(2)}/${run.total}  ${(run.score * 100).toFixed(0)}%`;
   if (o.id !== DEFAULT_ONTOLOGY.id) {
     console.log(`  ${line}`);
@@ -32,4 +37,5 @@ for (const o of SHIPPED_VERSIONS) {
   if (!ok) failed = true;
 }
 
+agent.close();
 process.exit(failed ? 1 : 0);

@@ -20,20 +20,20 @@ function withReviews(): Ontology {
 }
 
 describe("ontology editing", () => {
-  it("flags planned bindings as warnings, not errors", () => {
+  it("flags planned bindings as warnings, not errors", async () => {
     const issues = validateOntology(withReviews());
     expect(issues.some((i) => i.element === "review_rating" && i.level === "warning" && /planned/.test(i.message))).toBe(true);
     expect(issues.filter((i) => i.level === "error")).toEqual([]);
   });
 
-  it("warns about a class that is not connected to Customer", () => {
+  it("warns about a class that is not connected to Customer", async () => {
     const o = withReviews();
     o.relations = o.relations.filter((r) => r.id !== "customer_writes_review");
     expect(validateOntology(o).some((i) => i.element === "product_review" && /not connected/.test(i.message))).toBe(true);
   });
 
-  it("makes the agent abstain on planned data instead of guessing", () => {
-    const a = answerDeterministic("What is the average review rating?", withReviews(), rows, "analyst");
+  it("makes the agent abstain on planned data instead of guessing", async () => {
+    const a = await answerDeterministic("What is the average review rating?", withReviews(), rows, "analyst");
     expect(a.status).toBe("abstained");
     expect(a.text).toMatch(/planned/);
   });

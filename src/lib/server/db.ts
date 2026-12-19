@@ -2,7 +2,8 @@ import "server-only";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { DuckDBInstance, type DuckDBConnection } from "@duckdb/node-api";
-import type { DataRow } from "../agent/types";
+import type { AgentDb, DataRow } from "../agent/types";
+import { agentDb } from "../warehouse/agent-db";
 import type { Role } from "../ontology/types";
 import type { Profile, ProfileLite } from "../profile/types";
 import { checkQuery, plain, QueryRejected } from "../warehouse/guard";
@@ -60,6 +61,13 @@ export async function getLiteFromDb(): Promise<ProfileLite[]> {
   return rowsCache;
 }
 export const getRowsFromDb = async () => (await getLiteFromDb()) as unknown as DataRow[];
+
+let agentDbCache: AgentDb | null = null;
+/** The agent's door to the role views: compiled plans run here, role-checked, read-only. */
+export function getAgentDb(): AgentDb {
+  if (!agentDbCache) agentDbCache = agentDb(withConnection);
+  return agentDbCache;
+}
 
 export async function getProfileFromDb(id: string): Promise<Profile | undefined> {
   return withConnection(async (c) => {
