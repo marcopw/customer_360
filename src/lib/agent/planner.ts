@@ -8,7 +8,7 @@
  */
 import type { ElementRef, Ontology, Role } from "../ontology/types";
 import { execute } from "./executor";
-import type { AgentAnswer, AgentDb, DataRow, Plan, TraceStep } from "./types";
+import { type AgentAnswer, type AgentSource, type Plan, sourceCtx, type TraceStep } from "./types";
 import { findPeriod, periodWindows, type Period } from "./calendar";
 import { type Link, type LinkRef, unrepresentedLinks } from "./coverage";
 import { ORDER_INTENTS, metricGrain, propertyGrain } from "./validate";
@@ -500,7 +500,7 @@ export function describePlan(p: Plan, o: Ontology): string {
   return parts.join(" · ");
 }
 
-export async function answerDeterministic(question: string, o: Ontology, rows: DataRow[], role: Role, db?: AgentDb): Promise<AgentAnswer> {
+export async function answerDeterministic(question: string, o: Ontology, source: AgentSource, role: Role): Promise<AgentAnswer> {
   const t0 = Date.now();
   const res = planQuestion(question, o);
   const citations: ElementRef[] = res.links
@@ -520,7 +520,7 @@ export async function answerDeterministic(question: string, o: Ontology, rows: D
       latencyMs: Date.now() - t0,
     };
   }
-  const { personal: _personal, ...ans } = await execute(res.plan, { ontology: o, rows, role, engine: "deterministic", trace: res.trace, citations, db });
+  const { personal: _personal, ...ans } = await execute(res.plan, { ontology: o, ...sourceCtx(source), role, engine: "deterministic", trace: res.trace, citations });
   void _personal;
   return { ...ans, latencyMs: Date.now() - t0 };
 }

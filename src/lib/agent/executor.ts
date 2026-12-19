@@ -11,7 +11,8 @@ import { relationPath } from "../ontology/utils";
 import type { AgentAnswer, AgentDb, DataRow, Plan, TraceStep } from "./types";
 import { describeWindow } from "./calendar";
 import { ONLINE } from "../profile/order-facts";
-import { compileOrderQuery } from "./sql";
+import { compileCustomerQuery, compileOrderQuery, type CustomerQuery, type CustomerScope } from "./sql";
+import { toCamel } from "../warehouse/layers";
 import { decideChart, describeChart, SUPPRESS_WORDS } from "./chart-spec";
 import { explainPlan, metricGrain, PLAN_CONTRACT, shareWords, type Slot, uncoveredSlots, validatePlan } from "./validate";
 
@@ -55,36 +56,43 @@ const valueLabel = (prop: OntProperty, v: unknown): string => {
   return String(v);
 };
 
-function test(row: DataRow, prop: OntProperty, c: Condition): boolean {
-  const v = row[prop.binding];
-  if (c.op === "contains") return Array.isArray(v) && v.includes(String(c.value));
-  if (v === null || v === undefined) return false;
-  switch (c.op) {
-    case "=":
-      return String(v).toLowerCase() === String(c.value).toLowerCase();
-    case "!=":
-      return String(v).toLowerCase() !== String(c.value).toLowerCase();
-    case ">":
-      return (v as number) > Number(c.value);
-    case ">=":
-      return (v as number) >= Number(c.value);
-    case "<":
-      return (v as number) < Number(c.value);
-    case "<=":
-      return (v as number) <= Number(c.value);
-  }
-}
 
 export interface ExecuteContext {
   ontology: Ontology;
-  rows: DataRow[];
+  /**
+   * Customer rows for tests and tools only: they are loaded into an in-memory agent database
+   * (the same role views as production) when no db is given. The ask route passes a db.
+   */
+  rows?: DataRow[];
   role: Role;
   engine: AgentAnswer["engine"];
   trace?: TraceStep[];
   citations?: ElementRef[];
-  /** The role views in DuckDB. Order-grain plans run here as compiled SQL. */
+  /** The role views in DuckDB. Every plan runs here as compiled SQL. */
   db?: AgentDb;
 }
+
+/** Columns each role's customer view masks (see MASKED_PROFILE_COLUMNS): shown masked, never computed on. */
+const VIEW_MASKED: Record<Role, string[]> = { analyst: ["name", "email", "phone", "postcode", "age"], marketer: ["name", "email", "phone", "postcode", "age"], steward: [] };
+
+const memoryDbs = new WeakMap<DataRow[], Promise<AgentDb>>();
+/** The database a plan runs against: the given one, or an in-memory agent database built from test rows. */
+async function dbFor(ctx: ExecuteContext): Promise<AgentDb> {
+  if (ctx.db) return ctx.db;
+  const rows = ctx.rows ?? [];
+  let db = memoryDbs.get(rows);
+  if (!db) {
+    db = (async () => {
+      const { openAgentDb } = await import("../warehouse/agent-layer");
+      const { agentDbFor } = await import("../warehouse/agent-db");
+      return agentDbFor((await openAgentDb(rows, [])).con);
+    })();
+    memoryDbs.set(rows, db);
+  }
+  return db;
+}
+
+const camelRow = (r: Record<string, unknown>): DataRow => Object.fromEntries(Object.entries(r).map(([k, v]) => [toCamel(k), v])) as DataRow;
 
 /**
  * The only door to data. The whole plan is checked against the ontology contract first,
@@ -265,13 +273,15 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
   // ---------- order grain: compiled SQL over the role's order facts ----------
   if (metric && metricGrain(metric, o) === "order") return runOrderPlan();
 
-  // ---------- 3. filter ----------
-  let rows = ctx.rows;
-  if (plan.entity) {
-    rows = rows.filter((r) => r.id === plan.entity);
-    if (!rows.length) return abstain(`There is no customer with id ${plan.entity}.`, 0.6);
-    applied.add("entity");
-  }
+  // ---------- 3. scope: conditions, the top-share operator, the columns the role's view masks ----------
+  const db = await dbFor(ctx);
+  // the role's view masks some columns (names, contact details, age); they can be shown masked, never computed on
+  const hidden = VIEW_MASKED[ctx.role];
+  const computedOn = [...conditions.map(({ p }) => p), ...metricProps, ...(groupProp ? [groupProp] : []), ...(rankProp ? [rankProp] : [])];
+  for (const id of [plan.share?.property, plan.pareto?.property]) if (id && prop(id)) computedOn.push(prop(id)!);
+  const maskedUse = computedOn.find((p) => hidden.includes(p.binding));
+  if (maskedUse) return abstain(`"${maskedUse.label}" is masked in the ${ctx.role} view, so I can't filter, group, rank or compute on it for this role.`, 0.6);
+
   const seen = new Set<string>();
   const unique = conditions.filter(({ c }) => {
     const k = `${c.property}|${c.op}|${c.value}`;
@@ -279,60 +289,30 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     seen.add(k);
     return true;
   });
-  conditions.length = 0;
-  conditions.push(...unique);
-  for (const { p, c } of conditions) rows = rows.filter((r) => test(r, p, c));
-  if (plan.segments.length) applied.add("segments");
-  if (plan.filters.length) applied.add("filters");
-
-  // operator: top or bottom X% by a numeric property, overall or within each group
+  const scope: CustomerScope = { conditions: unique };
   if (plan.share) {
     const sp = referenceProp(plan.share.property);
     if (typeof sp === "string") return abstain(sp);
-    let gp: OntProperty | null = null;
+    let gp: OntProperty | undefined;
     if (plan.share.perGroup) {
       const g = referenceProp(plan.groupBy!);
       if (typeof g === "string") return abstain(g);
       gp = g;
     }
-    const { percent, count, order } = plan.share;
-    const dir = order === "asc" ? 1 : -1;
-    const buckets = new Map<string, DataRow[]>();
-    for (const r of rows) {
-      if (typeof r[sp.binding] !== "number") continue;
-      const key = gp ? String(r[gp.binding] ?? "Unknown") : "all";
-      buckets.set(key, [...(buckets.get(key) ?? []), r]);
-    }
-    const before = rows.length;
-    rows = [...buckets.values()].flatMap((rs) => {
-      // like PERCENT_RANK: keep the first ceil(n × p%) customers, ties broken by id
-      const keep = count !== undefined ? Math.min(count, rs.length) : Math.ceil((rs.length * percent!) / 100);
-      return [...rs].sort((x, y) => dir * ((x[sp.binding] as number) - (y[sp.binding] as number)) || String(x.id).localeCompare(String(y.id))).slice(0, keep);
-    });
-    applied.add("share");
-    trace.push({
-      step: "Apply operator",
-      detail: `${shareWords(plan.share)} by ${sp.label}${gp ? ` within each ${gp.label.toLowerCase()}` : ""}: ${num(before)} → ${num(rows.length)} customers`,
-    });
+    scope.share = { p: sp, order: plan.share.order, percent: plan.share.percent, count: plan.share.count, group: gp };
+    trace.push({ step: "Apply operator", detail: `${shareWords(plan.share)} by ${sp.label}${gp ? ` within each ${gp.label.toLowerCase()}` : ""}, ties broken by customer id` });
   }
-  trace.push({
-    step: "Filter",
-    detail: conditions.length ? `${conditions.map(({ p, c }) => `${p.label} ${c.op} ${c.value}`).join(" AND ")} → ${num(rows.length)} customers` : `No filters → ${num(rows.length)} customers`,
-  });
-
-  const computeMetric = (rs: DataRow[]): number => {
-    applied.add("metric");
-    if (!metric || metric.calc.kind === "count") return rs.length;
-    const num = (p: OntProperty, r: DataRow) => (typeof r[p.binding] === "number" ? (r[p.binding] as number) : null);
-    if (metric.calc.kind === "sum") return rs.reduce((s, r) => s + (num(metricProps[0], r) ?? 0), 0);
-    if (metric.calc.kind === "avg") {
-      const vals = rs.map((r) => num(metricProps[0], r)).filter((x): x is number => x !== null);
-      return vals.length ? vals.reduce((s, x) => s + x, 0) / vals.length : 0;
-    }
-    const n = rs.reduce((s, r) => s + (num(metricProps[0], r) ?? 0), 0);
-    const d = rs.reduce((s, r) => s + (num(metricProps[1], r) ?? 0), 0);
-    return d ? n / d : 0;
+  trace.push({ step: "Filter", detail: unique.length ? unique.map(({ p, c }) => `${p.label} ${c.op} ${c.value}`).join(" AND ") : "No filters" });
+  const query = async (q: CustomerQuery, s: CustomerScope = scope) => {
+    const c = compileCustomerQuery(plan, o, ctx.role, s, q);
+    trace.push({ step: "SQL", detail: `${c.sql}${Object.keys(c.params).length ? `  -- params ${JSON.stringify(c.params)}` : ""}` });
+    return (await db.query(c.sql, c.params, ctx.role)).map(camelRow);
   };
+  if (plan.entity) applied.add("entity");
+  if (plan.segments.length) applied.add("segments");
+  if (plan.filters.length) applied.add("filters");
+  if (plan.share) applied.add("share");
+
   const unit = metric?.unit;
   const scopeText = () => {
     const parts = [
@@ -341,26 +321,40 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     return parts.length ? ` (${parts.join(", ")}${consent ? ", consented" : ""})` : consent ? " (consented)" : "";
   };
   const round = (v: number) => Math.round(v * 10000) / 10000;
+  const maskNames = !!policy("mask_pii");
+  /** A personal value as this role may see it: masked by the view, else by the policy. */
+  const shown = (p: OntProperty, v: unknown): string => {
+    if (p.pii === "none") return displayValue(p, v);
+    if (hidden.includes(p.binding)) return pv(v === null || v === undefined ? "—" : String(v));
+    return pv(maskNames ? maskValue(p.binding, v) : displayValue(p, v));
+  };
+  const markMasked = () => {
+    const m = policy("mask_pii");
+    if (m && !policies.includes(m.id)) {
+      policies.push(m.id);
+      cite("policy", m.id, m.label);
+    }
+  };
 
   // ---------- 4. compute ----------
   if (plan.intent === "lookup") {
-    const r = rows[0];
-    const shown = fieldProps.length ? fieldProps : (["lifecycle_segment", "order_count", "lifetime_value", "churn_risk", "city"].map(prop).filter(Boolean) as OntProperty[]);
-    const masked = (p: OntProperty) => (p.pii === "none" ? displayValue(p, r[p.binding]) : pv(policy("mask_pii") ? maskValue(p.binding, r[p.binding]) : displayValue(p, r[p.binding])));
+    const [r] = await query({ kind: "lookup", id: plan.entity! });
+    if (!r) return abstain(`There is no customer with id ${plan.entity}.`, 0.6);
+    const shownProps = fieldProps.length ? fieldProps : (["lifecycle_segment", "order_count", "lifetime_value", "churn_risk", "city"].map(prop).filter(Boolean) as OntProperty[]);
     const nameProp = prop("full_name");
-    const who = nameProp ? masked(nameProp) : String(r.id);
-    const facts = shown.map((p) => `${p.label}: ${masked(p)}`);
+    const who = nameProp ? shown(nameProp, r[nameProp.binding]) : String(r.id);
+    const facts = shownProps.map((p) => `${p.label}: ${shown(p, r[p.binding])}`);
     if (fieldProps.length) applied.add("fields");
-    trace.push({ step: "Lookup", detail: `Read ${shown.length} attributes of ${r.id}` });
-    const single = shown.length === 1 ? shown[0] : null;
+    trace.push({ step: "Lookup", detail: `Read ${shownProps.length} attributes of ${r.id}` });
+    const single = shownProps.length === 1 ? shownProps[0] : null;
     return {
       ...base,
       status: "answered",
-      text: single ? `${single.label} of ${r.id} (${who}) is ${masked(single)}.` : `${r.id} (${who}): ${facts.join("; ")}.`,
+      text: single ? `${single.label} of ${r.id} (${who}) is ${shown(single, r[single.binding])}.` : `${r.id} (${who}): ${facts.join("; ")}.`,
       value: single && typeof r[single.binding] === "number" ? (r[single.binding] as number) : undefined,
       label: single && typeof r[single.binding] === "string" ? (r[single.binding] as string) : undefined,
       ids: [String(r.id)],
-      table: { columns: ["Attribute", "Value"], rows: shown.map((p) => [p.label, masked(p)]) },
+      table: { columns: ["Attribute", "Value"], rows: shownProps.map((p) => [p.label, shown(p, r[p.binding])]) },
       citations: [...cites.values()],
       confidence: 0.9,
     };
@@ -368,23 +362,17 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
 
   if (plan.intent === "group" || plan.intent === "top_group") {
     applied.add("groupBy");
-    const groups = new Map<string, DataRow[]>();
-    for (const r of rows) {
-      const k = r[groupProp!.binding];
-      const key = k === null || k === undefined ? "Unknown" : String(k);
-      groups.set(key, [...(groups.get(key) ?? []), r]);
-    }
-    let out = [...groups.entries()].map(([key, rs]) => ({ key, value: round(computeMetric(rs)), n: rs.length }));
+    applied.add("metric");
+    let out = (await query({ kind: "group", by: [groupProp!] })).map((r) => ({ key: String(r.g0), value: round(Number(r.value)), n: Number(r.n) }));
     const k = policy("min_group_size");
     let hiddenGroups = 0;
     if (k) {
       const min = Number(k.params?.k ?? 5);
-      const hidden = out.filter((g) => g.n < min).length;
-      hiddenGroups = hidden;
-      if (hidden) {
+      hiddenGroups = out.filter((g) => g.n < min).length;
+      if (hiddenGroups) {
         policies.push(k.id);
         cite("policy", k.id, k.label);
-        trace.push({ step: "Apply policy", detail: `${k.label}: ${hidden} group(s) under ${min} customers hidden.` });
+        trace.push({ step: "Apply policy", detail: `${k.label}: ${hiddenGroups} group(s) under ${min} customers hidden.` });
       }
       out = out.filter((g) => g.n >= min);
     }
@@ -392,7 +380,8 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     // operator: compare groups with the overall value and with each other
     let comparison: AgentAnswer["comparison"];
     if (plan.compare === "spread" && out.length >= 2) {
-      const overall = round(computeMetric(rows));
+      const [all] = await query({ kind: "aggregate" });
+      const overall = round(Number(all?.value ?? 0));
       // customers without a value for the grouping are listed, but not ranked as highest or lowest
       const known = out.filter((g) => g.key !== "Unknown");
       const ranked = known.length >= 2 ? known : out;
@@ -402,7 +391,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
       applied.add("compare");
       trace.push({ step: "Compare groups", detail: `Overall ${fmtNumber(overall, unit)}; gap between highest and lowest ${fmtNumber(comparison.gap, unit)}` });
     }
-    const label = (key: string) => (groupProp!.binding === "topCategory" ? (CATEGORIES.find((c) => c.id === key)?.label ?? key) : key);
+    const label = (key: string) => valueLabel(groupProp!, key);
     // group size and display label travel with each group, for charts and tooltips
     const withN = (g: { key: string; value: number; n: number }) => ({ key: g.key, value: g.value, n: g.n, ...(label(g.key) !== g.key ? { label: label(g.key) } : {}) });
     const hiddenField = hiddenGroups ? { hiddenGroups } : {};
@@ -462,51 +451,35 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     applied.add("rank");
     if (fieldProps.length) applied.add("fields");
     const b = rankProp!.binding;
-    const dir = plan.rank!.order === "asc" ? 1 : -1;
-    const groups = new Map<string, DataRow[]>();
-    for (const r of rows) {
-      if (r[b] === null || r[b] === undefined) continue;
-      const k = r[groupProp!.binding];
-      const key = k === null || k === undefined ? "Unknown" : String(k);
-      groups.set(key, [...(groups.get(key) ?? []), r]);
+    const rowsOut = await query({ kind: "top_per_group", by: rankProp!, order: plan.rank!.order, limit: plan.rank!.limit, group: groupProp! });
+    const groups = new Map<string, { size: number; rows: DataRow[] }>();
+    for (const r of rowsOut) {
+      const key = String(r.groupKey);
+      const g = groups.get(key) ?? { size: Number(r.groupSize), rows: [] };
+      g.rows.push(r);
+      groups.set(key, g);
     }
     let entries = [...groups.entries()];
     const k = policy("min_group_size");
     if (k) {
       const min = Number(k.params?.k ?? 5);
-      const hidden = entries.filter(([, rs]) => rs.length < min).length;
-      if (hidden) {
+      const hiddenN = entries.filter(([, g]) => g.size < min).length;
+      if (hiddenN) {
         policies.push(k.id);
         cite("policy", k.id, k.label);
-        trace.push({ step: "Apply policy", detail: `${k.label}: ${hidden} group(s) under ${min} customers hidden.` });
+        trace.push({ step: "Apply policy", detail: `${k.label}: ${hiddenN} group(s) under ${min} customers hidden.` });
       }
-      entries = entries.filter(([, rs]) => rs.length >= min);
+      entries = entries.filter(([, g]) => g.size >= min);
     }
     entries.sort((a, z) => a[0].localeCompare(z[0]));
-    const perGroup = entries.map(([key, rs]) => ({
-      key,
-      rows: [...rs].sort((x, y) => dir * ((x[b] as number) - (y[b] as number)) || String(x.id).localeCompare(String(y.id))).slice(0, plan.rank!.limit),
-    }));
+    const perGroup = entries.map(([key, g]) => ({ key, rows: g.rows }));
     trace.push({ step: "Rank within groups", detail: `Top ${plan.rank!.limit} by ${rankProp!.label} (${plan.rank!.order}) in each of ${perGroup.length} ${groupProp!.label.toLowerCase()} groups` });
-    const maskNames = !!policy("mask_pii");
     const nameProp = prop("full_name");
-    if (nameProp && maskNames && !policies.includes("mask_pii")) {
-      const m = policy("mask_pii")!;
-      policies.push(m.id);
-      cite("policy", m.id, m.label);
-    }
-    const glabel = (key: string) => (groupProp!.binding === "topCategory" ? (CATEGORIES.find((c) => c.id === key)?.label ?? key) : key);
+    if (nameProp && maskNames) markMasked();
+    const glabel = (key: string) => valueLabel(groupProp!, key);
     const table = {
       columns: [groupProp!.label, "Customer", ...(nameProp ? ["Name"] : []), rankProp!.label, ...fieldProps.map((p) => p.label)],
-      rows: perGroup.flatMap((g) =>
-        g.rows.map((r) => [
-          glabel(g.key),
-          String(r.id),
-          ...(nameProp ? [pv(maskNames ? maskValue("name", r.name) : String(r.name))] : []),
-          displayValue(rankProp!, r[b]),
-          ...fieldProps.map((p) => (p.pii === "none" ? displayValue(p, r[p.binding]) : pv(maskNames ? maskValue(p.binding, r[p.binding]) : displayValue(p, r[p.binding])))),
-        ]),
-      ),
+      rows: perGroup.flatMap((g) => g.rows.map((r) => [glabel(g.key), String(r.id), ...(nameProp ? [shown(nameProp, r.name)] : []), displayValue(rankProp!, r[b]), ...fieldProps.map((p) => shown(p, r[p.binding]))])),
     };
     return {
       ...base,
@@ -526,30 +499,15 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
   if (plan.intent === "rank" || plan.intent === "list") {
     if (plan.intent === "rank") applied.add("rank");
     if (fieldProps.length) applied.add("fields");
-    let rs = rows;
-    if (plan.intent === "rank") {
-      const b = rankProp!.binding;
-      const dir = plan.rank!.order === "asc" ? 1 : -1;
-      rs = [...rows].filter((r) => r[b] !== null).sort((x, y) => dir * ((x[b] as number) - (y[b] as number)) || String(x.id).localeCompare(String(y.id)));
-      rs = rs.slice(0, plan.rank!.limit);
-      trace.push({ step: "Rank", detail: `Top ${plan.rank!.limit} by ${rankProp!.label} (${plan.rank!.order})` });
-    } else rs = rs.slice(0, 50);
+    const rs = plan.intent === "rank" ? await query({ kind: "rank", by: rankProp!, order: plan.rank!.order, limit: plan.rank!.limit }) : await query({ kind: "list", limit: 50 });
+    if (plan.intent === "rank") trace.push({ step: "Rank", detail: `Top ${plan.rank!.limit} by ${rankProp!.label} (${plan.rank!.order})` });
+    const total = plan.intent === "list" ? Number(rs[0]?.matchTotal ?? 0) : rs.length;
     const nameProp = prop("full_name");
-    const maskNames = !!policy("mask_pii");
-    if (nameProp && maskNames && !policies.includes("mask_pii")) {
-      const m = policy("mask_pii")!;
-      policies.push(m.id);
-      cite("policy", m.id, m.label);
-    }
+    if (nameProp && maskNames) markMasked();
     const cols = ["Customer", ...(nameProp ? ["Name"] : []), ...(rankProp ? [rankProp.label] : []), ...fieldProps.map((p) => p.label)];
     const table = {
       columns: cols,
-      rows: rs.map((r) => [
-        String(r.id),
-        ...(nameProp ? [pv(maskNames ? maskValue("name", r.name) : String(r.name))] : []),
-        ...(rankProp ? [displayValue(rankProp, r[rankProp.binding])] : []),
-        ...fieldProps.map((p) => (p.pii === "none" ? displayValue(p, r[p.binding]) : pv(maskNames ? maskValue(p.binding, r[p.binding]) : displayValue(p, r[p.binding])))),
-      ]),
+      rows: rs.map((r) => [String(r.id), ...(nameProp ? [shown(nameProp, r.name)] : []), ...(rankProp ? [displayValue(rankProp, r[rankProp.binding])] : []), ...fieldProps.map((p) => shown(p, r[p.binding]))]),
     };
     const ids = rs.map((r) => String(r.id));
     return {
@@ -558,8 +516,8 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
       text:
         plan.intent === "rank"
           ? `${ids.length === 1 ? "Top customer" : `Top ${ids.length} customers`} by ${rankProp!.label.toLowerCase()}${scopeText()}: ${ids.slice(0, 5).join(", ")}${ids.length > 5 ? "…" : ""}.`
-          : `${num(rows.length)} customers match${scopeText()}${plan.purpose === "activation" ? ", ready to export as an audience" : ""}. Showing ${ids.length}.`,
-      value: plan.intent === "list" ? rows.length : undefined,
+          : `${num(total)} customers match${scopeText()}${plan.purpose === "activation" ? ", ready to export as an audience" : ""}. Showing ${ids.length}.`,
+      value: plan.intent === "list" ? total : undefined,
       ids,
       table,
       citations: [...cites.values()],
@@ -570,50 +528,46 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
   if (plan.intent === "pareto") {
     const pp = referenceProp(plan.pareto!.property);
     if (typeof pp === "string") return abstain(pp);
-    const vals = rows.map((r) => r[pp.binding]).filter((v): v is number => typeof v === "number" && v > 0).sort((a, b) => b - a);
-    const total = vals.reduce((s, v) => s + v, 0);
+    const pts = await query({ kind: "pareto", by: pp, percent: plan.pareto!.percent });
+    const head = pts[0];
+    const total = Number(head?.total ?? 0);
     if (total <= 0) return abstain(`No customer in this selection has a positive ${pp.label.toLowerCase()}, so there is no total to divide.`, 0.6);
-    const target = (total * plan.pareto!.percent) / 100;
-    let acc = 0;
-    let n = 0;
-    while (n < vals.length && acc < target - 1e-9) acc += vals[n++];
+    const customers = Number(head.customers);
+    const n = Number(head.n);
+    const acc = Number(head.acc);
     applied.add("pareto");
     const money = pp.binding === "clv" || pp.binding === "revenue";
     const f = (v: number) => (money ? eur(v, 0) : num(v));
-    const customerShare = n / rows.length;
+    const customerShare = n / customers;
     // concentration curve at every whole percent of customers, ranked high to low; customers
     // without a positive value add nothing, so the curve flattens once they are reached
-    const cum = [0];
-    for (const v of vals) cum.push(cum[cum.length - 1] + v);
-    const curve = Array.from({ length: 101 }, (_, p) => {
-      const k = Math.min(vals.length, Math.round((p / 100) * rows.length));
-      return { x: p / 100, y: round(cum[k] / total) };
-    });
-    trace.push({ step: "Pareto", detail: `Sorted ${num(vals.length)} customers with a positive ${pp.label} from high to low and added them up until ${plan.pareto!.percent}% of ${f(total)} was reached: ${num(n)} customers` });
+    const curve = pts.map((r) => ({ x: Number(r.pct) / 100, y: round(Number(r.cumAt) / total) }));
+    trace.push({ step: "Pareto", detail: `Sorted ${num(Number(head.positive))} customers with a positive ${pp.label} from high to low and added them up until ${plan.pareto!.percent}% of ${f(total)} was reached: ${num(n)} customers` });
     return {
       ...base,
       status: "answered",
-      text: `${num(n)} customers (${pct(customerShare)} of ${num(rows.length)}${scopeText()}) make up ${plan.pareto!.percent}% of ${pp.label.toLowerCase()}: ${f(acc)} of ${f(total)}.`,
+      text: `${num(n)} customers (${pct(customerShare)} of ${num(customers)}${scopeText()}) make up ${plan.pareto!.percent}% of ${pp.label.toLowerCase()}: ${f(acc)} of ${f(total)}.`,
       value: n,
       unit: "count",
-      pareto: { customers: n, ofCustomers: rows.length, customerShare: round(customerShare), value: round(acc), total: round(total), percent: plan.pareto!.percent, curve },
+      pareto: { customers: n, ofCustomers: customers, customerShare: round(customerShare), value: round(acc), total: round(total), percent: plan.pareto!.percent, curve },
       citations: [...cites.values()],
       confidence: 0.9,
     };
   }
 
   // aggregate
-  if (metric?.calc.kind === "ratio") {
+  applied.add("metric");
+  const [agg] = await query({ kind: "aggregate" });
+  if (metric?.calc.kind === "ratio" && !Number(agg?.den ?? 0))
     // a ratio over nothing is undefined, not 0 (a return rate with no orders)
-    const d = rows.reduce((s, r) => s + (typeof r[metricProps[1].binding] === "number" ? (r[metricProps[1].binding] as number) : 0), 0);
-    if (!d) return abstain(`${metric.label} is undefined here: there is no ${metricProps[1].label.toLowerCase()} to divide by${scopeText()}.`, 0.6);
-  }
-  const value = round(computeMetric(rows));
-  trace.push({ step: "Aggregate", detail: `${metric!.label} = ${fmtNumber(value, unit)}` });
+    return abstain(`${metric.label} is undefined here: there is no ${metricProps[1].label.toLowerCase()} to divide by${scopeText()}.`, 0.6);
+  const value = round(Number(agg?.value ?? 0));
+  trace.push({ step: "Aggregate", detail: `${metric!.label} = ${fmtNumber(value, unit)} over ${num(Number(agg?.n ?? 0))} customers` });
   const audience = plan.purpose === "activation" ? " This audience is ready to export." : "";
   if (plan.compare === "share_of_total") {
     // the same metric over every customer, with no filters, segments or operators
-    const total = round(computeMetric(ctx.rows));
+    const [all] = await query({ kind: "total" });
+    const total = round(Number(all?.value ?? 0));
     const share = total ? round(value / total) : 0;
     applied.add("compare");
     trace.push({ step: "Compare with total", detail: `${fmtNumber(value, unit)} of ${fmtNumber(total, unit)} for all customers = ${pct(share)}` });
@@ -641,8 +595,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
   /** Order-grain plans: aggregate, group or top group over the role's order facts, as compiled SQL. */
   async function runOrderPlan(): Promise<AgentAnswer> {
     const r4 = (v: number) => Math.round(v * 10000) / 10000;
-    const db = ctx.db;
-    if (!db) return abstain(`"${metric!.label}" is computed over orders, and the order data is not connected here.`, 0.3);
+    const db = await dbFor(ctx);
     const seenKeys = new Set<string>();
     const conds = conditions.filter(({ c }) => {
       const k = `${c.property}|${c.op}|${c.value}`;

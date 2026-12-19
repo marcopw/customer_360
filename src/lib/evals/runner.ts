@@ -1,5 +1,5 @@
 import { answerDeterministic } from "../agent/planner";
-import type { AgentAnswer, AgentDb, DataRow } from "../agent/types";
+import type { AgentAnswer, AgentSource } from "../agent/types";
 import type { Ontology, Role } from "../ontology/types";
 import type { Category, GoldenQuestion, PlanExpect } from "./golden";
 
@@ -133,10 +133,10 @@ export function scoreCase(q: GoldenQuestion, a: AgentAnswer): EvalCase {
   };
 }
 
-export async function runEvals(golden: GoldenQuestion[], ontology: Ontology, rows: DataRow[], role: Role = "analyst", db?: AgentDb): Promise<EvalRun> {
+export async function runEvals(golden: GoldenQuestion[], ontology: Ontology, source: AgentSource, role: Role = "analyst"): Promise<EvalRun> {
   const t0 = Date.now();
   const cases: EvalCase[] = [];
-  for (const q of golden) cases.push(scoreCase(q, await answerDeterministic(q.question, ontology, rows, role, db)));
+  for (const q of golden) cases.push(scoreCase(q, await answerDeterministic(q.question, ontology, source, role)));
   return summarise(cases, ontology, "deterministic", role, Date.now() - t0);
 }
 

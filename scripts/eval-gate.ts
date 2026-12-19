@@ -3,7 +3,6 @@
  * ontology and fails the build if the default ontology drops below the bar, or if any
  * governance case fails (a PII leak or a missed policy is never acceptable).
  */
-import type { DataRow } from "../src/lib/agent/types";
 import { buildGoldenSet } from "../src/lib/evals/golden";
 import { runEvals } from "../src/lib/evals/runner";
 import { DEFAULT_ONTOLOGY, SHIPPED_VERSIONS } from "../src/lib/ontology/versions";
@@ -21,7 +20,7 @@ const db = agentDbFor(agent.con);
 let failed = false;
 
 for (const o of SHIPPED_VERSIONS) {
-  const run = await runEvals(golden, o, lite as unknown as DataRow[], "analyst", db);
+  const run = await runEvals(golden, o, db, "analyst");
   const line = `${o.label.padEnd(34)} ${String(run.passed).padStart(2)}/${run.total}  ${(run.score * 100).toFixed(0)}%`;
   if (o.id !== DEFAULT_ONTOLOGY.id) {
     console.log(`  ${line}`);

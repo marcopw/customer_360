@@ -12,7 +12,7 @@ import { explainPlan, PLAN_CONTRACT } from "../validate";
 import { AS_OF_DATE, periodWindows } from "../calendar";
 import { Redactor } from "./redact";
 import { loosenedAfterRejection, pickHeadline, type PlanRun } from "./retries";
-import type { AgentAnswer, AgentDb, DataRow, EngineId, Plan, TraceStep } from "../types";
+import { type AgentAnswer, type AgentSource, type EngineId, type Plan, sourceCtx, type TraceStep } from "../types";
 
 /** Per-request caps. They bound the cost of one question, whoever asks it. */
 export const CAPS = {
@@ -188,10 +188,9 @@ export async function answerWithProvider(
   p: Provider,
   question: string,
   o: Ontology,
-  rows: DataRow[],
+  source: AgentSource,
   role: Role,
   previous?: PreviousTurn,
-  db?: AgentDb,
 ): Promise<AgentAnswer & { usage: { input: number; output: number } }> {
   const t0 = Date.now();
   const trace: TraceStep[] = [
@@ -226,7 +225,7 @@ export async function answerWithProvider(
     const prev = PlanSchema.safeParse(previous.plan);
     if (prev.success) {
       const prevPlan = prev.data as Plan;
-      const res = await execute(prevPlan, { ontology: o, rows, role, engine: p.id, db });
+      const res = await execute(prevPlan, { ontology: o, ...sourceCtx(source), role, engine: p.id });
       if (res.status === "answered") {
         followUpOf = explainPlan(prevPlan, o);
         context = [
@@ -250,7 +249,7 @@ export async function answerWithProvider(
       trace.push({ step: "Tool run_plan (rejected)", detail: `${JSON.stringify(plan)}: ${mismatch}` });
       return `Rejected before execution: ${mismatch}`;
     }
-    const res = await execute(plan, { ontology: o, rows, role, engine: p.id, db });
+    const res = await execute(plan, { ontology: o, ...sourceCtx(source), role, engine: p.id });
     runs.push({ plan, res });
     for (const c of res.citations) citations.set(`${c.kind}:${c.id}`, c);
     trace.push({ step: `Tool run_plan (${res.status})`, detail: JSON.stringify(plan) });

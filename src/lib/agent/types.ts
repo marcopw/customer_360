@@ -126,6 +126,10 @@ export interface ChartSpec {
 /** The physical row the executor reads. Mirrors ProfileLite. */
 export type DataRow = Record<string, string | number | boolean | null | string[]>;
 
+/** Where a plan reads from: the agent database, or (tests and tools) customer rows loaded into an in-memory one. */
+export type AgentSource = AgentDb | DataRow[];
+export const sourceCtx = (s: AgentSource): { db?: AgentDb; rows?: DataRow[] } => (Array.isArray(s) ? { rows: s } : { db: s });
+
 /**
  * Read-only access to the agent's role views in DuckDB. Every statement is checked against the
  * role's schemas before it runs (the same guard as the SQL console), with a timeout and a row cap.
