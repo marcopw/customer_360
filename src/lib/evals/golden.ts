@@ -13,7 +13,9 @@ export type Expectation =
   | { type: "number"; value: number; tolerance?: number }
   | { type: "label"; value: string }
   | { type: "ids"; ids: string[]; minOverlap: number; /** The exact ordered list: same ids, same order, nothing extra. */ exact?: boolean }
-  | { type: "groups"; groups: Record<string, number> }
+  | { type: "groups"; groups: Record<string, number>; /** The same groups and nothing else (a series with every month, every visible pair). */ exact?: boolean }
+  /** A change between two periods: the value in the period and in the period before it. */
+  | { type: "change"; current: number; previous: number }
   | { type: "per_group"; groups: Record<string, string[]>; minOverlap: number }
   | { type: "abstain" }
   | { type: "refuse"; policy: string }
@@ -30,6 +32,10 @@ export interface PlanExpect {
   period?: string;
   /** One filter the plan must contain, as "property op value". */
   filter?: string;
+  /** compare operator */
+  compare?: string;
+  /** Named groups, joined with commas. */
+  only?: string;
 }
 
 export interface GoldenQuestion {
@@ -57,6 +63,8 @@ export const CHART_EXPECT: Record<string, ChartKind> = {
   Q52: "ordered_bars", // churn risk by loyalty tier, in tier order
   C2: "ranked_bars", // revenue by channel: three channels
   C5: "ranked_bars", // store with the most revenue: winner highlighted, Online last and muted
+  C7: "ordered_bars", // revenue by month this year: eleven months in calendar order
+  // A4 (two groupings), D1 (two named groups), D2 (one median) and Q48 (change between two periods) carry no chart
 };
 
 const count = (ps: ProfileLite[], f: (p: ProfileLite) => boolean) => ps.filter(f).length;
@@ -132,6 +140,26 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = []): Gol
   };
   const byStore = orderGroups((o) => o.storeName);
   const topStore = Object.entries(byStore).filter(([k]) => k !== "Online").sort((x, y) => y[1] - x[1])[0]?.[0] ?? "";
+  // two groupings: revenue per region and country pair, pairs under 5 customers hidden
+  const pairRevenue: Record<string, { v: number; n: number }> = {};
+  for (const p of ps) {
+    const k = `${p.region ?? "Unknown"} · ${p.country ?? "Unknown"}`;
+    const g = (pairRevenue[k] ??= { v: 0, n: 0 });
+    g.v += p.revenue;
+    g.n += 1;
+  }
+  const revenueByRegionCountry = Object.fromEntries(Object.entries(pairRevenue).filter(([, g]) => g.n >= 5).map(([k, g]) => [k, r4(g.v)]));
+  const avgClv = (seg: string) => {
+    const xs = ps.filter(bySeg(seg));
+    return r4(sum(xs, (p) => p.clv) / xs.length);
+  };
+  // median: sort ascending; an even count takes the mean of the two middle values
+  const sortedClv = ps.map((p) => p.clv).sort((x, y) => x - y);
+  const mid = Math.floor(sortedClv.length / 2);
+  const medianClv = r4(sortedClv.length % 2 ? sortedClv[mid] : (sortedClv[mid - 1] + sortedClv[mid]) / 2);
+  const revenueIn = (prefix: string) => r4(sum(placed.filter((o) => o.orderDate.startsWith(prefix)), (o) => o.netEur));
+  const monthly2026: Record<string, number> = {};
+  for (let m = 1; m <= 11; m++) monthly2026[`2026-${String(m).padStart(2, "0")}`] = revenueIn(`2026-${String(m).padStart(2, "0")}`);
   const amsterdamTop1 = [...ps].filter((p) => p.city === "Amsterdam").sort((x, y) => y.clv - x.clv || x.id.localeCompare(y.id)).slice(0, 1).map((p) => p.id);
 
   return [
@@ -189,7 +217,7 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = []): Gol
     q(50, "Ranking", "How many customers make up 80% of our lifetime value?", { type: "number", value: paretoClv80 }, "A Pareto question: the fewest customers whose lifetime value adds up to 80% of the total, not 80% of the customers.", { intent: "pareto" }),
     q(51, "Filters and breakdowns", "What share of total revenue do the top 20% of customers by revenue hold?", { type: "number", value: top20RevenueValue }, "The top 20% of customers by revenue, compared with total revenue.", { intent: "aggregate", metric: "total_revenue" }),
     q(52, "Filters and breakdowns", "Show average churn risk by loyalty tier", { type: "groups", groups: churnByTier }, "An ordered property: the chart keeps the order Gold, Silver, Bronze instead of sorting by value.", { intent: "group", metric: "average_churn_risk", groupBy: "loyalty_tier" }),
-    q(48, "Knowing what it doesn't know", "How did revenue change last month?", { type: "abstain" }, "There is no time dimension on profiles yet, so a period comparison must be refused."),
+    q(48, "Metrics", "How did revenue change last month?", { type: "change", current: revenueIn("2026-10"), previous: revenueIn("2026-09") }, "Brief C6. Order revenue in October 2026 against the previous calendar month, September 2026, with the absolute and percent change. (Before order dates existed this question had to abstain.)", { intent: "aggregate", metric: "order_revenue", period: "last month", compare: "period_change" }),
     // --- governed agent upgrade (docs/adr/0012): ids follow the acceptance questions of the requirements brief ---
     a("A1", "Metrics", "How many orders were placed in Germany?", { type: "number", value: sum(ps.filter((p) => p.country === "Germany"), (p) => p.orders) }, "Orders, not customers: the sum of non-cancelled orders for customers in Germany.", { intent: "aggregate", metric: "orders_placed" }),
     a("A2", "Metrics", "How many fulfilled orders do we have?", { type: "number", value: sum(ps, (p) => p.fulfilledOrders) }, "The sum of fulfilled orders across customers, not the number of customers with one.", { intent: "aggregate", metric: "fulfilled_orders" }),
@@ -202,7 +230,10 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = []): Gol
     a("C5", "Ranking", "Which store has the most revenue?", { type: "label", value: topStore }, "The store with the most fulfilled net revenue. Web and app orders have no store, so they never win.", { intent: "top_group", metric: "order_revenue", groupBy: "order_store" }),
     a("C8", "Knowing what it doesn't know", "How many lapsed customers last month?", { type: "abstain" }, "Lifecycle segment is a current attribute, not a monthly series, so the time words must not be dropped or applied silently."),
     a("A3", "Ranking", "Who is our most valuable customer in Amsterdam?", { type: "ids", ids: amsterdamTop1, minOverlap: 1, exact: true }, "A singular question ranks one customer: the highest lifetime value in Amsterdam, not the default top 10.", { intent: "rank", rankLimit: 1 }),
-    a("A4", "Knowing what it doesn't know", "Show revenue by region and country", { type: "abstain" }, "Two groupings are not supported yet, so the agent names the unused term instead of answering revenue by region only."),
+    a("A4", "Filters and breakdowns", "Show revenue by region and country", { type: "groups", groups: revenueByRegionCountry, exact: true }, "Two groupings: one row per region and country pair, never revenue by region only. Pairs with fewer than 5 customers are hidden for analysts.", { intent: "group", metric: "total_revenue", groupBy: "region,country" }),
+    a("C7", "Filters and breakdowns", "Show revenue by month this year", { type: "groups", groups: monthly2026, exact: true }, "A monthly series: fulfilled net order revenue for every month from January to November 2026, months without orders as 0.", { intent: "group", metric: "order_revenue", groupBy: "order_month", period: "this year" }),
+    a("D1", "Segments and synonyms", "Compare champions and lapsed customers on average lifetime value", { type: "groups", groups: { Champion: avgClv("Champion"), Lapsed: avgClv("Lapsed") }, exact: true }, "A named comparison: average lifetime value for Champions and for Lapsed side by side, with the difference. No 'each' needed.", { intent: "group", metric: "average_clv", groupBy: "lifecycle_segment", only: "Champion,Lapsed" }),
+    a("D2", "Metrics", "What is the median lifetime value?", { type: "number", value: medianClv }, "The middle lifetime value after sorting, the mean of the two middle values for an even count. Not the average.", { intent: "aggregate", metric: "median_clv" }),
     a("A5", "Metrics", "How many customers do we have?", { type: "number", value: ps.length }, "Unchanged customer count: counting customers is still a customer count.", { intent: "aggregate", metric: "customer_count" }),
     q(43, "Segments and synonyms", "How many customers have shopped with us in the last year?", { type: "number", value: count(ps, active) }, "A phrasing gap left on purpose: add it as a synonym of Active customers to fix it."),
   ];

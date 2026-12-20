@@ -8,8 +8,8 @@ import { eur, num, pct } from "../money";
 import type { Condition, ElementRef, OntProperty, Ontology, Role } from "../ontology/types";
 import { PLANNED } from "../ontology/types";
 import { relationPath } from "../ontology/utils";
-import type { AgentAnswer, AgentDb, DataRow, Plan, TraceStep } from "./types";
-import { describeWindow } from "./calendar";
+import { type AgentAnswer, type AgentDb, type DataRow, groupKeys, KEY_SEP, type Plan, type TraceStep } from "./types";
+import { describeWindow, monthsIn, previousPeriod } from "./calendar";
 import { ONLINE } from "../profile/order-facts";
 import { compileCustomerQuery, compileOrderQuery, type CustomerQuery, type CustomerScope } from "./sql";
 import { toCamel } from "../warehouse/layers";
@@ -214,13 +214,36 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
       metricProps.push(p);
     }
   }
-  let groupProp: OntProperty | null = null;
-  if (plan.groupBy) {
-    const p = referenceProp(plan.groupBy);
+  const groupProps: OntProperty[] = [];
+  for (const g of groupKeys(plan)) {
+    const p = referenceProp(g);
     if (typeof p === "string") return abstain(p);
     if (!p.groupable) return abstain(`"${p.label}" cannot be used to group results.`);
-    groupProp = p;
+    groupProps.push(p);
   }
+  const groupProp: OntProperty | null = groupProps[0] ?? null;
+  /** A group row from SQL (g0, g1 ...) as an answer group: one key, or both keys of a pair joined by KEY_SEP. */
+  const toGroup = (r: Record<string, unknown>) => {
+    const keys = groupProps.map((_, i) => String(r[`g${i}`]));
+    return { key: keys.join(KEY_SEP), value: Math.round(Number(r.value ?? 0) * 10000) / 10000, n: Number(r.n), ...(keys.length > 1 ? { keys } : {}) };
+  };
+  /** A group key as people read it: category labels, both keys of a pair. */
+  const groupLabel = (key: string) => key.split(KEY_SEP).map((k, i) => (groupProps[i] ? valueLabel(groupProps[i], k) : k)).join(KEY_SEP);
+  const groupWords = groupProps.map((p) => p.label.toLowerCase()).join(" and ");
+  /** Named comparison: keep the named groups, in the order named, and report any that have no customers. */
+  const keepOnly = <G extends { key: string }>(out: G[]): { kept: G[]; missing: string[] } => {
+    if (!plan.only?.length) return { kept: out, missing: [] };
+    const kept: G[] = [];
+    const missing: string[] = [];
+    for (const v of plan.only) {
+      const g = out.find((x) => x.key.toLowerCase() === v.toLowerCase());
+      if (g) kept.push(g);
+      else missing.push(v);
+    }
+    applied.add("only");
+    trace.push({ step: "Named groups", detail: `Kept ${plan.only.join(" and ")} of ${groupProp!.label}${missing.length ? `; no customers in ${missing.join(", ")}` : ""}` });
+    return { kept, missing };
+  };
   let rankProp: OntProperty | null = null;
   if (plan.rank) {
     const p = referenceProp(plan.rank.property);
@@ -277,7 +300,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
   const db = await dbFor(ctx);
   // the role's view masks some columns (names, contact details, age); they can be shown masked, never computed on
   const hidden = VIEW_MASKED[ctx.role];
-  const computedOn = [...conditions.map(({ p }) => p), ...metricProps, ...(groupProp ? [groupProp] : []), ...(rankProp ? [rankProp] : [])];
+  const computedOn = [...conditions.map(({ p }) => p), ...metricProps, ...groupProps, ...(rankProp ? [rankProp] : [])];
   for (const id of [plan.share?.property, plan.pareto?.property]) if (id && prop(id)) computedOn.push(prop(id)!);
   const maskedUse = computedOn.find((p) => hidden.includes(p.binding));
   if (maskedUse) return abstain(`"${maskedUse.label}" is masked in the ${ctx.role} view, so I can't filter, group, rank or compute on it for this role.`, 0.6);
@@ -295,7 +318,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     if (typeof sp === "string") return abstain(sp);
     let gp: OntProperty | undefined;
     if (plan.share.perGroup) {
-      const g = referenceProp(plan.groupBy!);
+      const g = referenceProp(groupKeys(plan)[0]);
       if (typeof g === "string") return abstain(g);
       gp = g;
     }
@@ -363,7 +386,8 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
   if (plan.intent === "group" || plan.intent === "top_group") {
     applied.add("groupBy");
     applied.add("metric");
-    let out = (await query({ kind: "group", by: [groupProp!] })).map((r) => ({ key: String(r.g0), value: round(Number(r.value)), n: Number(r.n) }));
+    const named = keepOnly((await query({ kind: "group", by: groupProps })).map(toGroup));
+    let out = named.kept;
     const k = policy("min_group_size");
     let hiddenGroups = 0;
     if (k) {
@@ -376,7 +400,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
       }
       out = out.filter((g) => g.n >= min);
     }
-    out.sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
+    if (!plan.only?.length) out.sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
     // operator: compare groups with the overall value and with each other
     let comparison: AgentAnswer["comparison"];
     if (plan.compare === "spread" && out.length >= 2) {
@@ -391,11 +415,51 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
       applied.add("compare");
       trace.push({ step: "Compare groups", detail: `Overall ${fmtNumber(overall, unit)}; gap between highest and lowest ${fmtNumber(comparison.gap, unit)}` });
     }
-    const label = (key: string) => valueLabel(groupProp!, key);
+    const label = groupLabel;
     // group size and display label travel with each group, for charts and tooltips
-    const withN = (g: { key: string; value: number; n: number }) => ({ key: g.key, value: g.value, n: g.n, ...(label(g.key) !== g.key ? { label: label(g.key) } : {}) });
+    const withN = (g: { key: string; value: number; n: number; keys?: string[] }) => ({ key: g.key, value: g.value, n: g.n, ...(label(g.key) !== g.key ? { label: label(g.key) } : {}), ...(g.keys ? { keys: g.keys } : {}) });
     const hiddenField = hiddenGroups ? { hiddenGroups } : {};
-    trace.push({ step: "Aggregate", detail: `${metric!.label} by ${groupProp!.label}: ${out.length} groups` });
+    const minK = Number(k?.params?.k ?? 5);
+    const hiddenText = hiddenGroups ? ` ${hiddenGroups} ${groupProps.length > 1 ? "pair(s)" : "group(s)"} with fewer than ${minK} customers ${hiddenGroups === 1 ? "is" : "are"} hidden.` : "";
+    trace.push({ step: "Aggregate", detail: `${metric!.label} by ${groupWords}: ${out.length} groups` });
+    if (plan.only?.length) {
+      const missingText = named.missing.length ? ` No customers are in ${named.missing.join(" or ")}.` : "";
+      if (!out.length) return abstain(`None of the named groups (${plan.only.join(", ")}) can be shown.${missingText}${hiddenText}`, 0.6);
+      const pair =
+        out.length === 2 && plan.only.length === 2
+          ? { first: out[0].key, second: out[1].key, firstValue: out[0].value, secondValue: out[1].value, difference: round(out[0].value - out[1].value) }
+          : undefined;
+      const values = out.map((g) => `${label(g.key)} ${fmtNumber(g.value, unit)}`).join(", ");
+      const diffText = pair ? `; ${label(pair.first)} is ${fmtNumber(Math.abs(pair.difference), unit)} ${pair.difference >= 0 ? "higher" : "lower"} than ${label(pair.second)}` : "";
+      return {
+        ...base,
+        status: "answered",
+        text: `${metric!.label}${scopeText()}: ${values}${diffText}.${missingText}${hiddenText}`,
+        unit,
+        groups: out.map(withN),
+        ...(pair ? { pair } : {}),
+        ...hiddenField,
+        table: { columns: [groupProp!.label, metric!.label, "Customers"], rows: out.map((g) => [label(g.key), fmtNumber(g.value, unit), num(g.n)]) },
+        citations: [...cites.values()],
+        confidence: 0.9,
+      };
+    }
+    if (groupProps.length > 1) {
+      return {
+        ...base,
+        status: "answered",
+        text: `${metric!.label} by ${groupWords}${scopeText()}: ${out.length} pairs. Highest: ${out
+          .slice(0, 3)
+          .map((g) => `${label(g.key)} ${fmtNumber(g.value, unit)}`)
+          .join(", ")}${out.length > 3 ? ` and ${out.length - 3} more` : ""}.${hiddenText}`,
+        unit,
+        groups: out.map(withN),
+        ...hiddenField,
+        table: { columns: [...groupProps.map((p) => p.label), metric!.label, "Customers"], rows: out.map((g) => [...g.key.split(KEY_SEP).map((x, i) => valueLabel(groupProps[i], x)), fmtNumber(g.value, unit), num(g.n)]) },
+        citations: [...cites.values()],
+        confidence: 0.9,
+      };
+    }
     if (plan.intent === "top_group") {
       const top = out[0];
       return {
@@ -603,7 +667,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
       seenKeys.add(k);
       return true;
     });
-    const groupBy = groupProp ? [groupProp] : [];
+    const groupBy = groupProps;
     const unitO = metric!.unit;
     const run1 = async (opts: Parameters<typeof compileOrderQuery>[3]) => {
       const q = compileOrderQuery(plan, o, ctx.role, opts);
@@ -641,32 +705,75 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
           confidence: 0.9,
         };
       }
+      if (plan.compare === "period_change" && plan.period) {
+        // the same metric in the window just before: the previous calendar month for a whole month, else the same number of days
+        const prev = previousPeriod(plan.period);
+        const before = await run1({ conditions: conds, groupBy: [], period: false, window: prev });
+        const prevRaw = before[0]?.value;
+        if (prevRaw === null || prevRaw === undefined) return abstain(`${metric!.label} is undefined for ${describeWindow(prev)}${scope}: there is nothing to divide by, so there is no baseline.`, 0.6);
+        const previous = r4(Number(prevRaw));
+        const change = r4(value - previous);
+        const percent = previous ? r4(change / previous) : null;
+        applied.add("compare");
+        const sign = (v: number) => (v > 0 ? "+" : v < 0 ? "−" : "");
+        const changeText = `${sign(change)}${fmtNumber(Math.abs(change), unitO)}`;
+        const pctText = percent === null ? "the percent change is undefined because the baseline is 0" : `${sign(percent)}${pct(Math.abs(percent))}`;
+        trace.push({ step: "Compare periods", detail: `${plan.period.from} to ${plan.period.to}: ${fmtNumber(value, unitO)}; ${prev.from} to ${prev.to}: ${fmtNumber(previous, unitO)}; change ${changeText} (${pctText})` });
+        return {
+          ...base,
+          status: "answered",
+          text: `${metric!.label}${windowText}${scope}: ${fmtNumber(value, unitO)}, against ${fmtNumber(previous, unitO)} in ${describeWindow(prev)}. A change of ${changeText} (${pctText})${cancelled}.`,
+          value,
+          unit: unitO,
+          periodChange: { current: value, previous, change, percent, window: { ...plan.period }, previousWindow: { from: prev.from, to: prev.to, label: prev.label } },
+          table: { columns: ["Period", "Window", metric!.label], rows: [[plan.period.label, describeWindow(plan.period), fmtNumber(value, unitO)], [prev.label, describeWindow(prev), fmtNumber(previous, unitO)], ["Change", percent === null ? "percent undefined (baseline 0)" : `${sign(percent)}${pct(Math.abs(percent))}`, changeText]] },
+          citations: [...cites.values()],
+          confidence: 0.9,
+        };
+      }
       return { ...base, status: "answered", text: `${metric!.label}${windowText}${scope}: ${fmtNumber(value, unitO)}${cancelled}.`, value, unit: unitO, citations: [...cites.values()], confidence: 0.9 };
     }
 
     // group and top group: one row per value of the grouping, with the customers behind it
     applied.add("groupBy");
-    let out = res.map((r) => ({ key: String(r.g0), value: r4(Number(r.value ?? 0)), n: Number(r.n) }));
+    const namedO = keepOnly(res.map(toGroup));
+    let out: { key: string; value: number; n: number; keys?: string[] }[] = namedO.kept;
+    // a monthly series shows every month in the window, including months without orders (0 for a total)
+    const monthly = groupProps.length === 1 && groupProps[0].binding === "order.orderMonth";
+    const additiveO = metric!.calc.kind === "sum" || metric!.calc.kind === "count";
+    let gapMonths = 0;
+    if (monthly) {
+      const have = new Set(out.map((g) => g.key));
+      const keys = [...have].filter((x) => /^\d{4}-\d{2}$/.test(x)).sort();
+      const span = plan.period ? monthsIn(plan.period) : keys.length ? monthsIn({ from: `${keys[0]}-01`, to: `${keys[keys.length - 1]}-28`, label: "" }) : [];
+      const missingMonths = span.filter((m) => !have.has(m));
+      if (additiveO) out = out.concat(missingMonths.map((m) => ({ key: m, value: 0, n: 0 })));
+      else gapMonths = missingMonths.length;
+      if (missingMonths.length) trace.push({ step: "Monthly series", detail: additiveO ? `${missingMonths.length} month(s) without orders shown as 0` : `${missingMonths.length} month(s) without orders have no ${metric!.label.toLowerCase()} and are left out` });
+    }
     const k = policy("min_group_size");
     let hiddenGroups = 0;
     if (k) {
       const min = Number(k.params?.k ?? 5);
-      hiddenGroups = out.filter((g) => g.n < min).length;
+      // an empty month (no orders, no customers) identifies nobody, so it stays as 0
+      hiddenGroups = out.filter((g) => g.n > 0 && g.n < min).length;
       if (hiddenGroups) {
         policies.push(k.id);
         cite("policy", k.id, k.label);
         trace.push({ step: "Apply policy", detail: `${k.label}: ${hiddenGroups} group(s) with fewer than ${min} customers hidden.` });
       }
-      out = out.filter((g) => g.n >= min);
+      out = out.filter((g) => g.n === 0 || g.n >= min);
     }
-    out.sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
+    if (monthly) out.sort((a, b) => a.key.localeCompare(b.key));
+    else if (!plan.only?.length) out.sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
     const gp = groupProp!;
-    const label = (key: string) => valueLabel(gp, key);
-    const withN = (g: { key: string; value: number; n: number }) => ({ key: g.key, value: g.value, n: g.n, ...(label(g.key) !== g.key ? { label: label(g.key) } : {}) });
+    const label = groupLabel;
+    const withN = (g: { key: string; value: number; n: number; keys?: string[] }) => ({ key: g.key, value: g.value, n: g.n, ...(label(g.key) !== g.key ? { label: label(g.key) } : {}), ...(g.keys ? { keys: g.keys } : {}) });
     const hiddenField = hiddenGroups ? { hiddenGroups } : {};
-    const hiddenText = hiddenGroups ? ` ${hiddenGroups} group(s) with fewer than ${Number(k?.params?.k ?? 5)} customers are hidden.` : "";
-    const table = { columns: [gp.label, metric!.label, "Customers"], rows: out.map((g) => [label(g.key), fmtNumber(g.value, unitO), num(g.n)] as (string | number)[]) };
-    trace.push({ step: "Aggregate", detail: `${metric!.label} by ${gp.label}: ${out.length} groups` });
+    const hiddenText = hiddenGroups ? ` ${hiddenGroups} ${groupProps.length > 1 ? "pair(s)" : "group(s)"} with fewer than ${Number(k?.params?.k ?? 5)} customers ${hiddenGroups === 1 ? "is" : "are"} hidden.` : "";
+    const gapText = gapMonths ? ` ${gapMonths} month(s) without orders have no ${metric!.label.toLowerCase()} and are left out.` : "";
+    const table = { columns: [...groupProps.map((p) => p.label), metric!.label, "Customers"], rows: out.map((g) => [...g.key.split(KEY_SEP).map((x, i) => valueLabel(groupProps[i], x)), fmtNumber(g.value, unitO), num(g.n)] as (string | number)[]) };
+    trace.push({ step: "Aggregate", detail: `${metric!.label} by ${groupWords}: ${out.length} groups` });
     // "Online" groups web and app orders: it is not a store, so it never wins a store ranking
     const online = gp.binding === "order.storeName" && out.some((g) => g.key === ONLINE) ? ` Web and app orders have no store and are shown as "${ONLINE}".` : "";
     if (plan.intent === "top_group") {
@@ -708,10 +815,43 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
         confidence: 0.9,
       };
     }
+    if (plan.only?.length) {
+      const missingText = namedO.missing.length ? ` No orders are in ${namedO.missing.join(" or ")}.` : "";
+      if (!out.length) return abstain(`None of the named groups (${plan.only.join(", ")}) can be shown.${missingText}${hiddenText}`, 0.6);
+      const pair = out.length === 2 && plan.only.length === 2 ? { first: out[0].key, second: out[1].key, firstValue: out[0].value, secondValue: out[1].value, difference: r4(out[0].value - out[1].value) } : undefined;
+      const diffText = pair ? `; ${label(pair.first)} is ${fmtNumber(Math.abs(pair.difference), unitO)} ${pair.difference >= 0 ? "higher" : "lower"} than ${label(pair.second)}` : "";
+      return {
+        ...base,
+        status: "answered",
+        text: `${metric!.label}${windowText}${scope}: ${out.map((g) => `${label(g.key)} ${fmtNumber(g.value, unitO)}`).join(", ")}${diffText}${cancelled}.${missingText}${hiddenText}`,
+        unit: unitO,
+        groups: out.map(withN),
+        ...(pair ? { pair } : {}),
+        ...hiddenField,
+        table,
+        citations: [...cites.values()],
+        confidence: 0.9,
+      };
+    }
+    if (monthly) {
+      const total = r4(out.reduce((s, g) => s + g.value, 0));
+      const top = [...out].sort((a, b) => b.value - a.value || a.key.localeCompare(b.key))[0];
+      return {
+        ...base,
+        status: "answered",
+        text: `${metric!.label}${windowText} by month${scope}: ${out.length} months${additiveO ? `, ${fmtNumber(total, unitO)} in total` : ""}${top ? `; highest ${top.key} with ${fmtNumber(top.value, unitO)}` : ""}${cancelled}.${gapText}${hiddenText}`,
+        unit: unitO,
+        groups: out.map(withN),
+        ...hiddenField,
+        table,
+        citations: [...cites.values()],
+        confidence: 0.9,
+      };
+    }
     return {
       ...base,
       status: "answered",
-      text: `${metric!.label}${windowText} by ${gp.label.toLowerCase()}${scope}: ${out
+      text: `${metric!.label}${windowText} by ${groupWords}${scope}: ${out
         .slice(0, 4)
         .map((g) => `${label(g.key)} ${fmtNumber(g.value, unitO)}`)
         .join(", ")}${out.length > 4 ? ` and ${out.length - 4} more` : ""}${cancelled}.${online}${hiddenText}`,

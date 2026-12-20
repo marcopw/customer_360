@@ -223,7 +223,7 @@ export function Creator({
     const l = (id: string) => ont.properties.find((p) => p.id === id)?.label ?? id;
     if (kind === "count") return "Number of customers in scope";
     if (kind === "ratio") return `Sum of ${l(mProp)} ÷ sum of ${l(mDen)}`;
-    return `${kind === "sum" ? "Sum" : "Average"} of ${l(mProp)} over customers in scope`;
+    return `${kind === "sum" ? "Sum" : kind === "median" ? "Median" : "Average"} of ${l(mProp)} over customers in scope`;
   };
 
   return (
@@ -345,6 +345,7 @@ export function Creator({
                 <option value="count">count customers</option>
                 <option value="sum">sum of</option>
                 <option value="avg">average of</option>
+                <option value="median">median of</option>
                 <option value="ratio">ratio of two sums</option>
               </select>
             </Field>

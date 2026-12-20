@@ -16,11 +16,13 @@
  *   6. no_variation      highest and lowest differ by less than 1% of the highest
  *   7. not_additive      a part-of-whole over an average or a ratio
  *   8. kind_rule_failed  the chart kind's own test (for example a share under 1%)
+ *   9. two_groupings     a breakdown by two groupings (the table is the answer until a grouped chart exists)
+ *  10. period_comparison a change between two periods (two numbers, not a series)
  */
 import { eur, num, pct } from "../money";
 import type { Ontology } from "../ontology/types";
 import { ONLINE } from "../profile/order-facts";
-import type { AgentAnswer, ChartSpec, Plan, SuppressReason } from "./types";
+import { type AgentAnswer, type ChartSpec, groupKeys, type Plan, type SuppressReason } from "./types";
 
 export type ChartDecision = { chart: ChartSpec; reason?: undefined } | { chart: null; reason: SuppressReason };
 
@@ -33,6 +35,8 @@ export const SUPPRESS_WORDS: Record<SuppressReason, string> = {
   not_additive: "an average or a ratio has no parts that add up to a whole",
   kind_rule_failed: "the chart would add nothing here",
   no_chart_kind: "there is no chart kind for this analysis yet",
+  two_groupings: "a breakdown by two groupings reads best as a table",
+  period_comparison: "a change between two periods is two numbers, not a trend",
 };
 
 /** Above this many groups, bars show the top ones and say so. */
@@ -86,6 +90,7 @@ export function decideChart(plan: Plan, a: AgentAnswer, o: Ontology): ChartDecis
   }
 
   if (plan.intent === "aggregate") {
+    if (a.periodChange) return none("period_comparison");
     const s = a.shareOfTotal;
     if (!s) return none("single_value");
     if (!additive) return none("not_additive");
@@ -109,13 +114,14 @@ export function decideChart(plan: Plan, a: AgentAnswer, o: Ontology): ChartDecis
   }
 
   // group, top_group, and group with the spread comparison
+  if (groupKeys(plan).length > 1) return none("two_groupings");
   const all = a.groups ?? [];
   // customers without a value for the grouping that add nothing (often prospects with no orders)
   // would only stretch the axis; they stay in the table and the chart says so
   const emptyUnknown = all.find((g) => g.key === UNKNOWN && g.value === 0);
   const groups = emptyUnknown ? all.filter((g) => g !== emptyUnknown) : all;
   if (groups.length < 3) return none("too_few_points");
-  const groupProp = o.properties.find((p) => p.id === plan.groupBy);
+  const groupProp = o.properties.find((p) => p.id === groupKeys(plan)[0]);
   // groups outside the comparison: no value for the grouping, or web and app orders in a store breakdown
   const outside = (k: string) => k === UNKNOWN || (groupProp?.binding === "order.storeName" && k === ONLINE);
   const known = groups.filter((g) => !outside(g.key));
@@ -156,14 +162,16 @@ export function decideChart(plan: Plan, a: AgentAnswer, o: Ontology): ChartDecis
     };
   }
 
-  const ordered = !!groupProp?.ordered && !!groupProp.values?.length;
+  // an ordered property keeps its listed order; one without listed values (months, YYYY-MM) sorts by key
+  const ordered = !!groupProp?.ordered;
   let list = unknownLast;
   if (ordered) {
+    const values = groupProp!.values ?? [];
     const pos = (k: string) => {
-      const i = groupProp!.values!.findIndex((v) => v.toLowerCase() === k.toLowerCase());
+      const i = values.findIndex((v) => v.toLowerCase() === k.toLowerCase());
       return i < 0 ? Number.MAX_SAFE_INTEGER : i;
     };
-    list = [...known].sort((x, y) => pos(x.key) - pos(y.key)).concat(groups.filter((g) => outside(g.key)));
+    list = [...known].sort((x, y) => (values.length ? pos(x.key) - pos(y.key) : x.key.localeCompare(y.key))).concat(groups.filter((g) => outside(g.key)));
   }
   let rows = list.map(row);
   if (!ordered && rows.length > MAX_BARS) {

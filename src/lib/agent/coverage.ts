@@ -8,7 +8,7 @@
  * represented by a plan slot, or the agent abstains and names the term it could not use.
  */
 import type { Ontology } from "../ontology/types";
-import type { Plan } from "./types";
+import { groupKeys, type Plan } from "./types";
 
 export type LinkRef =
   | { kind: "class" | "property" | "relation" | "metric" | "segment" | "ranking"; id: string; label: string }
@@ -25,13 +25,13 @@ export interface Link {
 /** Properties the plan reads, in any slot (including the properties behind its metric and segments). */
 export function planProperties(plan: Plan, o: Ontology): Set<string> {
   const props = new Set<string>(plan.fields ?? []);
-  if (plan.groupBy) props.add(plan.groupBy);
+  for (const g of groupKeys(plan)) props.add(g);
   for (const f of plan.filters ?? []) props.add(f.property);
   if (plan.rank) props.add(plan.rank.property);
   if (plan.share) props.add(plan.share.property);
   if (plan.pareto) props.add(plan.pareto.property);
   const m = plan.metric ? o.metrics.find((x) => x.id === plan.metric) : undefined;
-  if (m && (m.calc.kind === "sum" || m.calc.kind === "avg")) props.add(m.calc.property);
+  if (m && (m.calc.kind === "sum" || m.calc.kind === "avg" || m.calc.kind === "median")) props.add(m.calc.property);
   if (m && m.calc.kind === "ratio") [m.calc.numerator, m.calc.denominator].forEach((x) => props.add(x));
   for (const sid of plan.segments ?? []) for (const c of o.segments.find((s) => s.id === sid)?.conditions ?? []) props.add(c.property);
   return props;
@@ -58,7 +58,7 @@ function classOfLink(l: Link, o: Ontology): string | undefined {
   if (r.kind === "value") return o.properties.find((p) => p.id === r.property)?.classId;
   if (r.kind === "metric") {
     const m = o.metrics.find((x) => x.id === r.id);
-    const pid = m && (m.calc.kind === "sum" || m.calc.kind === "avg" ? m.calc.property : m.calc.kind === "ratio" ? m.calc.numerator : undefined);
+    const pid = m && (m.calc.kind === "sum" || m.calc.kind === "avg" || m.calc.kind === "median" ? m.calc.property : m.calc.kind === "ratio" ? m.calc.numerator : undefined);
     return pid ? o.properties.find((p) => p.id === pid)?.classId : "customer";
   }
   return undefined;
@@ -78,14 +78,19 @@ export function represented(l: Link, plan: Plan, o: Ontology, props = planProper
       // ...and a total named in a comparison ("more than 5 orders") is a filter on the property it sums
       return ((plan.intent === "lookup" || plan.intent === "pareto") && props.has(via)) || (m.calc.kind === "sum" && (plan.filters ?? []).some((f) => f.property === via && f.op !== "=" && f.op !== "contains"));
     }
-    case "segment":
-      return (plan.segments ?? []).includes(r.id);
+    case "segment": {
+      if ((plan.segments ?? []).includes(r.id)) return true;
+      // a segment named in a comparison ("compare champions and lapsed") is one of the named groups
+      const conds = o.segments.find((s) => s.id === r.id)?.conditions ?? [];
+      return conds.length === 1 && conds[0].op === "=" && groupKeys(plan)[0] === conds[0].property && (plan.only ?? []).some((v) => v.toLowerCase() === String(conds[0].value).toLowerCase());
+    }
     case "ranking": {
       if (plan.rank?.ranking === r.id) return true;
       const rk = o.rankings.find((x) => x.id === r.id);
       return !!rk && plan.share?.property === rk.property;
     }
     case "value":
+      if (groupKeys(plan)[0] === r.property && (plan.only ?? []).some((v) => v.toLowerCase() === r.value.toLowerCase())) return true;
       // a value can be applied on another property with the same values (a category of the customer or of the order)
       return (plan.filters ?? []).some(
         (f) => String(f.value).toLowerCase() === r.value.toLowerCase() && (f.property === r.property || !!o.properties.find((p) => p.id === f.property)?.values?.some((v) => v.toLowerCase() === r.value.toLowerCase())),

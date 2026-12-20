@@ -29,13 +29,14 @@ export const PlanSchema = z.object({
   metric: z.string().optional(),
   segments: z.array(z.string()).default([]),
   filters: z.array(z.object({ property: z.string(), op: z.enum(["=", "!=", ">", ">=", "<", "<=", "contains"]), value: z.union([z.string(), z.number(), z.boolean()]) })).default([]),
-  groupBy: z.string().optional(),
+  groupBy: z.union([z.string(), z.array(z.string()).min(1).max(2)]).optional(),
+  only: z.array(z.string()).min(2).max(10).optional(),
   rank: z.object({ property: z.string(), order: z.enum(["asc", "desc"]), limit: z.number().int().min(1).max(CAPS.maxCustomers) }).optional(),
   entity: z.string().optional(),
   fields: z.array(z.string()).default([]),
   purpose: z.enum(["analysis", "activation"]).default("analysis"),
   share: z.object({ property: z.string(), order: z.enum(["asc", "desc"]), percent: z.number().optional(), count: z.number().int().optional(), perGroup: z.boolean().default(false) }).optional(),
-  compare: z.enum(["spread", "share_of_total"]).optional(),
+  compare: z.enum(["spread", "share_of_total", "period_change"]).optional(),
   pareto: z.object({ property: z.string(), percent: z.number() }).optional(),
   period: z.object({ from: z.string(), to: z.string(), label: z.string() }).optional(),
 });
@@ -59,7 +60,17 @@ export const RUN_PLAN = {
           required: ["property", "op", "value"],
         },
       },
-      groupBy: { type: "string", description: "Groupable single-valued property id (group, top_group, top_per_group)" },
+      groupBy: {
+        type: ["string", "array"],
+        items: { type: "string" },
+        maxItems: 2,
+        description: "Groupable single-valued property id (group, top_group, top_per_group), or an ordered pair of two ids for a two-way breakdown (group only, e.g. [\"region\", \"country\"]). No third grouping. order_month gives a monthly series (months without orders show 0).",
+      },
+      only: {
+        type: "array",
+        items: { type: "string" },
+        description: "Group plans with one grouping: keep only these values of groupBy, in this order, to compare named groups side by side with the difference. 'Compare champions and lapsed customers on average lifetime value' = intent group, metric average_clv, groupBy lifecycle_segment, only [\"Champion\", \"Lapsed\"].",
+      },
       rank: {
         type: "object",
         properties: { property: { type: "string" }, order: { type: "string", enum: ["asc", "desc"] }, limit: { type: "integer", maximum: CAPS.maxCustomers } },
@@ -77,8 +88,8 @@ export const RUN_PLAN = {
       },
       compare: {
         type: "string",
-        enum: ["spread", "share_of_total"],
-        description: "spread (group plans): each group's difference from the overall value and the gap between highest and lowest. share_of_total (aggregate plans with a sum or count metric): the value as a share of the same metric for all customers.",
+        enum: ["spread", "share_of_total", "period_change"],
+        description: "spread (group plans): each group's difference from the overall value and the gap between highest and lowest. share_of_total (aggregate plans with a sum or count metric): the value as a share of the same metric for all customers. period_change (aggregate plans with an order-grain metric and a period): the value in the period and in the period before it (the previous calendar month for a whole month, else the same number of days), with the absolute and percent change.",
       },
       pareto: {
         type: "object",
@@ -136,6 +147,8 @@ ${Object.entries(PLAN_CONTRACT).map(([k, c]) => `  - ${k}: ${c.meaning}. Require
 - To compute a metric over the top or bottom customers ("average lifetime value of the top 10 customers in each region", "revenue of the top 5%"), use the share operator.
 - "X% of customers" is the share operator (a percent of customers). "Customers that make up X% of revenue or value" is the pareto intent (a percent of a measure). Do not swap them.
 - "Compared with the total" or "share of the total" for one number is compare share_of_total.
+- "Compare A and B on a metric" names the groups: intent group with only [A, B]. "How did revenue change last month" is compare period_change with that period. "Revenue by region and country" is groupBy [region, country]. "Revenue by month this year" is groupBy order_month with the period.
+- A median is its own metric (median_clv); never answer a median with an average.
 - Never list customer ids as filters: customer_id is not filterable, and one plan must express the whole question.
 - If the tool rejects a plan, read the reason and fix the plan once, keeping every part of the question. Never drop a filter, segment, operator or comparison to get an answer: a retry that leaves out a part of the rejected plan is refused. If no contract fits, say what is missing.
 - You may run an extra plan for a supporting number (such as a total), but the most complete answered plan is shown as the answer, so put the whole question in one plan where a contract allows it.
