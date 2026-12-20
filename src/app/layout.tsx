@@ -4,18 +4,18 @@ import { Providers } from "@/components/providers";
 import { Shell } from "@/components/shell";
 import "./globals.css";
 
-// fonts live in the repo (src/app/fonts), so the build never downloads them
+// fonts live in the repo (src/fonts), so the build never downloads them
 const dmsans = localFont({
   src: [
-    { path: "./fonts/dm-sans-latin-400-normal.woff2", weight: "400", style: "normal" },
-    { path: "./fonts/dm-sans-latin-500-normal.woff2", weight: "500", style: "normal" },
-    { path: "./fonts/dm-sans-latin-700-normal.woff2", weight: "700", style: "normal" },
+    { path: "../fonts/dm-sans-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "../fonts/dm-sans-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "../fonts/dm-sans-latin-700-normal.woff2", weight: "700", style: "normal" },
   ],
   variable: "--font-dmsans",
   display: "swap",
 });
-const archivo = localFont({ src: "./fonts/archivo-black-latin-400-normal.woff2", weight: "400", variable: "--font-archivo", display: "swap" });
-const mono = localFont({ src: "./fonts/jetbrains-mono-latin-wght-normal.woff2", weight: "100 800", variable: "--font-jbmono", display: "swap" });
+const archivo = localFont({ src: "../fonts/archivo-black-latin-400-normal.woff2", weight: "400", variable: "--font-archivo", display: "swap" });
+const mono = localFont({ src: "../fonts/jetbrains-mono-latin-wght-normal.woff2", weight: "100 800", variable: "--font-jbmono", display: "swap" });
 
 export const metadata: Metadata = {
   title: { default: "Customer 360 Engine · Kestrel Outdoor B.V.", template: "%s · Customer 360 Engine" },
