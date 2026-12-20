@@ -8,6 +8,7 @@ import path from "node:path";
 import { DuckDBInstance, type DuckDBConnection } from "@duckdb/node-api";
 import type { PipelineOutput } from "../pipeline";
 import { CONTRACTS } from "../quality/contracts";
+import { createAgentLayer } from "./agent-layer";
 import { LAYERS, toSnake } from "./layers";
 
 const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
@@ -19,16 +20,6 @@ async function loadRows(con: DuckDBConnection, dir: string, table: string, rows:
 }
 
 const snakeRow = (r: object) => Object.fromEntries(Object.entries(r).map(([k, v]) => [toSnake(k), v]));
-
-/** Masked select list for the profile summary, mirroring the mask_pii policy. */
-const MASKED_PROFILE_COLUMNS = `
-  * REPLACE (
-    regexp_replace(name, '(\\S)\\S*', '\\1•', 'g') AS name,
-    CASE WHEN email IS NULL THEN NULL ELSE email[1] || '•••@' || split_part(email, '@', 2) END AS email,
-    CASE WHEN phone IS NULL THEN NULL ELSE '+' || phone[1:2] || ' ••• •••' || phone[-3:] END AS phone,
-    CASE WHEN postcode IS NULL THEN NULL ELSE split_part(postcode, ' ', 1)[1:2] || '•• •••' END AS postcode,
-    NULL::INTEGER AS age
-  )`;
 
 export async function buildWarehouse(r: PipelineOutput, file: string) {
   for (const f of [file, `${file}.wal`]) if (existsSync(f)) rmSync(f);
@@ -93,8 +84,8 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
     await con.run(`COMMENT ON TABLE core.orders IS 'Orders that passed the contract checks, linked to the golden profile of the buyer.'`);
 
     // marts
-    await loadRows(con, tmp, "marts.profile_summary", r.lite.map(snakeRow));
-    await con.run(`COMMENT ON TABLE marts.profile_summary IS 'One row per golden profile: segment, value, churn, consent and next best action. The agent and the customer list read this table.'`);
+    // the agent layer: profile summary, order facts and the role views over them
+    await createAgentLayer(con, r.lite, r.orderFacts);
     await con.run(`
       CREATE VIEW marts.segment_summary AS
       SELECT segment, count(*) AS customers, round(sum(revenue)) AS revenue_eur, round(avg(clv)) AS avg_clv_eur, round(avg(churn_risk), 3) AS avg_churn_risk
@@ -110,8 +101,6 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
 
     // role views
     for (const role of ["analyst", "marketer", "steward"] as const) {
-      const cols = role === "steward" ? "*" : MASKED_PROFILE_COLUMNS;
-      await con.run(`CREATE VIEW ${role}.customers AS SELECT ${cols} FROM marts.profile_summary`);
       await con.run(`CREATE VIEW ${role}.orders AS SELECT order_id, profile_id, order_date, channel, store_id, category, items, total_eur, discount_eur, status FROM core.orders`);
       await con.run(`CREATE VIEW ${role}.segment_summary AS SELECT * FROM marts.segment_summary`);
       await con.run(`CREATE VIEW ${role}.country_summary AS SELECT * FROM marts.country_summary`);

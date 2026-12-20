@@ -15,6 +15,7 @@ import { BLOCKING_RULES, runLinkage, type ModelParams } from "./resolution/model
 import { buildIdentityRecords, type IdentityRecord, type IdentitySource } from "./resolution/records";
 import { SURVIVORSHIP_RULES } from "./resolution/survivorship";
 import { buildProfiles, groupBy, toLite } from "./profile/build";
+import { buildOrderFacts, type OrderFact } from "./profile/order-facts";
 import type { Profile, ProfileLite } from "./profile/types";
 
 export const DEFAULT_THRESHOLD = 12;
@@ -70,6 +71,8 @@ export interface PipelineOutput {
   linkage: LinkageArtifact;
   profiles: Profile[];
   lite: ProfileLite[];
+  /** One row per linked, non-quarantined order: the agent's order grain. */
+  orderFacts: OrderFact[];
   impact: Impact;
   samples: Record<TableName, unknown[]>;
   /** Full layer contents for the DuckDB warehouse. Not written to JSON. */
@@ -114,6 +117,7 @@ export function runPipeline(seed = 20261214): PipelineOutput {
   const metrics = evaluateClusters(clustered.clusterOf, truthArr, DEFAULT_THRESHOLD, clustered.mergesBlocked);
   const profiles = timed("profile", "Survive golden records and build 360 profiles", clustered.clusterCount, () => buildProfiles(clean, records, clustered.clusterOf, truth.recordToPerson), (r) => r.length);
   const lite = profiles.map(toLite);
+  const orderFacts = buildOrderFacts(clean.shop_orders, profiles, lite);
 
   // blocking recall: share of true matching pairs that blocking proposed at all
   const byPerson = groupBy(
@@ -172,6 +176,7 @@ export function runPipeline(seed = 20261214): PipelineOutput {
     linkage,
     profiles,
     lite,
+    orderFacts,
     impact,
     samples: Object.fromEntries(
       (Object.keys(tables) as TableName[]).map((t) => {
