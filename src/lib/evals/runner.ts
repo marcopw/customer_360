@@ -1,13 +1,15 @@
 import { answerDeterministic } from "../agent/planner";
-import type { AgentAnswer, DataRow } from "../agent/types";
+import type { AgentAnswer, AgentDb, DataRow } from "../agent/types";
 import type { Ontology, Role } from "../ontology/types";
 import type { Category, GoldenQuestion, PlanExpect } from "./golden";
 
 /** The plan field a golden plan assertion checks. */
-function planField(a: AgentAnswer, k: keyof PlanExpect): unknown {
+function planField(a: AgentAnswer, k: keyof PlanExpect, expectFilter?: unknown): unknown {
   const p = a.plan;
   if (!p) return undefined;
   if (k === "rankLimit") return p.rank?.limit;
+  if (k === "period") return p.period?.label;
+  if (k === "filter") return (p.filters ?? []).map((f) => `${f.property} ${f.op} ${f.value}`).find((x) => x === expectFilter) ?? (p.filters ?? []).map((f) => `${f.property} ${f.op} ${f.value}`).join(", ");
   return p[k];
 }
 
@@ -103,10 +105,10 @@ export function scoreCase(q: GoldenQuestion, a: AgentAnswer): EvalCase {
   // the plan must use the expected metric and grouping, not just land on a plausible number
   let planMismatch: string | undefined;
   if (passed && q.plan) {
-    const wrong = (Object.entries(q.plan) as [keyof PlanExpect, unknown][]).filter(([k, v]) => planField(a, k) !== v);
+    const wrong = (Object.entries(q.plan) as [keyof PlanExpect, unknown][]).filter(([k, v]) => planField(a, k, v) !== v);
     if (wrong.length) {
       passed = false;
-      planMismatch = `Wrong plan: ${wrong.map(([k, v]) => `${k} should be ${v}, was ${planField(a, k) ?? "missing"}`).join("; ")}`;
+      planMismatch = `Wrong plan: ${wrong.map(([k, v]) => `${k} should be ${v}, was ${planField(a, k, v) || "missing"}`).join("; ")}`;
     }
   }
   if (planMismatch) failure = planMismatch;
@@ -131,9 +133,10 @@ export function scoreCase(q: GoldenQuestion, a: AgentAnswer): EvalCase {
   };
 }
 
-export function runEvals(golden: GoldenQuestion[], ontology: Ontology, rows: DataRow[], role: Role = "analyst"): EvalRun {
+export async function runEvals(golden: GoldenQuestion[], ontology: Ontology, rows: DataRow[], role: Role = "analyst", db?: AgentDb): Promise<EvalRun> {
   const t0 = Date.now();
-  const cases = golden.map((q) => scoreCase(q, answerDeterministic(q.question, ontology, rows, role)));
+  const cases: EvalCase[] = [];
+  for (const q of golden) cases.push(scoreCase(q, await answerDeterministic(q.question, ontology, rows, role, db)));
   return summarise(cases, ontology, "deterministic", role, Date.now() - t0);
 }
 
@@ -157,11 +160,4 @@ export function summarise(cases: EvalCase[], ontology: Ontology, engine: AgentAn
   };
 }
 
-export function compareRuns(before: EvalRun, after: EvalRun) {
-  const prev = new Map(before.cases.map((c) => [c.id, c.passed]));
-  return {
-    fixed: after.cases.filter((c) => c.passed && prev.get(c.id) === false),
-    broken: after.cases.filter((c) => !c.passed && prev.get(c.id) === true),
-    delta: after.score - before.score,
-  };
-}
+export { compareRuns } from "./compare";

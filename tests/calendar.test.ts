@@ -7,7 +7,7 @@ const w = (phrase: string) => {
 };
 
 describe("calendar (R-TIME-1)", () => {
-  it("resolves every agreed window against the as-of date", () => {
+  it("resolves every agreed window against the as-of date", async () => {
     expect(AS_OF_DATE).toBe("2026-11-30");
     expect(w("last month")).toEqual(["2026-10-01", "2026-10-31"]);
     expect(w("this month")).toEqual(["2026-11-01", "2026-11-30"]);
@@ -18,29 +18,29 @@ describe("calendar (R-TIME-1)", () => {
     expect(w("last 90 days")).toEqual(["2026-09-02", "2026-11-30"]);
     expect(w("last 365 days")).toEqual(["2025-12-01", "2026-11-30"]);
   });
-  it("keeps the label of the phrase, even when two windows are equal", () => {
+  it("keeps the label of the phrase, even when two windows are equal", async () => {
     expect(resolvePeriod("this month")!.label).toBe("this month");
     expect(resolvePeriod("last 30 days")!.label).toBe("last 30 days");
     expect(resolvePeriod("past 90 days")!.label).toBe("last 90 days");
     expect(resolvePeriod("ytd")!.label).toBe("year to date");
   });
-  it("does not guess windows it has no agreement for", () => {
+  it("does not guess windows it has no agreement for", async () => {
     expect(resolvePeriod("last 45 days")).toBeNull();
     expect(resolvePeriod("last quarter")).toBeNull();
     expect(findPeriod("revenue in the last 45 days".split(" "))).toMatchObject({ unknown: "last 45 days" });
     expect(findPeriod("revenue last quarter".split(" "))).toMatchObject({ unknown: "last quarter" });
     expect(findPeriod("what is total revenue".split(" "))).toBeNull();
   });
-  it("finds a phrase inside a question", () => {
+  it("finds a phrase inside a question", async () => {
     expect(findPeriod("what is total revenue last month".split(" "))).toMatchObject({ period: { label: "last month" }, start: 4, end: 6 });
     expect(findPeriod("revenue by month this year".split(" "))).toMatchObject({ period: { label: "this year" }, start: 3, end: 5 });
   });
-  it("compares a calendar month with the month before, other windows with the same length before", () => {
+  it("compares a calendar month with the month before, other windows with the same length before", async () => {
     expect(previousPeriod(resolvePeriod("last month")!)).toMatchObject({ from: "2026-09-01", to: "2026-09-30" });
     expect(previousPeriod(resolvePeriod("this month")!)).toMatchObject({ from: "2026-10-01", to: "2026-10-31" });
     expect(previousPeriod(resolvePeriod("last 90 days")!)).toMatchObject({ from: "2026-06-04", to: "2026-09-01" });
   });
-  it("lists the months of a window and describes it", () => {
+  it("lists the months of a window and describes it", async () => {
     expect(monthsIn(resolvePeriod("this year")!)).toHaveLength(11);
     expect(monthsIn(resolvePeriod("this year")!)[10]).toBe("2026-11");
     expect(describeWindow(resolvePeriod("last month")!)).toBe("1 October to 31 October 2026");

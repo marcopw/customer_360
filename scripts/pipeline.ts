@@ -10,14 +10,20 @@ import { runEvals } from "../src/lib/evals/runner";
 import { SHIPPED_VERSIONS } from "../src/lib/ontology/versions";
 import type { DataRow } from "../src/lib/agent/types";
 import { buildWarehouse } from "../src/lib/warehouse/build";
+import { openAgentDb } from "../src/lib/warehouse/agent-layer";
+import { agentDbFor } from "../src/lib/warehouse/agent-db";
 
 const out = path.resolve("data/artifacts");
 mkdirSync(out, { recursive: true });
 
 const t0 = Date.now();
 const r = runPipeline();
-const golden = buildGoldenSet(r.lite);
-const evalRuns = SHIPPED_VERSIONS.map((o) => runEvals(golden, o, r.lite as unknown as DataRow[]));
+const golden = buildGoldenSet(r.lite, r.orderFacts);
+const agent = await openAgentDb(r.lite, r.orderFacts);
+const agentDb = agentDbFor(agent.con);
+const evalRuns: Awaited<ReturnType<typeof runEvals>>[] = [];
+for (const o of SHIPPED_VERSIONS) evalRuns.push(await runEvals(golden, o, r.lite as unknown as DataRow[], "analyst", agentDb));
+agent.close();
 
 const write = (name: string, data: unknown) => {
   const file = path.join(out, `${name}.json`);

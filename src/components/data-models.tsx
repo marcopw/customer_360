@@ -129,7 +129,7 @@ export function DataModels({ schema, catalog }: { schema: TableProfile[]; catalo
               <span key="c">{ontology.classes.find((c) => c.id === p.classId)?.label ?? p.classId}</span>,
               <span key="t">{p.datatype}</span>,
               p.pii === "none" ? <span key="p" className="text-muted">No</span> : <Badge key="p" tone="warn">{p.pii}</Badge>,
-              p.binding === "planned" ? <Badge key="b" tone="warn">planned, no column yet</Badge> : code(`profile_summary.${p.binding}`),
+              p.binding === "planned" ? <Badge key="b" tone="warn">planned, no column yet</Badge> : code(p.binding.startsWith("order.") ? `order_facts.${p.binding.slice(6)}` : `profile_summary.${p.binding}`),
             ])}
           />
         </details>

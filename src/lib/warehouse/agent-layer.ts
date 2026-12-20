@@ -10,24 +10,11 @@ import { DuckDBInstance, type DuckDBConnection } from "@duckdb/node-api";
 import type { Role } from "../ontology/types";
 import type { OrderFact } from "../profile/order-facts";
 import { toSnake } from "./layers";
+import { ORDER_FACT_COLUMNS, PROFILE_COLUMNS } from "./agent-columns";
+
+export { ORDER_FACT_COLUMNS, PROFILE_COLUMNS };
 
 const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
-
-/** Column types of marts.profile_summary, in the order of ProfileLite. */
-export const PROFILE_COLUMNS: Record<string, string> = {
-  id: "VARCHAR", name: "VARCHAR", email: "VARCHAR", phone: "VARCHAR", city: "VARCHAR", region: "VARCHAR", country: "VARCHAR", segment: "VARCHAR",
-  orders: "BIGINT", revenue: "DOUBLE", clv: "DOUBLE", churnRisk: "DOUBLE", churnBand: "VARCHAR", recencyDays: "BIGINT", topCategory: "VARCHAR",
-  emailConsent: "BOOLEAN", consentConflict: "BOOLEAN", loyaltyTier: "VARCHAR", tickets: "BIGINT", avgCsat: "DOUBLE", sources: "VARCHAR[]", records: "BIGINT",
-  householdSize: "BIGINT", householdId: "VARCHAR", sessions30d: "BIGINT", nba: "VARCHAR", nbaRule: "VARCHAR", postcode: "VARCHAR", age: "BIGINT",
-  fulfilledOrders: "BIGINT", returns: "BIGINT", aov: "DOUBLE", categories: "VARCHAR[]", emailSent: "BIGINT", emailOpens: "BIGINT",
-};
-
-/** Column types of marts.order_facts. */
-export const ORDER_FACT_COLUMNS: Record<keyof OrderFact, string> = {
-  orderId: "VARCHAR", profileId: "VARCHAR", orderDate: "DATE", orderMonth: "VARCHAR", channel: "VARCHAR", storeId: "VARCHAR", category: "VARCHAR", items: "BIGINT",
-  totalEur: "DOUBLE", discountEur: "DOUBLE", status: "VARCHAR", netEur: "DOUBLE", country: "VARCHAR", region: "VARCHAR", city: "VARCHAR", segment: "VARCHAR",
-  loyaltyTier: "VARCHAR", emailConsent: "BOOLEAN",
-};
 
 /** Masked select list for the profile summary, mirroring the mask_pii policy. */
 export const MASKED_PROFILE_COLUMNS = `

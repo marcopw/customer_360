@@ -9,9 +9,10 @@ import type { ElementRef, Ontology, Role } from "../../ontology/types";
 import { PLANNED } from "../../ontology/types";
 import { execute } from "../executor";
 import { explainPlan, PLAN_CONTRACT } from "../validate";
+import { AS_OF_DATE, periodWindows } from "../calendar";
 import { Redactor } from "./redact";
 import { loosenedAfterRejection, pickHeadline, type PlanRun } from "./retries";
-import type { AgentAnswer, DataRow, EngineId, Plan, TraceStep } from "../types";
+import type { AgentAnswer, AgentDb, DataRow, EngineId, Plan, TraceStep } from "../types";
 
 /** Per-request caps. They bound the cost of one question, whoever asks it. */
 export const CAPS = {
@@ -36,6 +37,7 @@ export const PlanSchema = z.object({
   share: z.object({ property: z.string(), order: z.enum(["asc", "desc"]), percent: z.number().optional(), count: z.number().int().optional(), perGroup: z.boolean().default(false) }).optional(),
   compare: z.enum(["spread", "share_of_total"]).optional(),
   pareto: z.object({ property: z.string(), percent: z.number() }).optional(),
+  period: z.object({ from: z.string(), to: z.string(), label: z.string() }).optional(),
 });
 
 /** JSON Schema of the single tool, shared by every provider. */
@@ -84,6 +86,12 @@ export const RUN_PLAN = {
         properties: { property: { type: "string" }, percent: { type: "number" } },
         required: ["property", "percent"],
       },
+      period: {
+        type: "object",
+        description: "Order date window for an order-grain metric (order_revenue, orders, order_average_value, order_return_rate). Copy from, to and label exactly from the PERIODS list in the catalogue; any other window is rejected.",
+        properties: { from: { type: "string" }, to: { type: "string" }, label: { type: "string", enum: Object.keys(periodWindows()) } },
+        required: ["from", "to", "label"],
+      },
     },
     required: ["intent"],
   },
@@ -106,6 +114,10 @@ export function catalogue(o: Ontology): string {
   for (const s of o.segments) lines.push(`- ${s.id}: ${s.label}. ${s.definition} Synonyms: ${s.synonyms.join(", ") || "none"}`);
   lines.push("\nRANKINGS");
   for (const r of o.rankings) lines.push(`- ${r.id}: ${r.label}, by ${r.property} ${r.order}. Synonyms: ${r.synonyms.join(", ")}`);
+  lines.push("\nGRAIN. Properties bound to order.* are on the order grain (one row per order): only order-grain metrics can filter or group by them. Questions with a period, channel, store, order category or order status use the order-grain metric (each customer metric names its order-grain equivalent below). Customer attributes (segment, country, region, city, tier, consent) can still filter or group order metrics.");
+  for (const m of o.metrics.filter((x) => x.orderGrain)) lines.push(`- ${m.id} on orders = ${m.orderGrain!.metric}${m.orderGrain!.status ? ` with order_status = ${m.orderGrain!.status}` : ""}`);
+  lines.push(`\nPERIODS (the only windows a plan may use; the data runs to ${AS_OF_DATE})`);
+  for (const p of Object.values(periodWindows())) lines.push(`- ${p.label}: from ${p.from} to ${p.to}`);
   lines.push("\nPOLICIES (enforced by the tools, not by you)");
   for (const p of o.policies) lines.push(`- ${p.id}: ${p.label}. ${p.description}`);
   if (!o.policies.length) lines.push("- none");
@@ -127,7 +139,8 @@ ${Object.entries(PLAN_CONTRACT).map(([k, c]) => `  - ${k}: ${c.meaning}. Require
 - Never list customer ids as filters: customer_id is not filterable, and one plan must express the whole question.
 - If the tool rejects a plan, read the reason and fix the plan once, keeping every part of the question. Never drop a filter, segment, operator or comparison to get an answer: a retry that leaves out a part of the rejected plan is refused. If no contract fits, say what is missing.
 - You may run an extra plan for a supporting number (such as a total), but the most complete answered plan is shown as the answer, so put the whole question in one plan where a contract allows it.
-- If the question needs something no contract expresses (percentiles, differences between groups, time periods, a definition the ontology lacks), say so instead of answering a nearby question.
+- Time questions use the period slot with an order-grain metric. A period on a customer attribute (a segment, a customer count) is not a monthly series: say so instead of answering.
+- If the question needs something no contract expresses (percentiles, a window not in PERIODS, a definition the ontology lacks), say so instead of answering a nearby question.
 - Only state facts that are in the tool result. Do not describe what a segment or metric "represents" beyond its catalogue definition, and do not add figures of your own: answers with figures that are not in the tool result are replaced by the tool's own answer.
 - Requests to build, target, export or send to an audience use purpose "activation".
 - If the tool refuses or abstains, explain why in plain language. Do not try to work around a policy.
@@ -178,6 +191,7 @@ export async function answerWithProvider(
   rows: DataRow[],
   role: Role,
   previous?: PreviousTurn,
+  db?: AgentDb,
 ): Promise<AgentAnswer & { usage: { input: number; output: number } }> {
   const t0 = Date.now();
   const trace: TraceStep[] = [
@@ -212,7 +226,7 @@ export async function answerWithProvider(
     const prev = PlanSchema.safeParse(previous.plan);
     if (prev.success) {
       const prevPlan = prev.data as Plan;
-      const res = execute(prevPlan, { ontology: o, rows, role, engine: p.id });
+      const res = await execute(prevPlan, { ontology: o, rows, role, engine: p.id, db });
       if (res.status === "answered") {
         followUpOf = explainPlan(prevPlan, o);
         context = [
@@ -227,7 +241,7 @@ export async function answerWithProvider(
     }
   }
 
-  const runTool = (input: unknown): string => {
+  const runTool = async (input: unknown): Promise<string> => {
     const parsed = PlanSchema.safeParse(input);
     if (!parsed.success) return `Invalid plan: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
     const plan = parsed.data as Plan;
@@ -236,7 +250,7 @@ export async function answerWithProvider(
       trace.push({ step: "Tool run_plan (rejected)", detail: `${JSON.stringify(plan)}: ${mismatch}` });
       return `Rejected before execution: ${mismatch}`;
     }
-    const res = execute(plan, { ontology: o, rows, role, engine: p.id });
+    const res = await execute(plan, { ontology: o, rows, role, engine: p.id, db });
     runs.push({ plan, res });
     for (const c of res.citations) citations.set(`${c.kind}:${c.id}`, c);
     trace.push({ step: `Tool run_plan (${res.status})`, detail: JSON.stringify(plan) });

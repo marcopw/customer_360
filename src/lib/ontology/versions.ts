@@ -5,7 +5,8 @@
  *      and no governance policies
  *  v3  curated and governed (corrected definitions, richer vocabulary, PII and consent policies)
  */
-import { CATEGORIES, CITIES, COUNTRY_NAMES, PLACE_SYNONYMS } from "../data/reference";
+import { CATEGORIES, CITIES, COUNTRY_NAMES, PLACE_SYNONYMS, STORES } from "../data/reference";
+import { ONLINE } from "../profile/order-facts";
 import type { OntClass, OntMetric, OntPolicy, OntProperty, OntRanking, OntRelation, OntSegment, Ontology } from "./types";
 
 const REGIONS = [...new Set(CITIES.map((c) => c.region))];
@@ -24,6 +25,19 @@ const classes: OntClass[] = [
   { id: "source_record", label: "Source record", synonyms: ["source records", "records", "duplicates"], description: "A customer row in one operational system before resolution.", owner: "Customer Data Platform team", sourceTables: ["crm_contacts", "shop_customers", "loyalty_members", "support_tickets", "esp_subscribers"] },
   { id: "household", label: "Household", synonyms: ["households", "home"], description: "Profiles sharing a street address and postcode.", owner: "Customer Data Platform team", sourceTables: ["golden_profiles"] },
 ];
+
+const CATEGORY_SYNONYMS: Record<string, string[]> = {
+  tents: ["tents", "tent", "shelters"],
+  footwear: ["boots", "hiking boots", "footwear", "shoes"],
+  jackets: ["jackets", "waterproofs", "waterproof jackets"],
+  packs: ["rucksacks", "backpacks", "packs"],
+  sleep: ["sleeping bags", "sleeping mats"],
+  climbing: ["climbing gear", "climbing"],
+  cycling: ["bikes", "cycling"],
+  cooking: ["stoves", "camp cooking"],
+  kids: ["kids gear", "kids"],
+  accessories: ["accessories"],
+};
 
 const p = (x: Omit<OntProperty, "filterable" | "groupable"> & Partial<Pick<OntProperty, "filterable" | "groupable">>): OntProperty => ({ filterable: true, groupable: false, ...x });
 
@@ -69,19 +83,29 @@ const properties: OntProperty[] = [
     datatype: "list",
     pii: "none",
     values: CATEGORIES.map((c) => c.id),
-    valueSynonyms: {
-      tents: ["tents", "tent", "shelters"],
-      footwear: ["boots", "hiking boots", "footwear", "shoes"],
-      jackets: ["jackets", "waterproofs", "waterproof jackets"],
-      packs: ["rucksacks", "backpacks", "packs"],
-      sleep: ["sleeping bags", "sleeping mats"],
-      climbing: ["climbing gear", "climbing"],
-      cycling: ["bikes", "cycling"],
-      cooking: ["stoves", "camp cooking"],
-      kids: ["kids gear", "kids"],
-      accessories: ["accessories"],
-    },
+    valueSynonyms: CATEGORY_SYNONYMS,
   }),
+  // ---- order grain: properties of one order, read from the order facts mart ----
+  p({ id: "order_channel", classId: "order", label: "Channel", synonyms: ["channel", "channels", "sales channel", "sales channels"], description: "Where the order was placed: web, app or store.", binding: "order.channel", datatype: "enum", pii: "none", groupable: true, values: ["web", "app", "store"], valueSynonyms: { web: ["website", "webshop", "online shop", "web shop"], app: ["mobile app", "the app"], store: ["in-store", "in store", "physical stores", "retail stores"] } }),
+  p({
+    id: "order_store",
+    classId: "order",
+    label: "Store",
+    synonyms: ["store", "stores", "shop", "shops", "branch", "branches"],
+    description: `Store of an in-store order, by store name. Web and app orders have no store and group as "${ONLINE}"; they never count as a store.`,
+    binding: "order.storeName",
+    datatype: "enum",
+    pii: "none",
+    groupable: true,
+    values: [...STORES.map((s) => s.name), ONLINE],
+  }),
+  p({ id: "order_category", classId: "order", label: "Order category", synonyms: ["order category", "product category", "product categories", "category", "categories"], description: "Merchandise category of the order line.", binding: "order.category", datatype: "enum", pii: "none", groupable: true, values: CATEGORIES.map((c) => c.id), valueSynonyms: CATEGORY_SYNONYMS }),
+  p({ id: "order_status", classId: "order", label: "Order status", synonyms: ["order status", "status"], description: "fulfilled, returned or cancelled. Order counts leave out cancelled orders unless a question asks for them.", binding: "order.status", datatype: "enum", pii: "none", groupable: true, values: ["fulfilled", "returned", "cancelled"], valueSynonyms: { cancelled: ["canceled"] } }),
+  p({ id: "order_date", classId: "order", label: "Order date", synonyms: ["order date"], description: "Date the order was placed. Used through a period (last month, this year), never as a free-text filter.", binding: "order.orderDate", datatype: "date", pii: "none", filterable: false }),
+  p({ id: "order_net_revenue", classId: "order", label: "Order net revenue", synonyms: ["order value"], description: "total_eur - discount_eur for a fulfilled order, else 0.", binding: "order.netEur", datatype: "number", pii: "none", filterable: false }),
+  p({ id: "order_is_fulfilled", classId: "order", label: "Fulfilled (1/0)", synonyms: [], description: "1 for a fulfilled order, else 0.", binding: "order.isFulfilled", datatype: "number", pii: "none", filterable: false }),
+  p({ id: "order_is_returned", classId: "order", label: "Returned (1/0)", synonyms: [], description: "1 for a returned order, else 0.", binding: "order.isReturned", datatype: "number", pii: "none", filterable: false }),
+  p({ id: "order_is_placed", classId: "order", label: "Placed (1/0)", synonyms: [], description: "1 unless cancelled.", binding: "order.isPlaced", datatype: "number", pii: "none", filterable: false }),
   p({ id: "top_category", classId: "product_category", label: "Favourite category", synonyms: ["favourite category", "top category"], description: "Category with the highest spend.", binding: "topCategory", datatype: "enum", pii: "none", groupable: true, values: CATEGORIES.map((c) => c.id) }),
   p({ id: "loyalty_tier", classId: "loyalty_membership", label: "Loyalty tier", synonyms: ["loyalty tier", "tier"], description: "Kestrel Rewards tier.", binding: "loyaltyTier", datatype: "enum", pii: "none", groupable: true, values: ["Gold", "Silver", "Bronze"], ordered: true }),
   p({ id: "ticket_count", classId: "support_ticket", label: "Support tickets", synonyms: ["number of tickets"], description: "Tickets raised by the customer.", binding: "tickets", datatype: "number", pii: "none" }),
@@ -105,11 +129,11 @@ const relations: OntRelation[] = [
 
 const metrics: OntMetric[] = [
   { id: "customer_count", label: "Number of customers", synonyms: ["number of customers", "customer count"], description: "Distinct golden profiles.", calc: { kind: "count" }, unit: "count" },
-  { id: "total_revenue", label: "Total revenue", synonyms: ["revenue", "total revenue", "sales", "total sales", "turnover"], description: "Sum of fulfilled order value net of discounts.", calc: { kind: "sum", property: "customer_revenue" }, unit: "eur" },
-  { id: "average_order_value", label: "Average order value", synonyms: ["average order value", "aov", "average basket", "basket size"], description: "Net revenue divided by fulfilled orders.", calc: { kind: "ratio", numerator: "customer_revenue", denominator: "fulfilled_order_count" }, unit: "eur" },
-  { id: "orders_placed", label: "Orders placed", synonyms: ["orders", "orders placed", "number of orders", "purchases", "order volume"], description: "Total orders across customers, excluding cancelled orders (returned orders count). Same population as each profile's order count.", calc: { kind: "sum", property: "order_count" }, unit: "count" },
-  { id: "fulfilled_orders", label: "Fulfilled orders", synonyms: ["fulfilled orders", "delivered orders"], description: "Total orders with status fulfilled: delivered and not returned.", calc: { kind: "sum", property: "fulfilled_order_count" }, unit: "count" },
-  { id: "returned_orders", label: "Returned orders", synonyms: ["returned orders", "returns", "orders returned", "orders were returned", "orders have been returned"], description: "Total orders with status returned.", calc: { kind: "sum", property: "returned_order_count" }, unit: "count" },
+  { id: "total_revenue", label: "Total revenue", synonyms: ["revenue", "total revenue", "sales", "total sales", "turnover"], description: "Sum of fulfilled order value net of discounts.", calc: { kind: "sum", property: "customer_revenue" }, unit: "eur", orderGrain: { metric: "order_revenue" } },
+  { id: "average_order_value", label: "Average order value", synonyms: ["average order value", "aov", "average basket", "basket size"], description: "Net revenue divided by fulfilled orders.", calc: { kind: "ratio", numerator: "customer_revenue", denominator: "fulfilled_order_count" }, unit: "eur", orderGrain: { metric: "order_average_value" } },
+  { id: "orders_placed", label: "Orders placed", synonyms: ["orders", "orders placed", "number of orders", "purchases", "order volume"], description: "Total orders across customers, excluding cancelled orders (returned orders count). Same population as each profile's order count.", calc: { kind: "sum", property: "order_count" }, unit: "count", orderGrain: { metric: "orders" } },
+  { id: "fulfilled_orders", label: "Fulfilled orders", synonyms: ["fulfilled orders", "delivered orders"], description: "Total orders with status fulfilled: delivered and not returned.", calc: { kind: "sum", property: "fulfilled_order_count" }, unit: "count", orderGrain: { metric: "orders", status: "fulfilled" } },
+  { id: "returned_orders", label: "Returned orders", synonyms: ["returned orders", "returns", "orders returned", "orders were returned", "orders have been returned"], description: "Total orders with status returned.", calc: { kind: "sum", property: "returned_order_count" }, unit: "count", orderGrain: { metric: "orders", status: "returned" } },
   {
     id: "return_rate",
     label: "Return rate",
@@ -117,7 +141,13 @@ const metrics: OntMetric[] = [
     description: "Returned orders divided by orders placed. Cancelled orders are excluded from both sides; a return is an order with status returned. No answer when there are no orders.",
     calc: { kind: "ratio", numerator: "returned_order_count", denominator: "order_count" },
     unit: "pct",
+    orderGrain: { metric: "order_return_rate" },
   },
+  // ---- order grain: computed over order facts, used for period, channel, store, category and status questions ----
+  { id: "order_revenue", label: "Order revenue", synonyms: ["order revenue", "order line revenue"], description: "Net revenue of fulfilled orders (total minus discount) on the order grain. Equals Total revenue when no period, channel, store, category or status narrows it.", calc: { kind: "sum", property: "order_net_revenue" }, unit: "eur" },
+  { id: "orders", label: "Orders", synonyms: [], description: "Number of orders on the order grain. Cancelled orders are left out unless the plan filters on order status.", calc: { kind: "count", grain: "order" }, unit: "count" },
+  { id: "order_average_value", label: "Average order value (orders)", synonyms: [], description: "Order revenue divided by fulfilled orders, on the order grain.", calc: { kind: "ratio", numerator: "order_net_revenue", denominator: "order_is_fulfilled" }, unit: "eur" },
+  { id: "order_return_rate", label: "Return rate (orders)", synonyms: [], description: "Returned orders divided by orders placed (cancelled excluded), on the order grain.", calc: { kind: "ratio", numerator: "order_is_returned", denominator: "order_is_placed" }, unit: "pct" },
   { id: "average_clv", label: "Average lifetime value", synonyms: ["average lifetime value", "average customer lifetime value", "average clv", "avg clv"], description: "Mean customer lifetime value.", calc: { kind: "avg", property: "lifetime_value" }, unit: "eur" },
   { id: "average_churn_risk", label: "Average churn risk", synonyms: ["average churn risk"], description: "Mean churn probability.", calc: { kind: "avg", property: "churn_risk" }, unit: "pct" },
   { id: "tickets_raised", label: "Support tickets raised", synonyms: ["support tickets", "tickets raised", "ticket volume"], description: "Total tickets across customers.", calc: { kind: "sum", property: "ticket_count" }, unit: "count" },

@@ -15,6 +15,8 @@ export interface Plan {
   compare?: "spread" | "share_of_total";
   /** Operator: the fewest customers whose combined measure reaches a percent of the total (a Pareto question). */
   pareto?: { property: string; percent: number };
+  /** Order date window (inclusive, YYYY-MM-DD) from the calendar module, for order-grain metrics only. */
+  period?: { from: string; to: string; label: string };
   purpose: "analysis" | "activation";
 }
 
@@ -123,3 +125,11 @@ export interface ChartSpec {
 
 /** The physical row the executor reads. Mirrors ProfileLite. */
 export type DataRow = Record<string, string | number | boolean | null | string[]>;
+
+/**
+ * Read-only access to the agent's role views in DuckDB. Every statement is checked against the
+ * role's schemas before it runs (the same guard as the SQL console), with a timeout and a row cap.
+ */
+export interface AgentDb {
+  query(sql: string, params: Record<string, string | number | boolean>, role: import("../ontology/types").Role): Promise<Record<string, unknown>[]>;
+}

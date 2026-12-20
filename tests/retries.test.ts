@@ -84,7 +84,7 @@ describe("answer selection across plan retries", () => {
 
 describe("plan comparison", () => {
   const plan = (p: Partial<Plan>): Plan => ({ intent: "aggregate", segments: [], filters: [], fields: [], purpose: "analysis", ...p });
-  it("calls a plan looser only when it has a strict subset of the parts of the same question", () => {
+  it("calls a plan looser only when it has a strict subset of the parts of the same question", async () => {
     const strict = plan({ metric: "customer_count", filters: [{ property: "region", op: "=", value: "Utrecht" }], share: { property: "customer_revenue", order: "desc", percent: 20, perGroup: false } });
     const bare = plan({ metric: "customer_count", filters: [{ property: "region", op: "=", value: "Utrecht" }] });
     expect(isLooser(bare, strict)).toBe(true);

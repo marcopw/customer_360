@@ -8,9 +8,12 @@ import { eur, num, pct } from "../money";
 import type { Condition, ElementRef, OntProperty, Ontology, Role } from "../ontology/types";
 import { PLANNED } from "../ontology/types";
 import { relationPath } from "../ontology/utils";
-import type { AgentAnswer, DataRow, Plan, TraceStep } from "./types";
+import type { AgentAnswer, AgentDb, DataRow, Plan, TraceStep } from "./types";
+import { describeWindow } from "./calendar";
+import { ONLINE } from "../profile/order-facts";
+import { compileOrderQuery } from "./sql";
 import { decideChart, describeChart, SUPPRESS_WORDS } from "./chart-spec";
-import { explainPlan, PLAN_CONTRACT, shareWords, type Slot, uncoveredSlots, validatePlan } from "./validate";
+import { explainPlan, metricGrain, PLAN_CONTRACT, shareWords, type Slot, uncoveredSlots, validatePlan } from "./validate";
 
 const fmtNumber = (v: number, unit?: string) => {
   if (unit === "eur") return eur(v, v % 1 ? 2 : 0);
@@ -46,6 +49,12 @@ const displayValue = (prop: OntProperty, v: unknown): string => {
   return String(v);
 };
 
+/** A group key or filter value as people read it: category labels instead of ids. */
+const valueLabel = (prop: OntProperty, v: unknown): string => {
+  if (prop.binding === "topCategory" || prop.binding === "categories" || prop.binding === "order.category") return CATEGORIES.find((c) => c.id === v)?.label ?? String(v);
+  return String(v);
+};
+
 function test(row: DataRow, prop: OntProperty, c: Condition): boolean {
   const v = row[prop.binding];
   if (c.op === "contains") return Array.isArray(v) && v.includes(String(c.value));
@@ -73,6 +82,8 @@ export interface ExecuteContext {
   engine: AgentAnswer["engine"];
   trace?: TraceStep[];
   citations?: ElementRef[];
+  /** The role views in DuckDB. Order-grain plans run here as compiled SQL. */
+  db?: AgentDb;
 }
 
 /**
@@ -80,7 +91,7 @@ export interface ExecuteContext {
  * then run; afterwards every filled slot must have been applied, or the answer becomes a
  * refusal. No part of a plan is ever dropped silently.
  */
-export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
+export async function execute(plan: Plan, ctx: ExecuteContext): Promise<AgentAnswer> {
   const o = ctx.ontology;
   const trace: TraceStep[] = [...(ctx.trace ?? [])];
   const problems = validatePlan(plan, o);
@@ -103,7 +114,7 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
   trace.push({ step: "Check plan", detail: `Shape and types match the ${plan.intent} contract (${PLAN_CONTRACT[plan.intent].meaning}).` });
   const applied = new Set<Slot>();
   const personal = new Set<string>();
-  const ran = run(plan, { ...ctx, trace }, applied, personal);
+  const ran = await run(plan, { ...ctx, trace }, applied, personal);
   // every personal value the answer shows, so the language-model layer can keep them from the model
   const ans = personal.size ? { ...ran, personal: [...personal] } : ran;
   if (ans.status !== "answered") return ans;
@@ -122,7 +133,7 @@ export function execute(plan: Plan, ctx: ExecuteContext): AgentAnswer {
   return decision.chart ? { ...done, chart: decision.chart } : done;
 }
 
-function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<string>): AgentAnswer {
+async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<string>): Promise<AgentAnswer> {
   const o = ctx.ontology;
   /** Records a shown value of a personal (pii or sensitive) property and returns it. */
   const pv = (s: string) => {
@@ -250,6 +261,9 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<
       trace.push({ step: "Apply policy", detail: `${consent.label}: only customers with provable email consent are included.` });
     }
   }
+
+  // ---------- order grain: compiled SQL over the role's order facts ----------
+  if (metric && metricGrain(metric, o) === "order") return runOrderPlan();
 
   // ---------- 3. filter ----------
   let rows = ctx.rows;
@@ -623,4 +637,137 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<
     citations: [...cites.values()],
     confidence: 0.9,
   };
+
+  /** Order-grain plans: aggregate, group or top group over the role's order facts, as compiled SQL. */
+  async function runOrderPlan(): Promise<AgentAnswer> {
+    const r4 = (v: number) => Math.round(v * 10000) / 10000;
+    const db = ctx.db;
+    if (!db) return abstain(`"${metric!.label}" is computed over orders, and the order data is not connected here.`, 0.3);
+    const seenKeys = new Set<string>();
+    const conds = conditions.filter(({ c }) => {
+      const k = `${c.property}|${c.op}|${c.value}`;
+      if (seenKeys.has(k)) return false;
+      seenKeys.add(k);
+      return true;
+    });
+    const groupBy = groupProp ? [groupProp] : [];
+    const unitO = metric!.unit;
+    const run1 = async (opts: Parameters<typeof compileOrderQuery>[3]) => {
+      const q = compileOrderQuery(plan, o, ctx.role, opts);
+      trace.push({ step: "SQL", detail: `${q.sql.replace(/\n/g, " ")}${Object.keys(q.params).length ? `  -- params ${JSON.stringify(q.params)}` : ""}` });
+      return db.query(q.sql, q.params, ctx.role);
+    };
+    const res = await run1({ conditions: conds, groupBy, period: true });
+    if (plan.segments.length) applied.add("segments");
+    if (plan.filters.length) applied.add("filters");
+    if (plan.period) applied.add("period");
+    applied.add("metric");
+    const windowText = plan.period ? ` ${plan.period.label} (${describeWindow(plan.period)})` : "";
+    const cancelled = metric!.calc.kind === "count" && !conds.some(({ p }) => p.id === "order_status") ? ", excluding cancelled orders" : "";
+    const scope = conds.length ? ` (${conds.map(({ p, c }) => `${p.label.toLowerCase()} ${c.op === "=" || c.op === "contains" ? "" : c.op + " "}${valueLabel(p, c.value)}`).join(", ")}${consent ? ", consented" : ""})` : "";
+    trace.push({ step: "Filter", detail: `${[...(plan.period ? [`order date ${plan.period.from} to ${plan.period.to}`] : []), ...conds.map(({ p, c }) => `${p.label} ${c.op} ${c.value}`)].join(" AND ") || "No filters"}${cancelled ? "; cancelled orders left out" : ""}` });
+
+    if (plan.intent === "aggregate") {
+      const row = res[0] ?? { value: 0, n: 0, orders: 0 };
+      if (row.value === null || row.value === undefined) return abstain(`${metric!.label} is undefined${windowText}${scope}: there is nothing to divide by.`, 0.6);
+      const value = r4(Number(row.value));
+      trace.push({ step: "Aggregate", detail: `${metric!.label} = ${fmtNumber(value, unitO)} over ${num(Number(row.orders))} orders from ${num(Number(row.n))} customers` });
+      if (plan.compare === "share_of_total") {
+        const all = await run1({ conditions: [], groupBy: [], period: false });
+        const total = r4(Number(all[0]?.value ?? 0));
+        const share = total ? r4(value / total) : 0;
+        applied.add("compare");
+        return {
+          ...base,
+          status: "answered",
+          text: `${metric!.label}${windowText}${scope}: ${fmtNumber(value, unitO)}, which is ${pct(share)} of ${fmtNumber(total, unitO)} for all orders${cancelled}.`,
+          value,
+          unit: unitO,
+          shareOfTotal: { value, total, share },
+          citations: [...cites.values()],
+          confidence: 0.9,
+        };
+      }
+      return { ...base, status: "answered", text: `${metric!.label}${windowText}${scope}: ${fmtNumber(value, unitO)}${cancelled}.`, value, unit: unitO, citations: [...cites.values()], confidence: 0.9 };
+    }
+
+    // group and top group: one row per value of the grouping, with the customers behind it
+    applied.add("groupBy");
+    let out = res.map((r) => ({ key: String(r.g0), value: r4(Number(r.value ?? 0)), n: Number(r.n) }));
+    const k = policy("min_group_size");
+    let hiddenGroups = 0;
+    if (k) {
+      const min = Number(k.params?.k ?? 5);
+      hiddenGroups = out.filter((g) => g.n < min).length;
+      if (hiddenGroups) {
+        policies.push(k.id);
+        cite("policy", k.id, k.label);
+        trace.push({ step: "Apply policy", detail: `${k.label}: ${hiddenGroups} group(s) with fewer than ${min} customers hidden.` });
+      }
+      out = out.filter((g) => g.n >= min);
+    }
+    out.sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
+    const gp = groupProp!;
+    const label = (key: string) => valueLabel(gp, key);
+    const withN = (g: { key: string; value: number; n: number }) => ({ key: g.key, value: g.value, n: g.n, ...(label(g.key) !== g.key ? { label: label(g.key) } : {}) });
+    const hiddenField = hiddenGroups ? { hiddenGroups } : {};
+    const hiddenText = hiddenGroups ? ` ${hiddenGroups} group(s) with fewer than ${Number(k?.params?.k ?? 5)} customers are hidden.` : "";
+    const table = { columns: [gp.label, metric!.label, "Customers"], rows: out.map((g) => [label(g.key), fmtNumber(g.value, unitO), num(g.n)] as (string | number)[]) };
+    trace.push({ step: "Aggregate", detail: `${metric!.label} by ${gp.label}: ${out.length} groups` });
+    // "Online" groups web and app orders: it is not a store, so it never wins a store ranking
+    const online = gp.binding === "order.storeName" && out.some((g) => g.key === ONLINE) ? ` Web and app orders have no store and are shown as "${ONLINE}".` : "";
+    if (plan.intent === "top_group") {
+      const contenders = out.filter((g) => !(gp.binding === "order.storeName" && g.key === ONLINE) && g.key !== "Unknown");
+      const top = contenders[0];
+      if (!top) return abstain("No groups to compare.", 0.5);
+      return {
+        ...base,
+        status: "answered",
+        text: `${label(top.key)} leads on ${metric!.label.toLowerCase()}${windowText} with ${fmtNumber(top.value, unitO)}${scope}${cancelled}.${online}${hiddenText}`,
+        label: top.key,
+        value: top.value,
+        unit: unitO,
+        groups: out.map(withN),
+        ...hiddenField,
+        table,
+        citations: [...cites.values()],
+        confidence: 0.9,
+      };
+    }
+    if (plan.compare === "spread" && out.length >= 2) {
+      const all = await run1({ conditions: conds, groupBy: [], period: true });
+      const overall = r4(Number(all[0]?.value ?? 0));
+      const ranked = out.filter((g) => g.key !== "Unknown" && g.key !== ONLINE).length >= 2 ? out.filter((g) => g.key !== "Unknown" && g.key !== ONLINE) : out;
+      const hi = ranked[0];
+      const lo = ranked[ranked.length - 1];
+      const c = { overall, highest: hi.key, lowest: lo.key, gap: r4(hi.value - lo.value) };
+      applied.add("compare");
+      return {
+        ...base,
+        status: "answered",
+        text: `${metric!.label}${windowText} by ${gp.label.toLowerCase()}${scope}: highest ${label(c.highest)} ${fmtNumber(hi.value, unitO)}, lowest ${label(c.lowest)} ${fmtNumber(lo.value, unitO)}, a gap of ${fmtNumber(c.gap, unitO)}. Overall: ${fmtNumber(overall, unitO)}${cancelled}.${online}${hiddenText}`,
+        unit: unitO,
+        comparison: c,
+        groups: out.map((g) => ({ ...withN(g), diff: r4(g.value - overall) })),
+        ...hiddenField,
+        table: { columns: [gp.label, metric!.label, "Difference from overall", "Customers"], rows: out.map((g) => [label(g.key), fmtNumber(g.value, unitO), `${g.value >= overall ? "+" : "−"}${fmtNumber(Math.abs(g.value - overall), unitO)}`, num(g.n)]) },
+        citations: [...cites.values()],
+        confidence: 0.9,
+      };
+    }
+    return {
+      ...base,
+      status: "answered",
+      text: `${metric!.label}${windowText} by ${gp.label.toLowerCase()}${scope}: ${out
+        .slice(0, 4)
+        .map((g) => `${label(g.key)} ${fmtNumber(g.value, unitO)}`)
+        .join(", ")}${out.length > 4 ? ` and ${out.length - 4} more` : ""}${cancelled}.${online}${hiddenText}`,
+      unit: unitO,
+      groups: out.map(withN),
+      ...hiddenField,
+      table,
+      citations: [...cites.values()],
+      confidence: 0.9,
+    };
+  }
 }

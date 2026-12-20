@@ -14,17 +14,33 @@
  * 3. Coverage after execution: the executor reports which slots it applied, and any filled
  *    slot it did not apply turns the answer into a refusal (see `uncoveredSlots`).
  */
-import type { OntProperty, Ontology } from "../ontology/types";
+import type { OntMetric, OntProperty, Ontology } from "../ontology/types";
+import { bindingGrain, PLANNED } from "../ontology/types";
+import { describeWindow, resolvePeriod } from "./calendar";
 import type { Plan } from "./types";
 
-export type Slot = "metric" | "segments" | "filters" | "share" | "groupBy" | "rank" | "compare" | "pareto" | "entity" | "fields";
+export type Slot = "metric" | "segments" | "filters" | "share" | "groupBy" | "rank" | "compare" | "pareto" | "period" | "entity" | "fields";
+
+/** The grain a property is read on: one row per customer, or one row per order. */
+export const propertyGrain = (p: OntProperty): "customer" | "order" => (p.binding === PLANNED ? "customer" : bindingGrain(p.binding));
+
+/** The grain a metric is computed on. */
+export function metricGrain(m: OntMetric, o: Ontology): "customer" | "order" {
+  if (m.calc.kind === "count") return m.calc.grain ?? "customer";
+  const id = m.calc.kind === "ratio" ? m.calc.numerator : m.calc.property;
+  const p = o.properties.find((x) => x.id === id);
+  return p ? propertyGrain(p) : "customer";
+}
+
+/** Intents an order-grain metric can be used with. */
+export const ORDER_INTENTS: Plan["intent"][] = ["aggregate", "group", "top_group"];
 export type Intent = Plan["intent"];
 
 /** Which slots each intent needs and which it may use. Anything else must be empty. */
 export const PLAN_CONTRACT: Record<Intent, { required: Slot[]; optional: Slot[]; meaning: string }> = {
-  aggregate: { required: ["metric"], optional: ["segments", "filters", "share", "compare"], meaning: "one number: a metric over the matching customers" },
-  group: { required: ["metric", "groupBy"], optional: ["segments", "filters", "share", "compare"], meaning: "a metric for each value of a groupable property" },
-  top_group: { required: ["metric", "groupBy"], optional: ["segments", "filters", "share"], meaning: "the group with the highest metric" },
+  aggregate: { required: ["metric"], optional: ["segments", "filters", "share", "compare", "period"], meaning: "one number: a metric over the matching customers (or orders, for an order metric)" },
+  group: { required: ["metric", "groupBy"], optional: ["segments", "filters", "share", "compare", "period"], meaning: "a metric for each value of a groupable property" },
+  top_group: { required: ["metric", "groupBy"], optional: ["segments", "filters", "share", "period"], meaning: "the group with the highest metric" },
   rank: { required: ["rank"], optional: ["segments", "filters", "fields"], meaning: "the top N customers by a numeric property" },
   top_per_group: { required: ["rank", "groupBy"], optional: ["segments", "filters", "fields"], meaning: "the top N customers by a numeric property within each group" },
   pareto: { required: ["pareto"], optional: ["segments", "filters"], meaning: "the fewest customers whose combined measure reaches a percent of the total (how many customers make up 80% of revenue)" },
@@ -48,6 +64,7 @@ export function filledSlots(p: Plan): Slot[] {
   if (p.share) out.push("share");
   if (p.compare) out.push("compare");
   if (p.pareto) out.push("pareto");
+  if (p.period) out.push("period");
   if (p.groupBy) out.push("groupBy");
   if (p.rank) out.push("rank");
   if (p.entity) out.push("entity");
@@ -62,6 +79,7 @@ const SLOT_WORDS: Record<Slot, string> = {
   share: "a top-percentage operator",
   compare: "a comparison",
   pareto: "a Pareto operator",
+  period: "a period",
   groupBy: "a grouping",
   rank: "a ranking",
   entity: "a single customer",
@@ -146,6 +164,29 @@ export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
     if (!(plan.pareto.percent > 0 && plan.pareto.percent <= 100)) problems.push({ slot: "pareto", message: "A Pareto share must be above 0 and at most 100 percent." });
   }
   for (const f of plan.fields ?? []) if (!prop(f)) problems.push({ slot: "fields", message: `"${f}" is not a property in this ontology version.` });
+
+  // grain: order properties and periods need an order metric; order metrics only aggregate, group and pick a top group
+  const metric = plan.metric ? o.metrics.find((m) => m.id === plan.metric) : undefined;
+  const orderGrain = !!metric && metricGrain(metric, o) === "order";
+  const orderProps = [...(plan.filters ?? []).map((f) => f.property), ...(plan.groupBy ? [plan.groupBy] : []), ...(plan.fields ?? []), ...(plan.rank ? [plan.rank.property] : []), ...(plan.share ? [plan.share.property] : []), ...(plan.pareto ? [plan.pareto.property] : [])]
+    .map(prop)
+    .filter((p): p is OntProperty => !!p && propertyGrain(p) === "order");
+  if (orderProps.length && !orderGrain) {
+    const hint = metric?.orderGrain ? ` Use ${metric.orderGrain.metric} instead of ${metric.id}.` : "";
+    problems.push({ slot: orderProps.some((p) => p.id === plan.groupBy) ? "groupBy" : "filters", message: `${orderProps.map(label).join(", ")} ${orderProps.length > 1 ? "are" : "is"} on the order grain, so only an order metric can use ${orderProps.length > 1 ? "them" : "it"}.${hint}` });
+  }
+  if (orderGrain) {
+    if (!ORDER_INTENTS.includes(plan.intent)) problems.push({ slot: "intent", message: `"${metric!.label}" is computed over orders, which supports ${ORDER_INTENTS.join(", ")} plans, not ${plan.intent}.` });
+    if (plan.share) problems.push({ slot: "share", message: `A top share of customers can't be combined with "${metric!.label}", which is computed over orders.` });
+    if (plan.purpose === "activation") problems.push({ slot: "metric", message: "Activation builds an audience of customers, so it can't use an order metric." });
+  }
+  if (plan.period) {
+    const { from, to, label: periodLabel } = plan.period;
+    const agreed = resolvePeriod(String(periodLabel ?? ""));
+    if (!metric || !orderGrain) problems.push({ slot: "period", message: `A period only applies to a metric computed over orders (with an order date)${metric ? `; "${metric.label}" is not one${metric.orderGrain ? `, use ${metric.orderGrain.metric}` : ""}` : ""}.` });
+    if (!agreed) problems.push({ slot: "period", message: `"${periodLabel}" is not an agreed period. Use one of: last month, this month, last year, this year, year to date, last 30 days, last 90 days, last 365 days.` });
+    else if (agreed.from !== from || agreed.to !== to) problems.push({ slot: "period", message: `"${agreed.label}" is ${describeWindow(agreed)} (${agreed.from} to ${agreed.to}), not ${from} to ${to}.` });
+  }
   if (plan.entity && !/^K-\d{5}$/.test(plan.entity)) problems.push({ slot: "entity", message: `"${plan.entity}" is not a customer id (K- followed by five digits).` });
   return problems;
 }
@@ -195,6 +236,9 @@ export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): strin
   }
   if (share) parts.push(`over ${share}`);
   if (scope.length) parts.push(`where ${scope.join(" and ")}`);
+  if (plan.period && used("period")) parts.push(`${plan.period.label} (${describeWindow(plan.period)})`);
+  const m = plan.metric ? o.metrics.find((x) => x.id === plan.metric) : undefined;
+  if (m?.calc.kind === "count" && m.calc.grain === "order" && !(plan.filters ?? []).some((f) => f.property === "order_status")) parts.push("excluding cancelled orders");
   if (used("fields") && plan.fields?.length) parts.push(`showing ${plan.fields.map(prop).join(", ")}`);
   if (plan.purpose === "activation") parts.push("for activation");
   return parts.join(", ");

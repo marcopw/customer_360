@@ -19,6 +19,7 @@
  */
 import { eur, num, pct } from "../money";
 import type { Ontology } from "../ontology/types";
+import { ONLINE } from "../profile/order-facts";
 import type { AgentAnswer, ChartSpec, Plan, SuppressReason } from "./types";
 
 export type ChartDecision = { chart: ChartSpec; reason?: undefined } | { chart: null; reason: SuppressReason };
@@ -114,21 +115,24 @@ export function decideChart(plan: Plan, a: AgentAnswer, o: Ontology): ChartDecis
   const emptyUnknown = all.find((g) => g.key === UNKNOWN && g.value === 0);
   const groups = emptyUnknown ? all.filter((g) => g !== emptyUnknown) : all;
   if (groups.length < 3) return none("too_few_points");
-  const known = groups.filter((g) => g.key !== UNKNOWN);
+  const groupProp = o.properties.find((p) => p.id === plan.groupBy);
+  // groups outside the comparison: no value for the grouping, or web and app orders in a store breakdown
+  const outside = (k: string) => k === UNKNOWN || (groupProp?.binding === "order.storeName" && k === ONLINE);
+  const known = groups.filter((g) => !outside(g.key));
   const ranked = known.length ? known : groups;
   const hi = Math.max(...ranked.map((g) => g.value));
   const lo = Math.min(...ranked.map((g) => g.value));
   if (hi - lo < 0.01 * Math.max(Math.abs(hi), Math.abs(lo))) return none("no_variation");
 
-  const groupProp = o.properties.find((p) => p.id === plan.groupBy);
   const groupWord = (groupProp?.label ?? "group").toLowerCase();
   const plural = groupWord.endsWith("y") ? `${groupWord.slice(0, -1)}ies` : `${groupWord}s`;
   const notes: string[] = [];
   if (emptyUnknown) notes.push(`Customers without a ${groupWord}${emptyUnknown.n !== undefined ? ` (${num(emptyUnknown.n)})` : ""} have ${formatValue(0, a.unit)} and are left out of the chart; they are in the table.`);
   if (a.hiddenGroups) notes.push(`${a.hiddenGroups} ${a.hiddenGroups === 1 ? groupWord : plural} with fewer customers than the minimum group size ${a.hiddenGroups === 1 ? "is" : "are"} hidden.`);
-  const row = (g: (typeof groups)[number]) => ({ key: g.key, label: g.label ?? g.key, value: g.value, ...(g.n !== undefined ? { n: g.n } : {}), ...(g.key === UNKNOWN ? { muted: true } : {}) });
-  // "Unknown" (no value for the grouping) goes last and is never highlighted
-  const unknownLast = [...known, ...groups.filter((g) => g.key === UNKNOWN)];
+  const row = (g: (typeof groups)[number]) => ({ key: g.key, label: g.label ?? g.key, value: g.value, ...(g.n !== undefined ? { n: g.n } : {}), ...(outside(g.key) ? { muted: true } : {}) });
+  // "Unknown" (no value for the grouping) and "Online" in a store breakdown go last and are never highlighted
+  const unknownLast = [...known, ...groups.filter((g) => outside(g.key))];
+  if (groups.some((g) => g.key === ONLINE && outside(g.key))) notes.push(`"${ONLINE}" is web and app orders, which have no store; it is shown last and not ranked.`);
 
   if (plan.compare === "spread" && a.comparison) {
     const c = a.comparison;
@@ -159,7 +163,7 @@ export function decideChart(plan: Plan, a: AgentAnswer, o: Ontology): ChartDecis
       const i = groupProp!.values!.findIndex((v) => v.toLowerCase() === k.toLowerCase());
       return i < 0 ? Number.MAX_SAFE_INTEGER : i;
     };
-    list = [...known].sort((x, y) => pos(x.key) - pos(y.key)).concat(groups.filter((g) => g.key === UNKNOWN));
+    list = [...known].sort((x, y) => pos(x.key) - pos(y.key)).concat(groups.filter((g) => outside(g.key)));
   }
   let rows = list.map(row);
   if (!ordered && rows.length > MAX_BARS) {

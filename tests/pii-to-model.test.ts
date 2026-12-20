@@ -83,7 +83,7 @@ describe("personal data never reaches the model", () => {
 });
 
 describe("Redactor", () => {
-  it("leaves numbers alone when a short value like an age is redacted", () => {
+  it("leaves numbers alone when a short value like an age is redacted", async () => {
     const r = new Redactor();
     expect(r.redact({ t: "Age 34, revenue 1345", n: 34 }, ["34"])).toEqual({ t: "Age [[personal_1]], revenue 1345", n: 34 });
   });

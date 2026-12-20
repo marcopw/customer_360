@@ -40,6 +40,8 @@ export function planProperties(plan: Plan, o: Ontology): Set<string> {
 /** Classes the plan touches: Customer always, plus the class of every property it reads. */
 export function planClasses(plan: Plan, o: Ontology): Set<string> {
   const classes = new Set<string>(["customer"]);
+  const m = plan.metric ? o.metrics.find((x) => x.id === plan.metric) : undefined;
+  if (m?.calc.kind === "count" && m.calc.grain === "order") classes.add("order");
   for (const id of planProperties(plan, o)) {
     const p = o.properties.find((x) => x.id === id);
     if (p) classes.add(p.classId);
@@ -67,6 +69,8 @@ export function represented(l: Link, plan: Plan, o: Ontology, props = planProper
   switch (r.kind) {
     case "metric": {
       if (plan.metric === r.id) return true;
+      // the same measure on the order grain ("revenue last month" runs as order revenue)
+      if (o.metrics.find((x) => x.id === r.id)?.orderGrain?.metric === plan.metric) return true;
       // a metric named in a lookup ("lifetime value of K-00001") or a Pareto question is read through its property
       const m = o.metrics.find((x) => x.id === r.id);
       if (!m || (m.calc.kind !== "sum" && m.calc.kind !== "avg")) return false;
@@ -82,7 +86,10 @@ export function represented(l: Link, plan: Plan, o: Ontology, props = planProper
       return !!rk && plan.share?.property === rk.property;
     }
     case "value":
-      return (plan.filters ?? []).some((f) => f.property === r.property && String(f.value).toLowerCase() === r.value.toLowerCase());
+      // a value can be applied on another property with the same values (a category of the customer or of the order)
+      return (plan.filters ?? []).some(
+        (f) => String(f.value).toLowerCase() === r.value.toLowerCase() && (f.property === r.property || !!o.properties.find((p) => p.id === f.property)?.values?.some((v) => v.toLowerCase() === r.value.toLowerCase())),
+      );
     case "property":
       // the customer id is how a lookup names its entity
       return props.has(r.id) || (r.id === "customer_id" && !!plan.entity);

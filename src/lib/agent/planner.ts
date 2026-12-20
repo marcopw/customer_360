@@ -8,8 +8,10 @@
  */
 import type { ElementRef, Ontology, Role } from "../ontology/types";
 import { execute } from "./executor";
-import type { AgentAnswer, DataRow, Plan, TraceStep } from "./types";
+import type { AgentAnswer, AgentDb, DataRow, Plan, TraceStep } from "./types";
+import { findPeriod, periodWindows, type Period } from "./calendar";
 import { type Link, type LinkRef, unrepresentedLinks } from "./coverage";
+import { ORDER_INTENTS, metricGrain, propertyGrain } from "./validate";
 
 const PRIORITY: Record<LinkRef["kind"], number> = { metric: 0, segment: 1, ranking: 2, value: 3, property: 4, relation: 5, class: 6 };
 
@@ -100,7 +102,9 @@ export function linkTokens(tokens: string[], lex: Map<string, LinkRef[]>): { lin
       if (!refs) continue;
       // a single structural word is never linked on its own (e.g. "most", "top")
       if (len === 1 && STRUCTURAL.has(tokens[i]) && !refs.some((r) => r.kind === "value")) continue;
-      const ref = [...refs].sort((a, b) => PRIORITY[a.kind] - PRIORITY[b.kind])[0];
+      // "which store", "by channel": after a grouping word a property beats a value with the same name
+      const grouping = GROUP_WORDS.has(tokens[i - 1] ?? "") || QUESTION_GROUP_WORDS.has(tokens[i - 1] ?? "");
+      const ref = (grouping && refs.find((r) => r.kind === "property")) || [...refs].sort((a, b) => PRIORITY[a.kind] - PRIORITY[b.kind])[0];
       links.push({ start: i, end: i + len, text: tokens.slice(i, i + len).join(" "), ref });
       for (let k = i; k < i + len; k++) covered[k] = true;
       i += len;
@@ -129,6 +133,20 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
     step: "Link terms",
     detail: links.length ? links.map((l) => `"${l.text}" → ${l.ref.kind} ${l.ref.label}`).join("; ") : "No ontology terms recognised",
   });
+
+  // period phrases ("last month", "last 90 days") are resolved by the calendar module, never guessed
+  let period: Period | undefined;
+  const found = findPeriod(tokens.map((t, i) => (covered[i] ? "\u0000" : t)));
+  if (found && "unknown" in found) {
+    const reason = `"${found.unknown}" is not an agreed period, so I won't guess its dates. Agreed periods: ${Object.keys(periodWindows()).join(", ")}.`;
+    trace.push({ step: "Resolve period", detail: reason });
+    return { plan: null, links, unknown: [found.unknown], trace, reason };
+  }
+  if (found) {
+    period = found.period;
+    for (let k = found.start; k < found.end; k++) covered[k] = true;
+    trace.push({ step: "Resolve period", detail: `"${period.label}" → order date ${period.from} to ${period.to}` });
+  }
 
   // numbers, ids and comparators
   const isNum = (t: string) => /^\d+(\.\d+)?k?$/.test(t);
@@ -407,6 +425,8 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
 
   /** Final checks shared by every plan: a singular question ranks one customer, and every grounded term is used. */
   function finish(): PlannerResult {
+    const grain = applyGrain();
+    if (grain) return grain;
     // "who is our most valuable customer": a singular head and no number means one row
     const heads = links.filter((l) => (l.ref.kind === "class" && l.ref.id === "customer") || l.ref.kind === "ranking");
     const singular = heads.length > 0 && heads.every((l) => isSingular(tokens[l.end - 1]));
@@ -422,6 +442,41 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
     trace.push({ step: "Check question coverage", detail: "Every grounded term is represented in the plan" });
     trace.push({ step: "Plan", detail: describePlan(plan, o) });
     return { plan, links, unknown: [], trace };
+  }
+
+  /**
+   * Order grain (ADR 0013). A period, a channel, a store, an order status or a product category
+   * of the order itself turns a measure into the same measure over orders ("revenue last month"
+   * is order revenue in that window; "revenue from tents" is the revenue of tent orders, not of
+   * customers who once bought a tent). A measure with no order definition abstains instead.
+   */
+  function applyGrain(): PlannerResult | null {
+    const propOfLink = (l: Link) => o.properties.find((p) => p.id === (l.ref.kind === "property" ? l.ref.id : l.ref.kind === "value" ? l.ref.property : ""));
+    const orderLinks = links.filter((l) => {
+      const p = propOfLink(l);
+      return !!p && propertyGrain(p) === "order";
+    });
+    // "customers who bought tents" keeps the customer reading of a category
+    const customerContext = links.some((l) => (l.ref.kind === "class" && l.ref.id === "customer") || (l.ref.kind === "property" && l.ref.id === "categories_bought"));
+    const m = plan.metric ? o.metrics.find((x) => x.id === plan.metric) : undefined;
+    const categoryFilters = plan.filters.filter((f) => f.property === "categories_bought");
+    const wantsOrder = !!period || orderLinks.length > 0 || (categoryFilters.length > 0 && !customerContext && !!m?.orderGrain);
+    if (!wantsOrder) return null;
+    const cue = period ? `"${period.label}"` : orderLinks.length ? `"${orderLinks[0].text}"` : `"${links.find((l) => l.ref.kind === "value" && l.ref.property === "categories_bought")?.text}"`;
+    if (!m || metricGrain(m, o) !== "order") {
+      if (!m?.orderGrain) {
+        const what = plan.segments.length ? `"${o.segments.find((s) => s.id === plan.segments[0])!.label}" is a lifecycle segment, a current attribute of each customer, not a monthly series` : m ? `"${m.label}" is measured on customers today, not on orders` : `a ${plan.intent} of customers is not measured on orders`;
+        return abstainWith(`${what}, so I won't apply ${cue} to it. Ask for orders or revenue ${period ? "in that period" : "for it"} instead.`, [cue.replace(/"/g, "")]);
+      }
+      plan.metric = m.orderGrain.metric;
+      if (m.orderGrain.status) plan.filters.push({ property: "order_status", op: "=", value: m.orderGrain.status });
+      trace.push({ step: "Order grain", detail: `${cue} is about orders, so "${m.label}" becomes "${o.metrics.find((x) => x.id === plan.metric)?.label}"` });
+    }
+    if (!ORDER_INTENTS.includes(plan.intent)) return abstainWith(`${cue} needs an answer over orders, which can be one number, a breakdown or the top group, not a ${plan.intent} of customers.`, [cue.replace(/"/g, "")]);
+    if (!customerContext)
+      plan.filters = plan.filters.map((f) => (f.property === "categories_bought" ? { property: "order_category", op: "=", value: f.value } : f));
+    if (period) plan.period = { from: period.from, to: period.to, label: period.label };
+    return null;
   }
 }
 
@@ -445,7 +500,7 @@ export function describePlan(p: Plan, o: Ontology): string {
   return parts.join(" · ");
 }
 
-export function answerDeterministic(question: string, o: Ontology, rows: DataRow[], role: Role): AgentAnswer {
+export async function answerDeterministic(question: string, o: Ontology, rows: DataRow[], role: Role, db?: AgentDb): Promise<AgentAnswer> {
   const t0 = Date.now();
   const res = planQuestion(question, o);
   const citations: ElementRef[] = res.links
@@ -465,7 +520,7 @@ export function answerDeterministic(question: string, o: Ontology, rows: DataRow
       latencyMs: Date.now() - t0,
     };
   }
-  const { personal: _personal, ...ans } = execute(res.plan, { ontology: o, rows, role, engine: "deterministic", trace: res.trace, citations });
+  const { personal: _personal, ...ans } = await execute(res.plan, { ontology: o, rows, role, engine: "deterministic", trace: res.trace, citations, db });
   void _personal;
   return { ...ans, latencyMs: Date.now() - t0 };
 }
