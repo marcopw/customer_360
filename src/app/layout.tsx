@@ -1,12 +1,21 @@
 import type { Metadata, Viewport } from "next";
-import { Archivo_Black, DM_Sans, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { Providers } from "@/components/providers";
 import { Shell } from "@/components/shell";
 import "./globals.css";
 
-const dmsans = DM_Sans({ subsets: ["latin"], variable: "--font-dmsans", display: "swap", weight: ["400", "500", "700"] });
-const archivo = Archivo_Black({ subsets: ["latin"], variable: "--font-archivo", display: "swap", weight: "400" });
-const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jbmono", display: "swap" });
+// fonts live in the repo (src/app/fonts), so the build never downloads them
+const dmsans = localFont({
+  src: [
+    { path: "./fonts/dm-sans-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/dm-sans-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/dm-sans-latin-700-normal.woff2", weight: "700", style: "normal" },
+  ],
+  variable: "--font-dmsans",
+  display: "swap",
+});
+const archivo = localFont({ src: "./fonts/archivo-black-latin-400-normal.woff2", weight: "400", variable: "--font-archivo", display: "swap" });
+const mono = localFont({ src: "./fonts/jetbrains-mono-latin-wght-normal.woff2", weight: "100 800", variable: "--font-jbmono", display: "swap" });
 
 export const metadata: Metadata = {
   title: { default: "Customer 360 Engine · Kestrel Outdoor B.V.", template: "%s · Customer 360 Engine" },
