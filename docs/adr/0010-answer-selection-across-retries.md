@@ -1,6 +1,6 @@
 # 10. Answer selection across plan retries
 
-**Status:** proposed
+**Status:** accepted (2026-12-19: a retry that drops part of a rejected plan is refused, not warned about)
 
 ## Context
 Mistral was asked "How many customers in percentage vs the total comprise 20 percent of revenue in north holland" and answered **245**, the number of all customers in Noord-Holland. Its trace went the right way:
