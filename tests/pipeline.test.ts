@@ -78,7 +78,7 @@ describe("ontology-grounded agent", () => {
 
   it("scores higher as the ontology matures (the eval gate)", async () => {
     const golden = buildGoldenSet(r.lite, r.orderFacts);
-    const [s1, s2, s3] = await Promise.all([V1, V2, V3].map(async (o) => (await runEvals(golden, o, rows, "analyst", db)).score));
+    const [s1, s2, s3] = await Promise.all([V1, V2, V3].map(async (o) => (await runEvals(golden, o, db, "analyst")).score));
     expect(s1).toBeLessThan(s2);
     expect(s2).toBeLessThan(s3);
     expect(s3).toBeGreaterThanOrEqual(0.9);

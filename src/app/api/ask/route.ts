@@ -3,7 +3,7 @@ import { answerWithProvider, CAPS, providerById } from "@/lib/agent/llm";
 import { answerDeterministic } from "@/lib/agent/planner";
 import type { AgentAnswer } from "@/lib/agent/types";
 import { reserve, verifyRequest } from "@/lib/server/ai-guard";
-import { getAgentDb, getRowsFromDb } from "@/lib/server/db";
+import { getAgentDb } from "@/lib/server/db";
 import { parseOntology, parseRole } from "@/lib/server/governance";
 
 export const runtime = "nodejs";
@@ -16,16 +16,15 @@ export async function POST(req: Request) {
     if (!question) return NextResponse.json({ error: "Question is required" }, { status: 400 });
     const ontology = parseOntology(body.ontology);
     const role = parseRole(body.role);
-    const rows = await getRowsFromDb();
     const db = getAgentDb();
-    const fallback = async (notice: string): Promise<AgentAnswer> => ({ ...(await answerDeterministic(question, ontology, rows, role, db)), notice });
+    const fallback = async (notice: string): Promise<AgentAnswer> => ({ ...(await answerDeterministic(question, ontology, db, role)), notice });
 
     // follow-ups: the browser sends the previous question and plan back; nothing is stored here
     const previous = body.previous && typeof body.previous === "object" && body.previous.plan ? { question: String(body.previous.question ?? ""), plan: body.previous.plan as unknown } : undefined;
 
     const engine = String(body.engine ?? "deterministic");
     if (engine === "deterministic") {
-      const a = await answerDeterministic(question, ontology, rows, role, db);
+      const a = await answerDeterministic(question, ontology, db, role);
       return NextResponse.json(previous && a.status === "abstained" ? { ...a, notice: "The ontology parser answers each question on its own. Pick Claude or Mistral to ask follow-up questions." } : a);
     }
 
@@ -40,7 +39,7 @@ export async function POST(req: Request) {
     if (!slot.ok) return NextResponse.json(await fallback(slot.reason));
     let tokens = 0;
     try {
-      const answer = await answerWithProvider(provider, question, ontology, rows, role, previous, db);
+      const answer = await answerWithProvider(provider, question, ontology, db, role, previous);
       tokens = answer.usage.input + answer.usage.output;
       return NextResponse.json(answer);
     } catch (e) {

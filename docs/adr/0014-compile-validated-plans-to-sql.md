@@ -1,6 +1,6 @@
 # 14. Compile validated plans to SQL over the role's views
 
-**Status:** accepted (order grain in this step; customer grain follows)
+**Status:** accepted (order grain first; customer grain moved to the same path in the next step)
 
 ## Context
 The executor loaded every golden profile into memory and filtered it in TypeScript. That cannot hold order lines, and it means every aggregate answer reads every customer row, unmasked, into the process.
@@ -14,4 +14,8 @@ The executor loaded every golden profile into memory and filtered it in TypeScri
 
 ## Consequences
 * `execute()` is asynchronous; every engine, the eval runner and the tests await it.
-* Order-grain plans run only through the compiler. Customer-grain plans still run in memory until they move to the same path.
+* Every plan, at order or customer grain, runs only through the compiler. The in-memory filter and metric code is gone; tests and evals that pass plain profile rows get a cached in-memory agent database built from them (`dbFor`).
+* Customer queries use one shape: a `base` CTE with the filters, a `sel` CTE for the share operator (window `row_number`/`count`), then the intent's projection (aggregate, group, rank, top per group, list, lookup, Pareto curve).
+* Columns that the analyst and marketer views mask (name, email, phone, postcode, age) are shown as the view returns them and are never computed on: a plan that filters, groups, ranks or averages on one abstains with "masked in the analyst view".
+* Mask formats now come from the views (e.g. `M• S•`), also for ontology v1 and v2, which have no masking policy of their own: their analyst and marketer answers no longer show unmasked emails.
+* `tests/sql-path.test.ts` checks bound parameters, the role schema of every statement, row counts against a reference, and a p95 latency budget of 1.5 s per question.

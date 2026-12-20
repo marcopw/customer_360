@@ -109,3 +109,85 @@ export function compileOrderQuery(plan: Plan, o: Ontology, role: Role, opts: Ord
     .join("\n");
   return { sql, params: params.values };
 }
+
+// ---------------------------------------------------------------------------------------------
+// Customer grain: one row per golden profile in the role's customer view
+// ---------------------------------------------------------------------------------------------
+
+/** Who is in scope before the intent runs: conditions, an optional top-share operator, or one customer. */
+export interface CustomerScope {
+  conditions: { p: OntProperty; c: Condition }[];
+  share?: { p: OntProperty; order: "asc" | "desc"; percent?: number; count?: number; group?: OntProperty };
+}
+
+export type CustomerQuery =
+  | { kind: "aggregate" }
+  /** The plan's metric over every customer, ignoring the scope (share of total). */
+  | { kind: "total" }
+  | { kind: "group"; by: OntProperty[] }
+  | { kind: "rank"; by: OntProperty; order: "asc" | "desc"; limit: number }
+  | { kind: "top_per_group"; by: OntProperty; order: "asc" | "desc"; limit: number; group: OntProperty }
+  | { kind: "list"; limit: number }
+  | { kind: "lookup"; id: string }
+  | { kind: "pareto"; by: OntProperty; percent: number };
+
+const bare = (col: string) => col.replace(/^[cf]\./, "");
+const groupKey = (p: OntProperty, alias = "c") => `coalesce(CAST(${alias}.${bare(columnOf(p))} AS VARCHAR), 'Unknown')`;
+const dir = (o: "asc" | "desc") => (o === "asc" ? "ASC" : "DESC");
+
+/** WITH base (conditions) and sel (after the top-share operator, ties broken by id like the ranking). */
+function selection(role: Role, scope: CustomerScope, params: Params): string {
+  const where = scope.conditions.map(({ p, c }) => conditionSql(p, c, params));
+  const base = `base AS (SELECT c.* FROM ${role}.customers c${where.length ? ` WHERE ${where.join(" AND ")}` : ""})`;
+  const s = scope.share;
+  if (!s) return `WITH ${base}, sel AS (SELECT * FROM base)`;
+  const col = `c.${bare(columnOf(s.p))}`;
+  const part = s.group ? `PARTITION BY ${groupKey(s.group)} ` : "";
+  const keep = s.count !== undefined ? `least(${params.add(s.count)}, share_size)` : `ceil(share_size * ${params.add(Number(s.percent))} / 100)`;
+  return `WITH ${base}, ranked AS (SELECT c.*, row_number() OVER (${part}ORDER BY ${col} ${dir(s.order)}, c.id) AS share_rank, count(*) OVER (${part.trim() ? part : ""}) AS share_size FROM base c WHERE ${col} IS NOT NULL), sel AS (SELECT * EXCLUDE (share_rank, share_size) FROM ranked WHERE share_rank <= ${keep})`;
+}
+
+/**
+ * A customer-grain query over the role's customer view. Lists and rankings return only the rows
+ * they show; aggregates, groups and Pareto questions return only their result.
+ */
+export function compileCustomerQuery(plan: Plan, o: Ontology, role: Role, scope: CustomerScope, q: CustomerQuery): CompiledQuery {
+  const params = new Params();
+  const m = plan.metric ? o.metrics.find((x) => x.id === plan.metric) : undefined;
+  const value = () => {
+    if (!m) throw new Error("This query needs a metric");
+    return `coalesce(${metricSql(m, o)}, 0) AS value`;
+  };
+  const den = () => (m?.calc.kind === "ratio" ? `, coalesce(sum(${columnOf(o.properties.find((p) => p.id === (m.calc as { denominator: string }).denominator)!)}), 0) AS den` : "");
+  let sql: string;
+  switch (q.kind) {
+    case "total":
+      sql = `SELECT ${value()}, count(*) AS n FROM ${role}.customers c`;
+      break;
+    case "lookup":
+      sql = `SELECT * FROM ${role}.customers c WHERE c.id = ${params.add(q.id)}`;
+      break;
+    default: {
+      const sel = selection(role, scope, params);
+      if (q.kind === "aggregate") sql = `${sel} SELECT ${value()}, count(*) AS n${den()} FROM sel c`;
+      else if (q.kind === "group") {
+        const keys = q.by.map((g, i) => `${groupKey(g)} AS g${i}`);
+        sql = `${sel} SELECT ${keys.join(", ")}, ${value()}, count(*) AS n FROM sel c GROUP BY ${keys.map((_, i) => i + 1).join(", ")} ORDER BY ${keys.map((_, i) => i + 1).join(", ")}`;
+      } else if (q.kind === "rank") {
+        const col = `c.${bare(columnOf(q.by))}`;
+        sql = `${sel} SELECT * FROM sel c WHERE ${col} IS NOT NULL ORDER BY ${col} ${dir(q.order)}, c.id LIMIT ${Math.max(1, Math.floor(q.limit))}`;
+      } else if (q.kind === "top_per_group") {
+        const col = bare(columnOf(q.by));
+        sql = `${sel}, g AS (SELECT c.*, ${groupKey(q.group)} AS group_key FROM sel c WHERE c.${col} IS NOT NULL), w AS (SELECT *, row_number() OVER (PARTITION BY group_key ORDER BY ${col} ${dir(q.order)}, id) AS group_rank, count(*) OVER (PARTITION BY group_key) AS group_size FROM g) SELECT * FROM w WHERE group_rank <= ${Math.max(1, Math.floor(q.limit))} ORDER BY group_key, group_rank`;
+      } else if (q.kind === "list") {
+        sql = `${sel} SELECT *, count(*) OVER () AS match_total FROM sel c ORDER BY c.id LIMIT ${Math.max(1, Math.floor(q.limit))}`;
+      } else {
+        // Pareto: rank positive values high to low, add them up, and read the curve at every whole percent of customers
+        const col = `c.${bare(columnOf(q.by))}`;
+        const pct = params.add(q.percent);
+        sql = `${sel}, v AS (SELECT ${col} AS x FROM sel c WHERE ${col} > 0), r AS (SELECT x, row_number() OVER (ORDER BY x DESC) AS rn, sum(x) OVER (ORDER BY x DESC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cum FROM v), t AS (SELECT (SELECT count(*) FROM sel) AS customers, (SELECT count(*) FROM v) AS positive, (SELECT coalesce(sum(x), 0) FROM v) AS total), hit AS (SELECT min(rn) AS n FROM r, t WHERE r.cum >= t.total * ${pct} / 100 - 1e-9) SELECT s.p AS pct, t.customers, t.positive, t.total, hit.n, coalesce((SELECT cum FROM r WHERE rn = hit.n), 0) AS acc, coalesce((SELECT cum FROM r WHERE rn = least(t.positive, round(s.p / 100 * t.customers))), 0) AS cum_at FROM generate_series(0, 100) AS s(p), t, hit ORDER BY s.p`;
+      }
+    }
+  }
+  return { sql, params: params.values };
+}

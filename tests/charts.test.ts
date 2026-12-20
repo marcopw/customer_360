@@ -135,7 +135,7 @@ describe("chart invariants over every golden question", () => {
   afterAll(() => close());
 
   it("matches the expected chart for every golden question", async () => {
-    const wrong = (await Promise.all(golden.map(async (q) => ({ q, got: (await answerDeterministic(q.question, V3, data, "analyst", db)).chart?.kind ?? "none" }))))
+    const wrong = (await Promise.all(golden.map(async (q) => ({ q, got: (await answerDeterministic(q.question, V3, db, "analyst")).chart?.kind ?? "none" }))))
       .filter(({ q, got }) => q.chart !== got)
       .map(({ q, got }) => `${q.id}: expected ${q.chart}, got ${got}`);
     expect(wrong).toEqual([]);
@@ -144,7 +144,7 @@ describe("chart invariants over every golden question", () => {
   it("copies every value from the answer, shows no personal data, and is the same on every engine", async () => {
     for (const q of golden) {
       for (const role of ["analyst", "steward"] as const) {
-        const a = await answerDeterministic(q.question, V3, data, role, db);
+        const a = await answerDeterministic(q.question, V3, db, role);
         if (!a.chart) continue;
         expect(a.status).toBe("answered");
         const known = new Set([...(a.groups ?? []).map((g) => g.value), a.comparison?.overall, a.shareOfTotal?.value]);
