@@ -9,17 +9,7 @@
 import type { ElementRef, Ontology, Role } from "../ontology/types";
 import { execute } from "./executor";
 import type { AgentAnswer, DataRow, Plan, TraceStep } from "./types";
-
-type LinkRef =
-  | { kind: "class" | "property" | "relation" | "metric" | "segment" | "ranking"; id: string; label: string }
-  | { kind: "value"; property: string; value: string; label: string };
-
-interface Link {
-  start: number;
-  end: number; // exclusive
-  text: string;
-  ref: LinkRef;
-}
+import { type Link, type LinkRef, unrepresentedLinks } from "./coverage";
 
 const PRIORITY: Record<LinkRef["kind"], number> = { metric: 0, segment: 1, ranking: 2, value: 3, property: 4, relation: 5, class: 6 };
 
@@ -298,15 +288,20 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
    * spends the most", "average churn risk") becomes the ontology metric that sums or
    * averages it; if the ontology defines no such metric, the agent abstains.
    */
-  const resolveMetric = (): string | { reason: string } => {
+  const resolveMetric = (): string | { reason: string; terms?: string[] } => {
     if (plan.metric) return plan.metric;
-    // "how many customers ... by lifetime value" counts customers; the property is the operator's measure
+    // "how many orders" names a measure: it is the total of that measure, never a customer count.
+    // ("how many customers ... by lifetime value" does not get here: the operator consumed the property.)
     const countQuestion = has("how") && has("many");
-    const numeric = countQuestion ? undefined : plan.fields.map(propOf).find((p) => p.datatype === "number");
+    const numeric = plan.fields.map(propOf).find((p) => p.datatype === "number");
     if (numeric) {
       const kind = wantsAvg ? "avg" : "sum";
       const m = o.metrics.find((x) => x.calc.kind === kind && x.calc.property === numeric.id);
-      if (!m) return { reason: `The ontology has no metric for the ${kind === "avg" ? "average" : "total"} of "${numeric.label}", so I won't compute one. Define it as a metric in the Ontology Studio if the business agrees on it.` };
+      if (!m)
+        return {
+          reason: `The ontology has no metric for the ${kind === "avg" ? "average" : "total"} of "${numeric.label}", so I won't compute one${countQuestion ? " or count customers instead" : ""}. Define it as a metric in the Ontology Studio if the business agrees on it.`,
+          terms: [numeric.label.toLowerCase()],
+        };
       plan.fields = plan.fields.filter((f) => f !== numeric.id);
       return m.id;
     }
@@ -315,7 +310,7 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
   };
   const setMetric = (): PlannerResult | null => {
     const m = resolveMetric();
-    if (typeof m !== "string") return abstainWith(m.reason);
+    if (typeof m !== "string") return abstainWith(m.reason, m.terms);
     plan.metric = m;
     // properties mentioned only as context ("customers by city") are not extra output
     plan.fields = [];
@@ -327,8 +322,7 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
     plan.pareto = { property: paretoPhrase.property, percent: paretoPhrase.percent };
     plan.fields = [];
     plan.metric = undefined;
-    trace.push({ step: "Plan", detail: describePlan(plan, o) });
-    return { plan, links, unknown: [], trace };
+    return finish();
   }
   if (entity) {
     plan.intent = "lookup";
@@ -400,9 +394,32 @@ export function planQuestion(question: string, o: Ontology): PlannerResult {
     plan.compare = "spread";
   }
 
-  trace.push({ step: "Plan", detail: describePlan(plan, o) });
-  return { plan, links, unknown: [], trace };
+  return finish();
+
+  /** Final checks shared by every plan: a singular question ranks one customer, and every grounded term is used. */
+  function finish(): PlannerResult {
+    // "who is our most valuable customer": a singular head and no number means one row
+    const heads = links.filter((l) => (l.ref.kind === "class" && l.ref.id === "customer") || l.ref.kind === "ranking");
+    const singular = heads.length > 0 && heads.every((l) => isSingular(tokens[l.end - 1]));
+    if (plan.rank && !n && singular) plan.rank.limit = 1;
+    const missing = unrepresentedLinks(links, plan, o);
+    if (missing.length) {
+      const terms = [...new Set(missing.map((l) => l.text))];
+      const list = terms.map((t) => `"${t}"`).join(", ");
+      const reason = `The question asks for ${list}, but the plan I can build (${explainPlanShort(plan, o)}) has no place for ${terms.length > 1 ? "them" : "it"}. The question asks for more than this plan can hold, so I won't answer a smaller question.`;
+      trace.push({ step: "Check question coverage", detail: `Not represented in the plan: ${terms.join(", ")}` });
+      return abstainWith(reason, terms);
+    }
+    trace.push({ step: "Check question coverage", detail: "Every grounded term is represented in the plan" });
+    trace.push({ step: "Plan", detail: describePlan(plan, o) });
+    return { plan, links, unknown: [], trace };
+  }
 }
+
+/** Plural forms of the customer head words that do not end in "s". */
+const IRREGULAR_PLURALS = new Set(["people"]);
+const isSingular = (t: string | undefined) => !!t && !IRREGULAR_PLURALS.has(t) && stem(t) === t;
+const explainPlanShort = (p: Plan, o: Ontology) => describePlan(p, o).replace(/ · /g, ", ");
 
 export function describePlan(p: Plan, o: Ontology): string {
   const name = (kind: "metric" | "segment" | "property", id?: string) =>

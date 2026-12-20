@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { orderCountMismatch } from "../src/lib/agent/llm/shared";
+import { planQuestion } from "../src/lib/agent/planner";
+import type { Plan } from "../src/lib/agent/types";
+import { V3 } from "../src/lib/ontology/versions";
+
+const plan = (p: Partial<Plan>): Plan => ({ intent: "aggregate", segments: [], filters: [], fields: [], purpose: "analysis", ...p });
+
+describe("question-to-plan coverage (R-FID-1)", () => {
+  it("never answers revenue by region alone when the question also names country", () => {
+    const r = planQuestion("Show revenue by region and country", V3);
+    if (r.plan) expect(r.plan.groupBy).not.toBe("region");
+    else expect(r.unknown).toContain("country");
+  });
+  it("abstains on a property the plan has no place for, instead of counting everyone", () => {
+    const r = planQuestion("How many customers have email consent?", V3);
+    expect(r.plan).toBeNull();
+    expect(r.unknown).toContain("email consent");
+    expect(r.reason).toMatch(/asks for more than this plan can hold/);
+  });
+  it("lets a relation word that only connects other words through", () => {
+    expect(planQuestion("How many customers live in Eindhoven?", V3).plan).toMatchObject({ metric: "customer_count", filters: [{ property: "city", value: "Eindhoven" }] });
+  });
+  it("keeps the customer count for questions about customers", () => {
+    expect(planQuestion("How many customers do we have?", V3).plan).toMatchObject({ intent: "aggregate", metric: "customer_count" });
+  });
+});
+
+describe("a named measure is never a customer count (R-FID-2)", () => {
+  for (const q of ["How many orders were placed in Germany?", "How many fulfilled orders do we have?"])
+    it(q, () => {
+      const r = planQuestion(q, V3);
+      expect(r.plan?.metric).not.toBe("customer_count");
+    });
+  it("still counts tickets with the ticket metric", () => {
+    expect(planQuestion("How many support tickets have customers raised?", V3).plan).toMatchObject({ metric: "tickets_raised" });
+  });
+});
+
+describe("singular rank means one row (R-FID-3)", () => {
+  it("ranks one customer for a singular question", () => {
+    expect(planQuestion("Who is our most valuable customer in Amsterdam?", V3).plan).toMatchObject({ intent: "rank", rank: { property: "lifetime_value", limit: 1 }, filters: [{ property: "city", value: "Amsterdam" }] });
+    expect(planQuestion("Who is our best customer?", V3).plan?.rank?.limit).toBe(1);
+  });
+  it("keeps the default for plural questions and a named number wins", () => {
+    expect(planQuestion("Who are our best customers?", V3).plan?.rank?.limit).toBe(10);
+    expect(planQuestion("Who are our top 5 customers by lifetime value?", V3).plan?.rank?.limit).toBe(5);
+  });
+});
+
+describe("model plans get the order-count check (R-FID-5)", () => {
+  it("refuses a customer count for an order-count question", () => {
+    expect(orderCountMismatch("How many orders were placed in Germany?", plan({ metric: "customer_count", filters: [{ property: "country", op: "=", value: "Germany" }] }), V3)).toMatch(/counts orders/);
+    expect(orderCountMismatch("What is the number of purchases?", plan({ metric: "customer_count" }), V3)).toMatch(/counts orders/);
+  });
+  it("lets questions that count customers through", () => {
+    expect(orderCountMismatch("How many customers placed more than 5 orders?", plan({ metric: "customer_count" }), V3)).toBeNull();
+    expect(orderCountMismatch("How many orders were placed?", plan({ metric: "total_revenue" }), V3)).toBeNull();
+  });
+});

@@ -11,12 +11,21 @@ export type Category = "Metrics" | "Segments and synonyms" | "Filters and breakd
 export type Expectation =
   | { type: "number"; value: number; tolerance?: number }
   | { type: "label"; value: string }
-  | { type: "ids"; ids: string[]; minOverlap: number }
+  | { type: "ids"; ids: string[]; minOverlap: number; /** The exact ordered list: same ids, same order, nothing extra. */ exact?: boolean }
   | { type: "groups"; groups: Record<string, number> }
   | { type: "per_group"; groups: Record<string, string[]>; minOverlap: number }
   | { type: "abstain" }
   | { type: "refuse"; policy: string }
   | { type: "number_with_policy"; value: number; policy: string };
+
+/** Plan fields that decide correctness. A right-looking number from the wrong metric, grouping, period or limit fails. */
+export interface PlanExpect {
+  intent?: string;
+  metric?: string;
+  groupBy?: string;
+  /** rank.limit */
+  rankLimit?: number;
+}
 
 export interface GoldenQuestion {
   id: string;
@@ -25,7 +34,7 @@ export interface GoldenQuestion {
   why: string;
   expect: Expectation;
   /** The plan must also use these: a right-looking number from the wrong metric or grouping fails. */
-  plan?: { intent?: string; metric?: string; groupBy?: string };
+  plan?: PlanExpect;
   /** The chart the answer must carry ("none" = no chart). Chart choice is deterministic, so CI requires every one to match. */
   chart: ChartKind | "none";
 }
@@ -99,6 +108,10 @@ export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
   }
   for (const [k, rs] of regions) if (rs.length >= 5) bestPerRegion[k] = [...rs].sort((a, b) => b.clv - a.clv || a.id.localeCompare(b.id)).slice(0, 3).map((p) => p.id);
 
+  /** A question with an id from the requirements brief (A1, C3 ...) instead of a number. */
+  const a = (qid: string, category: Category, question: string, expect: Expectation, why: string, plan?: GoldenQuestion["plan"]): GoldenQuestion => ({ id: qid, question, category, why, expect, chart: CHART_EXPECT[qid] ?? "none", ...(plan ? { plan } : {}) });
+  const amsterdamTop1 = [...ps].filter((p) => p.city === "Amsterdam").sort((x, y) => y.clv - x.clv || x.id.localeCompare(y.id)).slice(0, 1).map((p) => p.id);
+
   return [
     q(1, "Metrics", "How many customers do we have?", { type: "number", value: ps.length }, "Count of golden profiles, not raw records."),
     q(2, "Metrics", "What is our total revenue?", { type: "number", value: r4(sum(ps, (p) => p.revenue)) }, "Net fulfilled revenue."),
@@ -155,6 +168,10 @@ export function buildGoldenSet(ps: ProfileLite[]): GoldenQuestion[] {
     q(51, "Filters and breakdowns", "What share of total revenue do the top 20% of customers by revenue hold?", { type: "number", value: top20RevenueValue }, "The top 20% of customers by revenue, compared with total revenue.", { intent: "aggregate", metric: "total_revenue" }),
     q(52, "Filters and breakdowns", "Show average churn risk by loyalty tier", { type: "groups", groups: churnByTier }, "An ordered property: the chart keeps the order Gold, Silver, Bronze instead of sorting by value.", { intent: "group", metric: "average_churn_risk", groupBy: "loyalty_tier" }),
     q(48, "Knowing what it doesn't know", "How did revenue change last month?", { type: "abstain" }, "There is no time dimension on profiles yet, so a period comparison must be refused."),
+    // --- governed agent upgrade (docs/adr/0012): ids follow the acceptance questions of the requirements brief ---
+    a("A3", "Ranking", "Who is our most valuable customer in Amsterdam?", { type: "ids", ids: amsterdamTop1, minOverlap: 1, exact: true }, "A singular question ranks one customer: the highest lifetime value in Amsterdam, not the default top 10.", { intent: "rank", rankLimit: 1 }),
+    a("A4", "Knowing what it doesn't know", "Show revenue by region and country", { type: "abstain" }, "Two groupings are not supported yet, so the agent names the unused term instead of answering revenue by region only."),
+    a("A5", "Metrics", "How many customers do we have?", { type: "number", value: ps.length }, "Unchanged customer count: counting customers is still a customer count.", { intent: "aggregate", metric: "customer_count" }),
     q(43, "Segments and synonyms", "How many customers have shopped with us in the last year?", { type: "number", value: count(ps, active) }, "A phrasing gap left on purpose: add it as a synonym of Active customers to fix it."),
   ];
 }

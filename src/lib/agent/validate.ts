@@ -166,7 +166,7 @@ export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): strin
   if (used("filters")) for (const f of plan.filters ?? []) scope.push(`${prop(f.property)} ${f.op} ${f.value}`);
   const share = plan.share && used("share") ? `the ${shareWords(plan.share)}${plan.share.count !== undefined ? " customers" : ""} by ${prop(plan.share.property)}${plan.share.perGroup ? " within each group" : ""}` : null;
   const group = plan.groupBy && used("groupBy") ? prop(plan.groupBy) : null;
-  const rank = plan.rank && used("rank") ? `top ${plan.rank.limit} by ${prop(plan.rank.property)} (${plan.rank.order === "desc" ? "highest first" : "lowest first"})` : null;
+  const rank = plan.rank && used("rank") ? `${plan.rank.limit === 1 ? "the top one" : `top ${plan.rank.limit}`} by ${prop(plan.rank.property)} (${plan.rank.order === "desc" ? "highest first" : "lowest first"})` : null;
   switch (plan.intent) {
     case "aggregate":
       parts.push(`${metric}${plan.compare === "share_of_total" && used("compare") ? ", as a share of the same metric for all customers" : ""}`);
