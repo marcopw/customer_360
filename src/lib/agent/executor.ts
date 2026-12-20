@@ -589,6 +589,11 @@ function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<
   }
 
   // aggregate
+  if (metric?.calc.kind === "ratio") {
+    // a ratio over nothing is undefined, not 0 (a return rate with no orders)
+    const d = rows.reduce((s, r) => s + (typeof r[metricProps[1].binding] === "number" ? (r[metricProps[1].binding] as number) : 0), 0);
+    if (!d) return abstain(`${metric.label} is undefined here: there is no ${metricProps[1].label.toLowerCase()} to divide by${scopeText()}.`, 0.6);
+  }
   const value = round(computeMetric(rows));
   trace.push({ step: "Aggregate", detail: `${metric!.label} = ${fmtNumber(value, unit)}` });
   const audience = plan.purpose === "activation" ? " This audience is ready to export." : "";

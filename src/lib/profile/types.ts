@@ -97,6 +97,8 @@ export interface ProfileLite {
   postcode: string | null;
   age: number | null;
   fulfilledOrders: number;
+  /** Orders with status returned (cancelled orders are excluded everywhere). */
+  returns: number;
   aov: number;
   categories: string[];
   emailSent: number;

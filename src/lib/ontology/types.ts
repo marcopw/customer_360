@@ -9,7 +9,7 @@ export type Op = "=" | "!=" | ">" | ">=" | "<" | "<=" | "contains";
 
 /** Physical columns the executor can read on a golden customer profile. */
 export const BINDINGS = [
-  "id", "name", "email", "phone", "postcode", "city", "region", "country", "segment", "orders", "fulfilledOrders", "revenue", "aov", "clv",
+  "id", "name", "email", "phone", "postcode", "city", "region", "country", "segment", "orders", "fulfilledOrders", "returns", "revenue", "aov", "clv",
   "churnRisk", "churnBand", "recencyDays", "topCategory", "categories", "emailConsent", "loyaltyTier", "tickets",
   "avgCsat", "emailSent", "emailOpens", "records", "householdSize", "sessions30d", "age",
 ] as const;
