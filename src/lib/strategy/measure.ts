@@ -2,7 +2,8 @@
  * Node values from weekly facts. Counts are summed first; ratios are derived after that,
  * so a rounded weekly ratio is never added across countries or segments.
  */
-import type { WeeklyFact } from "../profile/weekly-facts";
+import type { OrderFact } from "../profile/order-facts";
+import { weekStart, type WeeklyFact } from "../profile/weekly-facts";
 import { DEFAULT_STRATEGY } from "./versions";
 import type { StrategyModel, TreeNode } from "./types";
 
@@ -80,12 +81,27 @@ export function detectNode(facts: WeeklyFact[], nodeId: string, from: string, to
   return { week, value, mean, sd, low, high, outside: series.length >= 4 && (value < low || value > high) };
 }
 
+/** Period counts: additive facts are summed; ordering customers are distinct across the Monday weeks in the window. */
+export function periodCounts(facts: WeeklyFact[], orders: OrderFact[], from: string, to: string, country?: string, segment?: string): Counts {
+  const summed = sumFacts(facts, (f) => f.weekStart >= from && f.weekStart <= to && (!country || f.country === country) && (!segment || f.segment === segment));
+  const ids = new Set<string>();
+  for (const o of orders) {
+    if (!o.isPlaced) continue;
+    const week = weekStart(o.orderDate);
+    if (week < from || week > to) continue;
+    if (country && (o.country ?? "Unknown") !== country) continue;
+    if (segment && o.segment !== segment) continue;
+    ids.add(o.profileId);
+  }
+  return { ...summed, customers: ids.size };
+}
+
 /** Product or ratio children: contributions that add up to the parent change. */
-export function decomposeChildren(facts: WeeklyFact[], nodeId: string, from: string, to: string, prevFrom: string, prevTo: string, country?: string) {
+export function decomposeChildren(facts: WeeklyFact[], orders: OrderFact[], nodeId: string, from: string, to: string, prevFrom: string, prevTo: string, country?: string) {
   const node = DEFAULT_STRATEGY.nodes.find((n) => n.id === nodeId);
   if (!node?.formula || node.formula.op === "sum") return null;
-  const now = sumFacts(facts, (f) => f.weekStart >= from && f.weekStart <= to && (!country || f.country === country));
-  const prev = sumFacts(facts, (f) => f.weekStart >= prevFrom && f.weekStart <= prevTo && (!country || f.country === country));
+  const now = periodCounts(facts, orders, from, to, country);
+  const prev = periodCounts(facts, orders, prevFrom, prevTo, country);
   const [a, b] = node.formula.children;
   const a0 = nodeValue(a, prev);
   const b0 = nodeValue(b, prev);
@@ -107,10 +123,10 @@ export function decomposeChildren(facts: WeeklyFact[], nodeId: string, from: str
 }
 
 /** Mix versus rate for net revenue by segment. */
-export function decomposeMixRate(facts: WeeklyFact[], from: string, to: string, prevFrom: string, prevTo: string, country?: string) {
+export function decomposeMixRate(facts: WeeklyFact[], orders: OrderFact[], from: string, to: string, prevFrom: string, prevTo: string, country?: string) {
   const segments = [...new Set(facts.map((f) => f.segment))];
-  const slice = (a: string, b: string, segment: string) => sumFacts(facts, (f) => f.segment === segment && f.weekStart >= a && f.weekStart <= b && (!country || f.country === country));
-  const total = (a: string, b: string) => sumFacts(facts, (f) => f.weekStart >= a && f.weekStart <= b && (!country || f.country === country));
+  const slice = (a: string, b: string, segment: string) => periodCounts(facts, orders, a, b, country, segment);
+  const total = (a: string, b: string) => periodCounts(facts, orders, a, b, country);
   let mix = 0;
   let rate = 0;
   for (const segment of segments) {

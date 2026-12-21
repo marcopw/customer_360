@@ -34,28 +34,46 @@ export function compileDetect(role: Role, nodeId: string, week: string, trailFro
   return { sql, params: params.values };
 }
 
+const weekOf = (col: string) => `CAST(date_trunc('week', CAST(${col} AS DATE)) AS DATE)`;
+
+/** Distinct ordering customers in the Monday weeks of the window. Summing weekly_facts.customers would count customer-weeks. */
+const distinctCustomers = (role: Role, from: string, to: string, country: string | undefined, params: Params, segment = false) => {
+  const countrySql = country ? `AND coalesce(country, 'Unknown') = ${params.add(country)}` : "";
+  return `SELECT ${segment ? "segment, " : ""}count(DISTINCT profile_id) AS customers FROM ${role}.order_facts
+    WHERE is_placed = 1 AND ${weekOf("order_date")} >= ${params.add(from)} AND ${weekOf("order_date")} <= ${params.add(to)} ${countrySql}${segment ? " GROUP BY segment" : ""}`;
+};
+
 export function compileWindow(role: Role, nodeId: string, from: string, to: string, country?: string): CompiledQuery {
   const expr = NODE_SQL[nodeId];
   if (!expr) throw new Error(`No weekly value for ${nodeId}`);
   const params = new Params();
   const countrySql = country ? `AND country = ${params.add(country)}` : "";
+  const customers = nodeId === "ordering_customers" || nodeId === "orders_per_customer" ? `(SELECT customers FROM (${distinctCustomers(role, from, to, country, params)}) d)` : "sum(customers)";
   const sql = `WITH weekly AS (
-      SELECT sum(revenue_eur) AS revenue, sum(orders) AS orders, sum(customers) AS customers, sum(repeat_orders) AS repeat_orders, sum(fulfilled_orders) AS fulfilled, sum(reactivated_customers) AS reactivated
+      SELECT sum(revenue_eur) AS revenue, sum(orders) AS orders, ${customers} AS customers, sum(repeat_orders) AS repeat_orders, sum(fulfilled_orders) AS fulfilled, sum(reactivated_customers) AS reactivated
       FROM ${role}.weekly_facts WHERE week_start >= ${params.add(from)} AND week_start <= ${params.add(to)} ${countrySql}
     ) SELECT ${expr} AS value FROM weekly`;
   return { sql, params: params.values };
 }
 
-/** Mix and rate effects for net revenue by segment, from summed counts. */
+/** Mix and rate effects for net revenue by segment. Customers are distinct in each period. */
 export function compileMixRate(role: Role, from: string, to: string, prevFrom: string, prevTo: string, country?: string): CompiledQuery {
   const params = new Params();
   const countrySql = country ? `AND country = ${params.add(country)}` : "";
-  const sql = `WITH cur AS (
-      SELECT segment, sum(revenue_eur) AS revenue, sum(customers) AS customers FROM ${role}.weekly_facts
+  const sql = `WITH cur_rev AS (
+      SELECT segment, sum(revenue_eur) AS revenue FROM ${role}.weekly_facts
       WHERE week_start >= ${params.add(from)} AND week_start <= ${params.add(to)} ${countrySql} GROUP BY segment
-    ), prev AS (
-      SELECT segment, sum(revenue_eur) AS revenue, sum(customers) AS customers FROM ${role}.weekly_facts
+    ), prev_rev AS (
+      SELECT segment, sum(revenue_eur) AS revenue FROM ${role}.weekly_facts
       WHERE week_start >= ${params.add(prevFrom)} AND week_start <= ${params.add(prevTo)} ${countrySql} GROUP BY segment
+    ), cur_cust AS (${distinctCustomers(role, from, to, country, params, true)}
+    ), prev_cust AS (${distinctCustomers(role, prevFrom, prevTo, country, params, true)}
+    ), cur AS (
+      SELECT coalesce(cur_rev.segment, cur_cust.segment) AS segment, coalesce(cur_rev.revenue, 0) AS revenue, coalesce(cur_cust.customers, 0) AS customers
+      FROM cur_rev FULL JOIN cur_cust ON cur_rev.segment = cur_cust.segment
+    ), prev AS (
+      SELECT coalesce(prev_rev.segment, prev_cust.segment) AS segment, coalesce(prev_rev.revenue, 0) AS revenue, coalesce(prev_cust.customers, 0) AS customers
+      FROM prev_rev FULL JOIN prev_cust ON prev_rev.segment = prev_cust.segment
     ), segs AS (
       SELECT segment FROM cur UNION SELECT segment FROM prev
     ), tot AS (

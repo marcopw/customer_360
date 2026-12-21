@@ -204,11 +204,13 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     }
     applied.add("decomposeBy");
     const prev = previousPeriod(plan.period);
-    const cur = compileWindow(ctx.role, node.id, plan.period.from, plan.period.to, plan.country);
-    const before = compileWindow(ctx.role, node.id, prev.from, prev.to, plan.country);
-    trace.push({ step: "SQL", detail: cur.sql.replace(/\n/g, " ") });
-    const now = Number((await db.query(cur.sql, cur.params, ctx.role))[0]?.value ?? 0);
-    const was = Number((await db.query(before.sql, before.params, ctx.role))[0]?.value ?? 0);
+    const windowValue = async (id: string, from: string, to: string) => {
+      const q = compileWindow(ctx.role, id, from, to, plan.country);
+      trace.push({ step: "SQL", detail: q.sql.replace(/\n/g, " ") });
+      return Number((await db.query(q.sql, q.params, ctx.role))[0]?.value ?? 0);
+    };
+    const now = await windowValue(node.id, plan.period.from, plan.period.to);
+    const was = await windowValue(node.id, prev.from, prev.to);
     const change = now - was;
     if (plan.decomposeBy === "segment") {
       const q = compileMixRate(ctx.role, plan.period.from, plan.period.to, prev.from, prev.to, plan.country);
@@ -221,22 +223,40 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
         status: "answered",
         text: `${node.label} changed by ${change.toFixed(2)} from ${prev.label} to ${plan.period.label}: mix ${mix.toFixed(2)}, rate ${rate.toFixed(2)}.`,
         value: change,
+        groups: [
+          { key: "mix", value: mix },
+          { key: "rate", value: rate },
+        ],
         citations: [...cites.values()],
         confidence: 0.9,
       };
     }
     const kids = node.formula?.children ?? [];
-    const parts: string[] = [];
-    for (const child of kids) {
-      const cNow = Number((await db.query(compileWindow(ctx.role, child, plan.period.from, plan.period.to, plan.country).sql, compileWindow(ctx.role, child, plan.period.from, plan.period.to, plan.country).params, ctx.role))[0]?.value ?? 0);
-      const cWas = Number((await db.query(compileWindow(ctx.role, child, prev.from, prev.to, plan.country).sql, compileWindow(ctx.role, child, prev.from, prev.to, plan.country).params, ctx.role))[0]?.value ?? 0);
-      parts.push(`${DEFAULT_STRATEGY.nodes.find((n) => n.id === child)?.label ?? child} ${cWas.toFixed(2)} to ${cNow.toFixed(2)}`);
+    const parts: { key: string; value: number; label: string }[] = [];
+    if (node.formula && kids.length === 2) {
+      const [a, b] = kids;
+      const a1 = await windowValue(a, plan.period.from, plan.period.to);
+      const b1 = await windowValue(b, plan.period.from, plan.period.to);
+      const a0 = await windowValue(a, prev.from, prev.to);
+      const b0 = await windowValue(b, prev.from, prev.to);
+      const contrib =
+        node.formula.op === "product"
+          ? [
+              { key: a, value: (a1 - a0) * b0 },
+              { key: b, value: a1 * (b1 - b0) },
+            ]
+          : [
+              { key: a, value: b1 ? (a1 - a0) / b0 : 0 },
+              { key: b, value: b0 && b1 ? a1 * (1 / b1 - 1 / b0) : 0 },
+            ];
+      for (const part of contrib) parts.push({ ...part, label: DEFAULT_STRATEGY.nodes.find((n) => n.id === part.key)?.label ?? part.key });
     }
     return {
       ...base,
       status: "answered",
-      text: `${node.label} changed by ${change.toFixed(2)} from ${prev.label} to ${plan.period.label}. ${parts.join("; ")}.`,
+      text: `${node.label} changed by ${change.toFixed(2)} from ${prev.label} to ${plan.period.label}. ${parts.map((p) => `${p.label} explains ${p.value.toFixed(2)}`).join("; ")}.`,
       value: change,
+      groups: parts.map((p) => ({ key: p.label, value: p.value })),
       citations: [...cites.values()],
       confidence: 0.9,
     };
