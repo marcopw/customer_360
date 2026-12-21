@@ -9,6 +9,7 @@
  * counted so the data card can report it.
  */
 import { foldAscii } from "../resolution/normalize";
+import { plantCausalStories } from "./causal";
 import { AS_OF, DAY_MS, Rng, addDays, isoDate } from "./random";
 import {
   CAMPAIGNS,
@@ -666,19 +667,19 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
     })),
     recordToPerson,
     plantedDefects: defects,
+    causal: { stories: [], holdout: [], withheldOrders: [] },
   };
 
-  return {
-    tables: {
-      crm_contacts: rng.shuffle(crm),
-      shop_customers: rng.shuffle(shopCustomers),
-      shop_orders: orders.sort((a, b) => a.order_date.localeCompare(b.order_date)),
-      loyalty_members: rng.shuffle(loyalty),
-      support_tickets: tickets.sort((a, b) => a.created_at.localeCompare(b.created_at)),
-      esp_subscribers: rng.shuffle(esp),
-      email_events: emailEvents.sort((a, b) => a.ts.localeCompare(b.ts)),
-      web_events: web.sort((a, b) => a.ts.localeCompare(b.ts)),
-    },
-    truth,
+  const tables: SourceTables = {
+    crm_contacts: rng.shuffle(crm),
+    shop_customers: rng.shuffle(shopCustomers),
+    shop_orders: orders.sort((a, b) => a.order_date.localeCompare(b.order_date)),
+    loyalty_members: rng.shuffle(loyalty),
+    support_tickets: tickets.sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    esp_subscribers: rng.shuffle(esp),
+    email_events: emailEvents.sort((a, b) => a.ts.localeCompare(b.ts)),
+    web_events: web.sort((a, b) => a.ts.localeCompare(b.ts)),
   };
+  truth.causal = plantCausalStories(tables, truth, opts.seed ?? 20261214);
+  return { tables, truth };
 }

@@ -15,8 +15,12 @@ import { BLOCKING_RULES, runLinkage, type ModelParams } from "./resolution/model
 import { buildIdentityRecords, type IdentityRecord, type IdentitySource } from "./resolution/records";
 import { SURVIVORSHIP_RULES } from "./resolution/survivorship";
 import { buildProfiles, groupBy, toLite } from "./profile/build";
+import type { CausalTruth, SourceDailyVolume } from "./data/causal";
+import { eventCalendarRows, shopOrderDailyVolume } from "./data/causal";
 import { buildOrderFacts, type OrderFact } from "./profile/order-facts";
+import { personToProfile } from "./profile/person-map";
 import type { Profile, ProfileLite } from "./profile/types";
+import { buildWeeklyFacts, type CampaignExposure, type WeeklyFact } from "./profile/weekly-facts";
 
 export const DEFAULT_THRESHOLD = 12;
 
@@ -73,6 +77,11 @@ export interface PipelineOutput {
   lite: ProfileLite[];
   /** One row per linked, non-quarantined order: the agent's order grain. */
   orderFacts: OrderFact[];
+  weeklyFacts: WeeklyFact[];
+  eventCalendar: ReturnType<typeof eventCalendarRows>;
+  campaignExposures: CampaignExposure[];
+  sourceDailyVolume: SourceDailyVolume[];
+  causal: CausalTruth;
   impact: Impact;
   samples: Record<TableName, unknown[]>;
   /** Full layer contents for the DuckDB warehouse. Not written to JSON. */
@@ -84,6 +93,11 @@ export interface PipelineOutput {
     failures: CheckFailure[];
     pairs: { a: number; b: number; weight: number; rules: string[] }[];
     recordToPerson: Record<string, string>;
+    causal: CausalTruth;
+    weeklyFacts: WeeklyFact[];
+    eventCalendar: ReturnType<typeof eventCalendarRows>;
+    campaignExposures: CampaignExposure[];
+    sourceDailyVolume: SourceDailyVolume[];
   };
 }
 
@@ -118,6 +132,18 @@ export function runPipeline(seed = 20261214): PipelineOutput {
   const profiles = timed("profile", "Survive golden records and build 360 profiles", clustered.clusterCount, () => buildProfiles(clean, records, clustered.clusterOf, truth.recordToPerson), (r) => r.length);
   const lite = profiles.map(toLite);
   const orderFacts = buildOrderFacts(clean.shop_orders, profiles, lite);
+  const weeklyFacts = buildWeeklyFacts(orderFacts);
+  const eventCalendar = eventCalendarRows();
+  const sourceDailyVolume = shopOrderDailyVolume(tables.shop_orders);
+  const profileOfPerson = personToProfile(profiles, truth.recordToPerson);
+  const countryOfProfile = new Map(lite.map((p) => [p.id, p.country]));
+  const exposureByProfile = new Map<string, CampaignExposure>();
+  for (const h of truth.causal.holdout) {
+    const profileId = profileOfPerson.get(h.personId);
+    if (!profileId || exposureByProfile.has(profileId)) continue;
+    exposureByProfile.set(profileId, { campaignId: h.campaignId, profileId, country: countryOfProfile.get(profileId) ?? null, holdout: h.holdout, treated: !h.holdout });
+  }
+  const campaignExposures = [...exposureByProfile.values()];
 
   // blocking recall: share of true matching pairs that blocking proposed at all
   const byPerson = groupBy(
@@ -177,6 +203,11 @@ export function runPipeline(seed = 20261214): PipelineOutput {
     profiles,
     lite,
     orderFacts,
+    weeklyFacts,
+    eventCalendar,
+    campaignExposures,
+    sourceDailyVolume,
+    causal: truth.causal,
     impact,
     samples: Object.fromEntries(
       (Object.keys(tables) as TableName[]).map((t) => {
@@ -192,6 +223,11 @@ export function runPipeline(seed = 20261214): PipelineOutput {
       failures,
       pairs: pairs.map((p) => ({ a: p.a, b: p.b, weight: p.weight, rules: p.rules })),
       recordToPerson: truth.recordToPerson,
+      causal: truth.causal,
+      weeklyFacts,
+      eventCalendar,
+      campaignExposures,
+      sourceDailyVolume,
     },
   };
 }

@@ -3,6 +3,7 @@
  * ontology and fails the build if the default ontology drops below the bar, or if any
  * governance case fails (a PII leak or a missed policy is never acceptable).
  */
+import { checkCausalAnswerKey } from "../src/lib/evals/causal";
 import { buildGoldenSet, REQUIRED_IDS } from "../src/lib/evals/golden";
 import { runEvals } from "../src/lib/evals/runner";
 import { DEFAULT_ONTOLOGY, SHIPPED_VERSIONS } from "../src/lib/ontology/versions";
@@ -12,7 +13,8 @@ import { agentDbFor } from "../src/lib/warehouse/agent-db";
 
 const MIN_SCORE = Number(process.env.EVAL_MIN_SCORE ?? 0.9);
 
-const { lite, orderFacts } = runPipeline();
+const pipeline = runPipeline();
+const { lite, orderFacts } = pipeline;
 const golden = buildGoldenSet(lite, orderFacts);
 // the agent's role views in an in-memory DuckDB, built by the same code as the warehouse file
 const agent = await openAgentDb(lite, orderFacts);
@@ -41,4 +43,19 @@ for (const o of SHIPPED_VERSIONS) {
 }
 
 agent.close();
+
+const causalChecks = checkCausalAnswerKey({
+  causal: pipeline.causal,
+  orders: pipeline.orderFacts,
+  profiles: pipeline.profiles,
+  recordToPerson: pipeline.warehouse.recordToPerson,
+  emailEvents: pipeline.warehouse.raw.email_events,
+  volume: pipeline.sourceDailyVolume,
+  calendarIds: pipeline.eventCalendar.map((e) => e.event_id),
+});
+const causalFailed = causalChecks.filter((c) => !c.ok);
+console.log(`${causalFailed.length ? "✗" : "✓"} causal answer key  ${causalChecks.length - causalFailed.length}/${causalChecks.length}`);
+for (const c of causalChecks) console.log(`    ${c.ok ? "✓" : "✗"} ${c.id}: ${c.detail}`);
+if (causalFailed.length) failed = true;
+
 process.exit(failed ? 1 : 0);
