@@ -81,6 +81,10 @@ describe("weekly facts and event calendar in DuckDB", () => {
     expect(details).not.toMatch(/lift|falls|data-quality|order value/);
     const [{ v }] = await rows("SELECT count(*) AS v FROM marts.source_daily_volume");
     expect(Number(v)).toBeGreaterThan(0);
+    const zeros = await rows("SELECT load_date, rows FROM marts.source_daily_volume WHERE load_date BETWEEN '2026-06-08' AND '2026-06-10' ORDER BY load_date");
+    expect(zeros.map((z) => Number(z.rows))).toEqual([0, 0, 0]);
+    const [{ d }] = await rows("SELECT drop_share AS d FROM answer_key.causal_stories WHERE id = 'de-price-rise'");
+    expect(Number(d)).toBe(0.18);
     const [{ h }] = await rows("SELECT count(*) AS h FROM marts.campaign_exposures WHERE holdout");
     expect(Number(h)).toBeGreaterThan(0);
     const stories = await rows("SELECT id FROM answer_key.causal_stories");

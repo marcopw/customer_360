@@ -7,6 +7,8 @@ import { checkCausalAnswerKey } from "../src/lib/evals/causal";
 import { buildGoldenSet, REQUIRED_IDS } from "../src/lib/evals/golden";
 import { runEvals } from "../src/lib/evals/runner";
 import { DEFAULT_ONTOLOGY, SHIPPED_VERSIONS } from "../src/lib/ontology/versions";
+import { validateStrategy } from "../src/lib/strategy/validate";
+import { DEFAULT_STRATEGY } from "../src/lib/strategy/versions";
 import { runPipeline } from "../src/lib/pipeline";
 import { openAgentDb } from "../src/lib/warehouse/agent-layer";
 import { agentDbFor } from "../src/lib/warehouse/agent-db";
@@ -57,5 +59,9 @@ const causalFailed = causalChecks.filter((c) => !c.ok);
 console.log(`${causalFailed.length ? "✗" : "✓"} causal answer key  ${causalChecks.length - causalFailed.length}/${causalChecks.length}`);
 for (const c of causalChecks) console.log(`    ${c.ok ? "✓" : "✗"} ${c.id}: ${c.detail}`);
 if (causalFailed.length) failed = true;
+
+const strategyIssues = validateStrategy(DEFAULT_STRATEGY);
+console.log(`${strategyIssues.length ? "✗" : "✓"} strategy model  ${strategyIssues.length ? strategyIssues.join("; ") : DEFAULT_STRATEGY.label}`);
+if (strategyIssues.length) failed = true;
 
 process.exit(failed ? 1 : 0);

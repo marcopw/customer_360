@@ -2,7 +2,7 @@
  * Answer-key checks for the planted causal stories. The eval gate fails if a story is
  * missing from the data or if the noise-only period overlaps a planted cause.
  */
-import { BE_PAUSE_FROM, DE_PRICE_FROM, NL_CAMPAIGN_ID, NL_LIFT_FROM, NL_LIFT_TO, NOISE_FROM, NOISE_TO } from "../data/causal";
+import { BE_PAUSE_FROM, DE_DROP_SHARE, DE_PRICE_FROM, NL_CAMPAIGN_ID, NL_LIFT_FROM, NL_LIFT_TO, NOISE_FROM, NOISE_TO } from "../data/causal";
 import { COUNTRY_NAMES } from "../data/reference";
 import type { CausalTruth, SourceDailyVolume } from "../data/causal";
 import type { EmailEvent } from "../data/types";
@@ -98,14 +98,23 @@ export function checkCausalAnswerKey(opts: {
     ok: aov(after) > aov(before) && freqAfter < freqBefore,
     detail: `DE AOV ${aov(before).toFixed(1)} -> ${aov(after).toFixed(1)}; orders/week ${freqBefore.toFixed(1)} -> ${freqAfter.toFixed(1)}`,
   });
+  const deStory = causal.stories.find((s) => s.id === "de-price-rise");
+  checks.push({
+    id: "de-drop-share",
+    ok: deStory?.dropShare === DE_DROP_SHARE,
+    detail: deStory?.dropShare === DE_DROP_SHARE ? `DE drop share ${DE_DROP_SHARE}` : "DE drop share missing from the answer key",
+  });
 
-  const dayRows = (d: string) => opts.volume?.find((v) => v.loadDate === d)?.rows ?? placed(orders).filter((o) => o.orderDate === d).length;
+  const volumeRow = (d: string) => opts.volume?.find((v) => v.loadDate === d);
+  const dayRows = (d: string) => volumeRow(d)?.rows ?? placed(orders).filter((o) => o.orderDate === d).length;
   const nearby = (dayRows("2026-06-07") + dayRows("2026-06-11")) / 2;
-  const outageDays = ["2026-06-08", "2026-06-09", "2026-06-10"].map(dayRows);
+  const outageDates = ["2026-06-08", "2026-06-09", "2026-06-10"];
+  const outageDays = outageDates.map(dayRows);
   const outageMean = outageDays.reduce((s, n) => s + n, 0) / outageDays.length;
+  const zeroDaysPresent = !opts.volume || outageDates.every((d) => volumeRow(d)?.rows === 0);
   checks.push({
     id: "shop-feed-outage",
-    ok: causal.withheldOrders.length > 0 && outageMean < nearby * 0.5 && !(opts.calendarIds ?? []).includes("EVT-FEED-OUTAGE"),
+    ok: causal.withheldOrders.length > 0 && outageMean < nearby * 0.5 && zeroDaysPresent && !(opts.calendarIds ?? []).includes("EVT-FEED-OUTAGE"),
     detail: `outage days mean ${outageMean.toFixed(1)} vs nearby ${nearby.toFixed(1)}, withheld ${causal.withheldOrders.length}`,
   });
 

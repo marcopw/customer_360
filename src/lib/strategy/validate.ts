@@ -1,0 +1,60 @@
+/** Structural checks for a strategy model. The eval gate fails if the shipped default is invalid. */
+import type { Role } from "../ontology/types";
+import { STRATEGY_COUNTRIES, type StrategyModel } from "./types";
+
+const ROLES: Role[] = ["analyst", "marketer", "steward"];
+const WEEKLY_BINDINGS = new Set(["orders", "revenue_eur", "customers", "repeat_orders", "fulfilled_orders", "aov_eur", "reactivated_customers", "orders_per_customer"]);
+
+export function validateStrategy(model: StrategyModel): string[] {
+  const issues: string[] = [];
+  const ids = new Set(model.nodes.map((n) => n.id));
+  if (ids.size !== model.nodes.length) issues.push("duplicate tree node id");
+  if (!ids.has(model.goal.nodeId)) issues.push(`goal ${model.goal.id} points at missing node ${model.goal.nodeId}`);
+
+  const childOf = new Map<string, string>();
+  for (const node of model.nodes) {
+    if (node.binding && !WEEKLY_BINDINGS.has(node.binding)) issues.push(`${node.id} binds unknown weekly fact ${node.binding}`);
+    if (node.driverOf && !ids.has(node.driverOf)) issues.push(`${node.id} drives missing node ${node.driverOf}`);
+    if (node.driverOf && node.formula) issues.push(`${node.id} cannot be both a formula node and a driver`);
+    if (!node.formula) continue;
+    if (node.formula.children.length < 2) issues.push(`${node.id} formula needs at least two children`);
+    for (const child of node.formula.children) {
+      if (!ids.has(child)) issues.push(`${node.id} formula names missing child ${child}`);
+      if (childOf.has(child)) issues.push(`${child} is a child of more than one formula`);
+      childOf.set(child, node.id);
+    }
+  }
+
+  const roots = model.nodes.filter((n) => !childOf.has(n.id) && !n.driverOf);
+  if (roots.length !== 1) issues.push(`expected one root node, found ${roots.length}`);
+
+  const visiting = new Set<string>();
+  const seen = new Set<string>();
+  const walk = (id: string) => {
+    if (visiting.has(id)) {
+      issues.push(`cycle at ${id}`);
+      return;
+    }
+    if (seen.has(id)) return;
+    visiting.add(id);
+    const node = model.nodes.find((n) => n.id === id);
+    for (const child of node?.formula?.children ?? []) walk(child);
+    visiting.delete(id);
+    seen.add(id);
+  };
+  for (const node of model.nodes) walk(node.id);
+
+  for (const lever of model.levers) {
+    if (!ids.has(lever.nodeId)) issues.push(`lever ${lever.id} points at missing node ${lever.nodeId}`);
+    if (lever.scope.countries.length === 0) issues.push(`lever ${lever.id} has no country in scope`);
+    for (const country of lever.scope.countries) {
+      if (!STRATEGY_COUNTRIES.includes(country)) issues.push(`lever ${lever.id} names unknown country ${country}`);
+      if (!lever.scope.constraintsByCountry[country]) issues.push(`lever ${lever.id} has no constraints for ${country}`);
+    }
+    for (const role of [...lever.scope.roles.propose, ...lever.scope.roles.approve]) {
+      if (!ROLES.includes(role)) issues.push(`lever ${lever.id} names unknown role ${role}`);
+    }
+    if (lever.scope.roles.propose.length === 0 || lever.scope.roles.approve.length === 0) issues.push(`lever ${lever.id} needs propose and approve roles`);
+  }
+  return issues;
+}
