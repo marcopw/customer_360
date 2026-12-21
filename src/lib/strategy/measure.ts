@@ -111,19 +111,15 @@ export function decomposeMixRate(facts: WeeklyFact[], from: string, to: string, 
   const segments = [...new Set(facts.map((f) => f.segment))];
   const slice = (a: string, b: string, segment: string) => sumFacts(facts, (f) => f.segment === segment && f.weekStart >= a && f.weekStart <= b && (!country || f.country === country));
   const total = (a: string, b: string) => sumFacts(facts, (f) => f.weekStart >= a && f.weekStart <= b && (!country || f.country === country));
-  const c0 = total(prevFrom, prevTo).customers || 1;
-  const c1 = total(from, to).customers || 1;
   let mix = 0;
   let rate = 0;
   for (const segment of segments) {
     const p = slice(prevFrom, prevTo, segment);
     const n = slice(from, to, segment);
-    const share0 = p.customers / c0;
-    const share1 = n.customers / c1;
     const rate0 = p.customers ? p.revenue / p.customers : 0;
     const rate1 = n.customers ? n.revenue / n.customers : 0;
-    mix += (share1 - share0) * rate0 * c1;
-    rate += share1 * (rate1 - rate0) * c1;
+    mix += (n.customers - p.customers) * rate0;
+    rate += n.customers * (rate1 - rate0);
   }
   const change = total(from, to).revenue - total(prevFrom, prevTo).revenue;
   return { change, mix, rate };

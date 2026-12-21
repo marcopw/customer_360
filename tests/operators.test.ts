@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { answerDeterministic } from "@/lib/agent/planner";
 import { DEFAULT_ONTOLOGY } from "@/lib/ontology/versions";
 import { runPipeline } from "@/lib/pipeline";
-import { decomposeChildren, detectNode, identityGaps } from "@/lib/strategy/measure";
+import { decomposeChildren, decomposeMixRate, detectNode, identityGaps } from "@/lib/strategy/measure";
 import { agentDbFor } from "@/lib/warehouse/agent-db";
 import { openAgentDb } from "@/lib/warehouse/agent-layer";
 
@@ -17,6 +17,8 @@ describe("detect and decompose", () => {
     const split = decomposeChildren(r.weeklyFacts, "net_revenue", "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
     expect(split).not.toBeNull();
     expect(split!.parts.reduce((s, p) => s + p.value, 0)).toBeCloseTo(split!.change, 5);
+    const mix = decomposeMixRate(r.weeklyFacts, "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
+    expect(mix.mix + mix.rate).toBeCloseTo(mix.change, 5);
   });
 
   it("answers detect and decompose through compiled SQL", async () => {
@@ -32,6 +34,11 @@ describe("detect and decompose", () => {
     expect(b.status).toBe("answered");
     expect(b.plan?.intent).toBe("decompose");
     expect(b.value).toBeCloseTo(split!.change, 4);
+    const mixAnswer = await answerDeterministic("Was the change in net revenue last month mix or rate?", DEFAULT_ONTOLOGY, db, "analyst");
+    expect(mixAnswer.status).toBe("answered");
+    const parts = mixAnswer.text.match(/mix (-?\d+(?:\.\d+)?), rate (-?\d+(?:\.\d+)?)/);
+    expect(parts).not.toBeNull();
+    expect(Number(parts![1]) + Number(parts![2])).toBeCloseTo(mixAnswer.value!, 1);
     agent.close();
   });
 });

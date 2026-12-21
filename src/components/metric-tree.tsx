@@ -14,7 +14,8 @@ function formulaText(node: TreeNode): string {
 function TreeBranch({ id, depth }: { id: string; depth: number }) {
   const node = byId.get(id);
   if (!node) return null;
-  const children = node.formula?.children ?? [];
+  // Ratio children name the nodes a ratio is computed from, so they are not walked as a breakdown.
+  const children = node.formula && node.formula.op !== "ratio" ? node.formula.children : [];
   const drivers = DEFAULT_STRATEGY.nodes.filter((n) => n.driverOf === node.id);
   return (
     <li className="mt-2">
@@ -39,7 +40,7 @@ function TreeBranch({ id, depth }: { id: string; depth: number }) {
 /** Read-only revenue tree and lever scope. Editing ships in phase 2. */
 export function MetricTree() {
   const model = DEFAULT_STRATEGY;
-  const root = model.nodes.find((n) => !n.driverOf && !model.nodes.some((p) => p.formula?.children.includes(n.id)));
+  const root = model.nodes.find((n) => !n.driverOf && !model.nodes.some((p) => p.formula && p.formula.op !== "ratio" && p.formula.children.includes(n.id)));
   return (
     <Card
       title="Revenue metric tree"

@@ -56,17 +56,19 @@ export function compileMixRate(role: Role, from: string, to: string, prevFrom: s
     ), prev AS (
       SELECT segment, sum(revenue_eur) AS revenue, sum(customers) AS customers FROM ${role}.weekly_facts
       WHERE week_start >= ${params.add(prevFrom)} AND week_start <= ${params.add(prevTo)} ${countrySql} GROUP BY segment
+    ), segs AS (
+      SELECT segment FROM cur UNION SELECT segment FROM prev
     ), tot AS (
-      SELECT (SELECT sum(customers) FROM cur) AS c1, (SELECT sum(customers) FROM prev) AS c0,
-             (SELECT sum(revenue) FROM cur) AS r1, (SELECT sum(revenue) FROM prev) AS r0
+      SELECT (SELECT sum(revenue) FROM cur) AS r1, (SELECT sum(revenue) FROM prev) AS r0
     )
     SELECT tot.r1 - tot.r0 AS change,
-      sum(((coalesce(cur.customers, 0) / tot.c1) - (coalesce(prev.customers, 0) / tot.c0)) * CASE WHEN coalesce(prev.customers, 0) = 0 THEN 0 ELSE prev.revenue / prev.customers END * tot.c1) AS mix,
-      sum((coalesce(cur.customers, 0) / tot.c1) * ((CASE WHEN coalesce(cur.customers, 0) = 0 THEN 0 ELSE cur.revenue / cur.customers END) - (CASE WHEN coalesce(prev.customers, 0) = 0 THEN 0 ELSE prev.revenue / prev.customers END)) * tot.c1) AS rate
+      sum((coalesce(cur.customers, 0) - coalesce(prev.customers, 0)) * CASE WHEN coalesce(prev.customers, 0) = 0 THEN 0 ELSE prev.revenue / prev.customers END) AS mix,
+      sum(coalesce(cur.customers, 0) * ((CASE WHEN coalesce(cur.customers, 0) = 0 THEN 0 ELSE cur.revenue / cur.customers END) - (CASE WHEN coalesce(prev.customers, 0) = 0 THEN 0 ELSE prev.revenue / prev.customers END))) AS rate
     FROM tot
-    LEFT JOIN cur ON true
-    LEFT JOIN prev ON prev.segment = cur.segment
-    GROUP BY tot.r1, tot.r0, tot.c1, tot.c0`;
+    JOIN segs ON true
+    LEFT JOIN cur ON cur.segment = segs.segment
+    LEFT JOIN prev ON prev.segment = segs.segment
+    GROUP BY tot.r1, tot.r0`;
   return { sql, params: params.values };
 }
 

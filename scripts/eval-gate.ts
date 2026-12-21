@@ -9,7 +9,7 @@ import { runEvals } from "../src/lib/evals/runner";
 import { DEFAULT_ONTOLOGY, SHIPPED_VERSIONS } from "../src/lib/ontology/versions";
 import { validateStrategy } from "../src/lib/strategy/validate";
 import { DEFAULT_STRATEGY } from "../src/lib/strategy/versions";
-import { decomposeChildren, identityGaps } from "../src/lib/strategy/measure";
+import { decomposeChildren, decomposeMixRate, identityGaps } from "../src/lib/strategy/measure";
 import { runPipeline } from "../src/lib/pipeline";
 import { openAgentDb } from "../src/lib/warehouse/agent-layer";
 import { agentDbFor } from "../src/lib/warehouse/agent-db";
@@ -67,7 +67,8 @@ if (strategyIssues.length) failed = true;
 
 const gaps = identityGaps(weeklyFacts);
 const split = decomposeChildren(weeklyFacts, "net_revenue", "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
-const splitOk = !!split && Math.abs(split.parts.reduce((s, p) => s + p.value, 0) - split.change) < 0.05;
+const mix = decomposeMixRate(weeklyFacts, "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
+const splitOk = !!split && Math.abs(split.parts.reduce((s, p) => s + p.value, 0) - split.change) < 0.05 && Math.abs(mix.mix + mix.rate - mix.change) < 0.05;
 console.log(`${gaps.length || !splitOk ? "✗" : "✓"} tree identities  ${gaps.length ? gaps.slice(0, 3).join("; ") : "counts reproduce each product node"}${splitOk ? "" : "; decompose parts do not add up"}`);
 if (gaps.length || !splitOk) failed = true;
 

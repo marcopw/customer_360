@@ -12,6 +12,8 @@ describe("revenue metric tree", () => {
     expect(DEFAULT_STRATEGY.goal.target).toEqual({ kind: "relative", value: 0.1, baseline: "same_weeks_prior_year" });
     expect(DEFAULT_STRATEGY.levers.find((l) => l.id === "price_change")?.sideEffects).toEqual([{ nodeId: "orders_per_customer", direction: "down" }]);
     expect(DEFAULT_STRATEGY.levers.every((l) => l.scope.countries.every((c) => l.scope.constraintsByCountry[c]))).toBe(true);
+    const roots = DEFAULT_STRATEGY.nodes.filter((n) => !n.driverOf && !DEFAULT_STRATEGY.nodes.some((p) => p.formula && p.formula.op !== "ratio" && p.formula.children.includes(n.id)));
+    expect(roots.map((n) => n.id)).toEqual(["net_revenue"]);
   });
 
   it("rejects a lever with no country constraints or a missing node", () => {
