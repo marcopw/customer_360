@@ -97,9 +97,11 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
     await loadRows(con, tmp, "marts.weekly_facts", w.weeklyFacts.map(snakeRow));
     await con.run(`COMMENT ON TABLE marts.weekly_facts IS 'One row per Monday-start week, country and segment: placed orders, revenue, repeat orders, reactivation and average order value.'`);
     await loadRows(con, tmp, "marts.event_calendar", w.eventCalendar);
-    await con.run(`COMMENT ON TABLE marts.event_calendar IS 'Known events: campaigns, price changes, programme pauses and feed outages. Candidate causes for a later diagnosis come from this table.'`);
+    await con.run(`COMMENT ON TABLE marts.event_calendar IS 'Known business events: campaigns, price changes and programme pauses. Describes what happened, not what it caused.'`);
     await loadRows(con, tmp, "marts.campaign_exposures", w.campaignExposures.map(snakeRow));
     await con.run(`COMMENT ON TABLE marts.campaign_exposures IS 'NL spring campaign assignment per golden profile, with the random holdout flag. No personal data.'`);
+    await loadRows(con, tmp, "marts.source_daily_volume", w.sourceDailyVolume.map(snakeRow));
+    await con.run(`COMMENT ON TABLE marts.source_daily_volume IS 'Rows delivered per source table and day. A feed gap shows up here as a volume drop.'`);
 
     // answer key
     await loadRows(con, tmp, "answer_key.record_person", Object.entries(w.recordToPerson).map(([record_key, person_id]) => ({ record_key, person_id })));
@@ -119,6 +121,7 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
       await con.run(`CREATE VIEW ${role}.weekly_facts AS SELECT * FROM marts.weekly_facts`);
       await con.run(`CREATE VIEW ${role}.event_calendar AS SELECT * FROM marts.event_calendar`);
       await con.run(`CREATE VIEW ${role}.campaign_exposures AS SELECT * FROM marts.campaign_exposures`);
+      await con.run(`CREATE VIEW ${role}.source_daily_volume AS SELECT * FROM marts.source_daily_volume`);
     }
     await con.run(`CREATE VIEW marketer.email_audience AS SELECT id, name, email, segment, city, country, nba_rule, nba FROM marketer.customers WHERE email_consent`);
     await con.run(`COMMENT ON VIEW marketer.email_audience IS 'consent_for_activation policy: only customers with provable email consent.'`);

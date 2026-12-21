@@ -35,8 +35,8 @@ const round2 = (x: number) => Math.round(x * 100) / 100;
 
 export function buildWeeklyFacts(orders: OrderFact[]): WeeklyFact[] {
   const placed = orders.filter((o) => o.status !== "cancelled").sort((a, b) => a.orderDate.localeCompare(b.orderDate) || a.orderId.localeCompare(b.orderId));
-  const history = new Map<string, string[]>();
-  for (const o of placed) history.set(o.profileId, [...(history.get(o.profileId) ?? []), o.orderDate]);
+  const history = new Map<string, { orderId: string; orderDate: string }[]>();
+  for (const o of placed) history.set(o.profileId, [...(history.get(o.profileId) ?? []), { orderId: o.orderId, orderDate: o.orderDate }]);
 
   type Acc = { orders: number; revenue: number; customers: Set<string>; repeat: number; fulfilled: number; reactivated: Set<string> };
   const buckets = new Map<string, Acc>();
@@ -52,8 +52,8 @@ export function buildWeeklyFacts(orders: OrderFact[]): WeeklyFact[] {
     acc.customers.add(o.profileId);
     acc.fulfilled += o.isFulfilled;
     const dates = history.get(o.profileId) ?? [];
-    const idx = dates.indexOf(o.orderDate);
-    const prev = idx > 0 ? dates[idx - 1] : null;
+    const idx = dates.findIndex((x) => x.orderId === o.orderId);
+    const prev = idx > 0 ? dates[idx - 1].orderDate : null;
     if (prev) acc.repeat += 1;
     if (prev && (Date.parse(`${o.orderDate}T00:00:00Z`) - Date.parse(`${prev}T00:00:00Z`)) / DAY >= REACTIVATION_GAP_DAYS) acc.reactivated.add(o.profileId);
     buckets.set(k, acc);

@@ -2,9 +2,11 @@
  * Answer-key checks for the planted causal stories. The eval gate fails if a story is
  * missing from the data or if the noise-only period overlaps a planted cause.
  */
-import { BE_PAUSE_FROM, DE_PRICE_FROM, NL_LIFT_FROM, NL_LIFT_TO, NOISE_FROM, NOISE_TO, OUTAGE_FROM } from "../data/causal";
+import { BE_PAUSE_FROM, DE_PRICE_FROM, NL_CAMPAIGN_ID, NL_LIFT_FROM, NL_LIFT_TO, NOISE_FROM, NOISE_TO } from "../data/causal";
 import { COUNTRY_NAMES } from "../data/reference";
-import type { CausalTruth } from "../data/causal";
+import type { CausalTruth, SourceDailyVolume } from "../data/causal";
+import type { EmailEvent } from "../data/types";
+import { personToProfile } from "../profile/person-map";
 import type { OrderFact } from "../profile/order-facts";
 import type { Profile } from "../profile/types";
 import { weekStart } from "../profile/weekly-facts";
@@ -18,55 +20,58 @@ export interface CausalCheck {
 const placed = (orders: OrderFact[]) => orders.filter((o) => o.status !== "cancelled");
 const inRange = (d: string, from: string, to: string) => d >= from && d <= to;
 
-function personToProfile(profiles: Profile[], recordToPerson: Record<string, string>) {
-  const map = new Map<string, string>();
-  for (const p of profiles) {
-    for (const r of p.records) {
-      const person = recordToPerson[r.key];
-      if (person && !map.has(person)) map.set(person, p.id);
-    }
-    for (const person of p.truthPersons) if (!map.has(person)) map.set(person, p.id);
-  }
-  return map;
-}
-
 export function checkCausalAnswerKey(opts: {
   causal: CausalTruth;
   orders: OrderFact[];
   profiles: Profile[];
   recordToPerson: Record<string, string>;
+  emailEvents?: EmailEvent[];
+  volume?: SourceDailyVolume[];
+  calendarIds?: string[];
 }): CausalCheck[] {
   const { causal, orders, profiles, recordToPerson } = opts;
   const checks: CausalCheck[] = [];
   const ids = new Set(causal.stories.map((s) => s.id));
   for (const id of ["nl-spring-campaign", "be-winback-pause", "de-price-rise", "shop-feed-outage", "noise-control"]) {
-    checks.push({ id: `story:${id}`, ok: ids.has(id), detail: ids.has(id) ? "present" : "missing from the answer key" });
+    checks.push({ id: `story:${id}`, ok: ids.has(id) && causal.stories.find((s) => s.id === id)!.effectUnit.length > 0, detail: ids.has(id) ? `effect ${causal.stories.find((s) => s.id === id)!.effectSize} ${causal.stories.find((s) => s.id === id)!.effectUnit}` : "missing from the answer key" });
   }
 
   const map = personToProfile(profiles, recordToPerson);
   const holdoutProfiles = new Set(causal.holdout.filter((h) => h.holdout).map((h) => map.get(h.personId)).filter(Boolean) as string[]);
   const treatedProfiles = new Set(causal.holdout.filter((h) => !h.holdout).map((h) => map.get(h.personId)).filter(Boolean) as string[]);
   const nlWindow = placed(orders).filter((o) => o.country === COUNTRY_NAMES.NL && inRange(o.orderDate, NL_LIFT_FROM, NL_LIFT_TO));
-  const repeatCount = (ids: Set<string>) => {
-    const hist = new Map<string, number>();
-    for (const o of placed(orders).filter((x) => ids.has(x.profileId)).sort((a, b) => a.orderDate.localeCompare(b.orderDate))) {
-      hist.set(o.profileId, (hist.get(o.profileId) ?? 0) + 1);
-    }
-    return nlWindow.filter((o) => ids.has(o.profileId) && (hist.get(o.profileId) ?? 0) > 1).length;
-  };
+  const earlier = new Map<string, string[]>();
+  for (const o of placed(orders).slice().sort((a, b) => a.orderDate.localeCompare(b.orderDate) || a.orderId.localeCompare(b.orderId))) {
+    earlier.set(o.profileId, [...(earlier.get(o.profileId) ?? []), o.orderId]);
+  }
+  const repeatCount = (group: Set<string>) =>
+    nlWindow.filter((o) => {
+      if (!group.has(o.profileId)) return false;
+      const idsFor = earlier.get(o.profileId) ?? [];
+      return idsFor.indexOf(o.orderId) > 0;
+    }).length;
   const treatedRate = treatedProfiles.size ? repeatCount(treatedProfiles) / treatedProfiles.size : 0;
   const holdoutRate = holdoutProfiles.size ? repeatCount(holdoutProfiles) / holdoutProfiles.size : 0;
+  const nlStory = causal.stories.find((s) => s.id === "nl-spring-campaign");
   checks.push({
     id: "nl-spring-campaign",
-    ok: treatedProfiles.size >= 5 && holdoutProfiles.size >= 5 && treatedRate > holdoutRate,
-    detail: `treated ${treatedRate.toFixed(2)} vs holdout ${holdoutRate.toFixed(2)} April-May NL orders per customer`,
+    ok: treatedProfiles.size >= 5 && holdoutProfiles.size >= 5 && treatedRate > holdoutRate && (nlStory?.effectSize ?? 0) > 0 && (nlStory?.effectSize ?? 1) < 0.5,
+    detail: `treated ${treatedRate.toFixed(2)} vs holdout ${holdoutRate.toFixed(2)} April-May NL repeat orders per customer; planted uplift ${nlStory?.effectSize.toFixed(3)}`,
   });
+
+  if (opts.emailEvents) {
+    const sent = new Set(opts.emailEvents.filter((e) => e.campaign_id === NL_CAMPAIGN_ID && e.type === "sent").map((e) => e.subscriber_id));
+    const holdoutSent = causal.holdout.filter((h) => h.holdout).some((h) =>
+      Object.entries(recordToPerson).some(([k, p]) => p === h.personId && k.startsWith("esp:") && sent.has(k.slice(4))),
+    );
+    checks.push({ id: "nl-holdout-unsent", ok: !holdoutSent && sent.size > 0, detail: holdoutSent ? "a holdout customer received the campaign email" : `${sent.size} treated sends, holdout unsent` });
+  }
 
   const be = placed(orders).filter((o) => o.country === COUNTRY_NAMES.BE);
   const reactivation = (from: string, to: string) => {
     const seen = new Map<string, string>();
     let n = 0;
-    for (const o of be.slice().sort((a, b) => a.orderDate.localeCompare(b.orderDate))) {
+    for (const o of be.slice().sort((a, b) => a.orderDate.localeCompare(b.orderDate) || a.orderId.localeCompare(b.orderId))) {
       const prev = seen.get(o.profileId);
       if (prev && inRange(o.orderDate, from, to) && (Date.parse(`${o.orderDate}T00:00:00Z`) - Date.parse(`${prev}T00:00:00Z`)) / 86_400_000 >= 180) n++;
       seen.set(o.profileId, o.orderDate);
@@ -94,13 +99,14 @@ export function checkCausalAnswerKey(opts: {
     detail: `DE AOV ${aov(before).toFixed(1)} -> ${aov(after).toFixed(1)}; orders/week ${freqBefore.toFixed(1)} -> ${freqAfter.toFixed(1)}`,
   });
 
-  const outageWeek = weekStart(OUTAGE_FROM);
-  const weekOrders = (week: string) => placed(orders).filter((o) => weekStart(o.orderDate) === week).length;
-  const adjacent = (weekOrders("2026-06-01") + weekOrders("2026-06-15")) / 2;
+  const dayRows = (d: string) => opts.volume?.find((v) => v.loadDate === d)?.rows ?? placed(orders).filter((o) => o.orderDate === d).length;
+  const nearby = (dayRows("2026-06-07") + dayRows("2026-06-11")) / 2;
+  const outageDays = ["2026-06-08", "2026-06-09", "2026-06-10"].map(dayRows);
+  const outageMean = outageDays.reduce((s, n) => s + n, 0) / outageDays.length;
   checks.push({
     id: "shop-feed-outage",
-    ok: causal.withheldOrders.length > 0 && weekOrders(outageWeek) < adjacent * 0.7,
-    detail: `outage week ${weekOrders(outageWeek)} orders, adjacent mean ${adjacent.toFixed(1)}, withheld ${causal.withheldOrders.length}`,
+    ok: causal.withheldOrders.length > 0 && outageMean < nearby * 0.5 && !(opts.calendarIds ?? []).includes("EVT-FEED-OUTAGE"),
+    detail: `outage days mean ${outageMean.toFixed(1)} vs nearby ${nearby.toFixed(1)}, withheld ${causal.withheldOrders.length}`,
   });
 
   const noiseOverlap = causal.stories.filter((s) => s.cause && s.from <= NOISE_TO && s.to >= NOISE_FROM);

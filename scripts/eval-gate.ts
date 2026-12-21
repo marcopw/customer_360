@@ -49,6 +49,9 @@ const causalChecks = checkCausalAnswerKey({
   orders: pipeline.orderFacts,
   profiles: pipeline.profiles,
   recordToPerson: pipeline.warehouse.recordToPerson,
+  emailEvents: pipeline.warehouse.raw.email_events,
+  volume: pipeline.sourceDailyVolume,
+  calendarIds: pipeline.eventCalendar.map((e) => e.event_id),
 });
 const causalFailed = causalChecks.filter((c) => !c.ok);
 console.log(`${causalFailed.length ? "✗" : "✓"} causal answer key  ${causalChecks.length - causalFailed.length}/${causalChecks.length}`);

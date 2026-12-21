@@ -5,7 +5,8 @@ import path from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { checkCausalAnswerKey } from "@/lib/evals/causal";
 import { runPipeline, type PipelineOutput } from "@/lib/pipeline";
-import { weekStart } from "@/lib/profile/weekly-facts";
+import { buildWeeklyFacts, weekStart } from "@/lib/profile/weekly-facts";
+import type { OrderFact } from "@/lib/profile/order-facts";
 import { buildWarehouse } from "@/lib/warehouse/build";
 import { plain } from "@/lib/warehouse/guard";
 
@@ -29,7 +30,15 @@ describe("planted causal stories", () => {
   });
 
   it("passes every answer-key check", () => {
-    const checks = checkCausalAnswerKey({ causal: r.causal, orders: r.orderFacts, profiles: r.profiles, recordToPerson: r.warehouse.recordToPerson });
+    const checks = checkCausalAnswerKey({
+      causal: r.causal,
+      orders: r.orderFacts,
+      profiles: r.profiles,
+      recordToPerson: r.warehouse.recordToPerson,
+      emailEvents: r.warehouse.raw.email_events,
+      volume: r.sourceDailyVolume,
+      calendarIds: r.eventCalendar.map((e) => e.event_id),
+    });
     expect(checks.filter((c) => !c.ok).map((c) => `${c.id}: ${c.detail}`)).toEqual([]);
   });
 
@@ -37,6 +46,17 @@ describe("planted causal stories", () => {
     expect(weekStart("2026-11-30")).toBe("2026-11-30");
     expect(weekStart("2026-06-10")).toBe("2026-06-08");
     expect(r.weeklyFacts.every((f) => weekStart(f.weekStart) === f.weekStart)).toBe(true);
+  });
+
+  it("counts a second order on the same day as a repeat", () => {
+    const base = { profileId: "K-1", orderMonth: "2026-04", channel: "web" as const, storeId: null, storeName: "Online", category: "tents", items: 1, totalEur: 10, discountEur: 0, status: "fulfilled" as const, netEur: 10, isFulfilled: 1, isReturned: 0, isPlaced: 1, country: "Netherlands", region: null, city: null, segment: "Loyal", loyaltyTier: null, emailConsent: true };
+    const facts = buildWeeklyFacts([
+      { ...base, orderId: "ORD-1", orderDate: "2026-04-06" },
+      { ...base, orderId: "ORD-2", orderDate: "2026-04-06" },
+    ] as OrderFact[]);
+    expect(facts).toHaveLength(1);
+    expect(facts[0].orders).toBe(2);
+    expect(facts[0].repeatOrders).toBe(1);
   });
 });
 
@@ -55,7 +75,12 @@ describe("weekly facts and event calendar in DuckDB", () => {
     const [{ n }] = await rows("SELECT count(*) AS n FROM marts.weekly_facts");
     expect(n).toBe(r.weeklyFacts.length);
     const events = await rows("SELECT event_id, kind FROM marts.event_calendar");
-    expect(events.map((e) => e.event_id)).toEqual(expect.arrayContaining(["CMP-NL-SPRING-26", "EVT-BE-WINBACK-PAUSE", "EVT-DE-PRICE", "EVT-FEED-OUTAGE"]));
+    expect(events.map((e) => e.event_id)).toEqual(expect.arrayContaining(["CMP-NL-SPRING-26", "EVT-BE-WINBACK-PAUSE", "EVT-DE-PRICE"]));
+    expect(events.map((e) => e.event_id)).not.toContain("EVT-FEED-OUTAGE");
+    const details = (await rows("SELECT detail FROM marts.event_calendar")).map((e) => String(e.detail).toLowerCase()).join(" ");
+    expect(details).not.toMatch(/lift|falls|data-quality|order value/);
+    const [{ v }] = await rows("SELECT count(*) AS v FROM marts.source_daily_volume");
+    expect(Number(v)).toBeGreaterThan(0);
     const [{ h }] = await rows("SELECT count(*) AS h FROM marts.campaign_exposures WHERE holdout");
     expect(Number(h)).toBeGreaterThan(0);
     const stories = await rows("SELECT id FROM answer_key.causal_stories");

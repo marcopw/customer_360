@@ -15,9 +15,10 @@ import { BLOCKING_RULES, runLinkage, type ModelParams } from "./resolution/model
 import { buildIdentityRecords, type IdentityRecord, type IdentitySource } from "./resolution/records";
 import { SURVIVORSHIP_RULES } from "./resolution/survivorship";
 import { buildProfiles, groupBy, toLite } from "./profile/build";
-import type { CausalTruth } from "./data/causal";
-import { eventCalendarRows } from "./data/causal";
+import type { CausalTruth, SourceDailyVolume } from "./data/causal";
+import { eventCalendarRows, shopOrderDailyVolume } from "./data/causal";
 import { buildOrderFacts, type OrderFact } from "./profile/order-facts";
+import { personToProfile } from "./profile/person-map";
 import type { Profile, ProfileLite } from "./profile/types";
 import { buildWeeklyFacts, type CampaignExposure, type WeeklyFact } from "./profile/weekly-facts";
 
@@ -79,6 +80,7 @@ export interface PipelineOutput {
   weeklyFacts: WeeklyFact[];
   eventCalendar: ReturnType<typeof eventCalendarRows>;
   campaignExposures: CampaignExposure[];
+  sourceDailyVolume: SourceDailyVolume[];
   causal: CausalTruth;
   impact: Impact;
   samples: Record<TableName, unknown[]>;
@@ -95,6 +97,7 @@ export interface PipelineOutput {
     weeklyFacts: WeeklyFact[];
     eventCalendar: ReturnType<typeof eventCalendarRows>;
     campaignExposures: CampaignExposure[];
+    sourceDailyVolume: SourceDailyVolume[];
   };
 }
 
@@ -131,17 +134,12 @@ export function runPipeline(seed = 20261214): PipelineOutput {
   const orderFacts = buildOrderFacts(clean.shop_orders, profiles, lite);
   const weeklyFacts = buildWeeklyFacts(orderFacts);
   const eventCalendar = eventCalendarRows();
-  const personToProfile = new Map<string, string>();
-  for (const p of profiles) {
-    for (const rec of p.records) {
-      const person = truth.recordToPerson[rec.key];
-      if (person && !personToProfile.has(person)) personToProfile.set(person, p.id);
-    }
-  }
+  const sourceDailyVolume = shopOrderDailyVolume(tables.shop_orders);
+  const profileOfPerson = personToProfile(profiles, truth.recordToPerson);
   const countryOfProfile = new Map(lite.map((p) => [p.id, p.country]));
   const exposureByProfile = new Map<string, CampaignExposure>();
   for (const h of truth.causal.holdout) {
-    const profileId = personToProfile.get(h.personId);
+    const profileId = profileOfPerson.get(h.personId);
     if (!profileId || exposureByProfile.has(profileId)) continue;
     exposureByProfile.set(profileId, { campaignId: h.campaignId, profileId, country: countryOfProfile.get(profileId) ?? null, holdout: h.holdout, treated: !h.holdout });
   }
@@ -208,6 +206,7 @@ export function runPipeline(seed = 20261214): PipelineOutput {
     weeklyFacts,
     eventCalendar,
     campaignExposures,
+    sourceDailyVolume,
     causal: truth.causal,
     impact,
     samples: Object.fromEntries(
@@ -228,6 +227,7 @@ export function runPipeline(seed = 20261214): PipelineOutput {
       weeklyFacts,
       eventCalendar,
       campaignExposures,
+      sourceDailyVolume,
     },
   };
 }

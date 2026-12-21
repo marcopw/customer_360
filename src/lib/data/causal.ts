@@ -1,7 +1,7 @@
 /**
  * Planted causal stories for phase 1 (issue #20, slice 1). Applied after the baseline
  * generator so identity matching stays on the original seed path. A dedicated RNG keeps
- * the stories deterministic. Dates and effect sizes are listed as choices for Marco.
+ * the stories deterministic.
  */
 import { CAMPAIGNS, CATEGORIES } from "./reference";
 import { Rng } from "./random";
@@ -12,10 +12,12 @@ export const NL_CAMPAIGN_SEND = "2026-03-30";
 export const NL_LIFT_FROM = "2026-04-01";
 export const NL_LIFT_TO = "2026-05-31";
 export const HOLDOUT_SHARE = 0.2;
+export const NL_RESPONSE_P = 0.15;
 
 export const BE_WINBACK_FROM = "2026-03-01";
 export const BE_WINBACK_TO = "2026-08-31";
 export const BE_PAUSE_FROM = "2026-09-01";
+export const BE_RESPONSE_P = 0.35;
 export const REACTIVATION_GAP_DAYS = 180;
 
 export const DE_PRICE_FROM = "2026-07-01";
@@ -23,7 +25,7 @@ export const DE_PRICE_FACTOR = 1.15;
 export const DE_DROP_SHARE = 0.18;
 
 export const OUTAGE_FROM = "2026-06-08";
-export const OUTAGE_TO = "2026-06-14";
+export const OUTAGE_TO = "2026-06-10";
 
 export const NOISE_FROM = "2026-01-01";
 export const NOISE_TO = "2026-01-31";
@@ -36,6 +38,8 @@ export interface CausalStory {
   from: string;
   to: string;
   expected: string;
+  effectSize: number;
+  effectUnit: string;
 }
 
 export interface HoldoutRow {
@@ -50,6 +54,12 @@ export interface CausalTruth {
   withheldOrders: ShopOrder[];
 }
 
+export interface SourceDailyVolume {
+  sourceTable: string;
+  loadDate: string;
+  rows: number;
+}
+
 const ts = (d: Date) => d.toISOString().slice(0, 19) + "Z";
 const day = (iso: string) => iso.slice(0, 10);
 const inRange = (iso: string, from: string, to: string) => {
@@ -58,67 +68,28 @@ const inRange = (iso: string, from: string, to: string) => {
 };
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 
-export const CAUSAL_STORIES: CausalStory[] = [
-  {
-    id: "nl-spring-campaign",
-    cause: "NL spring email campaign",
-    country: "NL",
-    metric: "repeat_orders",
-    from: NL_LIFT_FROM,
-    to: NL_LIFT_TO,
-    expected: "Treated NL customers place more repeat orders in April and May than the random holdout.",
-  },
-  {
-    id: "be-winback-pause",
-    cause: "BE win-back programme paused",
-    country: "BE",
-    metric: "reactivated_customers",
-    from: BE_PAUSE_FROM,
-    to: "2026-11-30",
-    expected: "Belgian reactivation falls after the win-back programme is paused on 1 September 2026.",
-  },
-  {
-    id: "de-price-rise",
-    cause: "DE price rise",
-    country: "DE",
-    metric: "aov_and_frequency",
-    from: DE_PRICE_FROM,
-    to: "2026-11-30",
-    expected: "German average order value rises and order frequency falls from 1 July 2026.",
-  },
-  {
-    id: "shop-feed-outage",
-    cause: "Shop feed outage",
-    country: null,
-    metric: "orders",
-    from: OUTAGE_FROM,
-    to: OUTAGE_TO,
-    expected: "Order volume drops in the outage week because rows never arrived, not because demand fell.",
-  },
-  {
-    id: "noise-control",
-    cause: null,
-    country: null,
-    metric: "orders",
-    from: NOISE_FROM,
-    to: NOISE_TO,
-    expected: "January 2026 is ordinary variation. No cause should be named.",
-  },
-];
+const story = (partial: Omit<CausalStory, "effectSize" | "effectUnit">, effectSize: number, effectUnit: string): CausalStory => ({ ...partial, effectSize, effectUnit });
 
 function shopIndex(truth: GroundTruth) {
   const personOfShop = new Map<string, string>();
   const shopsOf = new Map<string, string[]>();
-  const espOf = new Map<string, string>();
   for (const [key, personId] of Object.entries(truth.recordToPerson)) {
-    if (key.startsWith("shop:")) {
-      const shopId = key.slice(5);
-      personOfShop.set(shopId, personId);
-      shopsOf.set(personId, [...(shopsOf.get(personId) ?? []), shopId]);
-    }
-    if (key.startsWith("esp:") && !espOf.has(personId)) espOf.set(personId, key.slice(4));
+    if (!key.startsWith("shop:")) continue;
+    const shopId = key.slice(5);
+    personOfShop.set(shopId, personId);
+    shopsOf.set(personId, [...(shopsOf.get(personId) ?? []), shopId]);
   }
-  return { personOfShop, shopsOf, espOf };
+  return { personOfShop, shopsOf };
+}
+
+function subscribedEsp(tables: SourceTables, truth: GroundTruth) {
+  const map = new Map<string, string>();
+  for (const s of tables.esp_subscribers) {
+    if (s.consent_status !== "subscribed") continue;
+    const personId = truth.recordToPerson[`esp:${s.subscriber_id}`];
+    if (personId && !map.has(personId)) map.set(personId, s.subscriber_id);
+  }
+  return map;
 }
 
 function nextOrderSeq(orders: ShopOrder[]): number {
@@ -146,7 +117,8 @@ function makeOrder(seq: number, shopId: string, date: string, rng: Rng): ShopOrd
 /** Mutates shop orders and email events, and returns the causal answer key. */
 export function plantCausalStories(tables: SourceTables, truth: GroundTruth, seed: number): CausalTruth {
   const rng = new Rng(seed ^ 0x51f15e);
-  const { personOfShop, shopsOf, espOf } = shopIndex(truth);
+  const { personOfShop, shopsOf } = shopIndex(truth);
+  const espOf = subscribedEsp(tables, truth);
   const countryOf = new Map(truth.persons.map((p) => [p.id, p.country]));
   let seq = nextOrderSeq(tables.shop_orders);
   const ordersByPerson = () => {
@@ -159,33 +131,43 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
     return m;
   };
 
-  // NL spring campaign: random holdout, treated customers get extra April and May orders.
+  // NL spring campaign: subscribed customers only; holdout gets no email and no extra orders.
   const prior = ordersByPerson();
-  const eligibleNl = truth.persons.filter((p) => p.country === "NL" && (shopsOf.get(p.id)?.length ?? 0) > 0 && (prior.get(p.id) ?? []).some((o) => day(o.order_date) < NL_LIFT_FROM));
+  const eligibleNl = truth.persons.filter(
+    (p) => p.country === "NL" && (shopsOf.get(p.id)?.length ?? 0) > 0 && espOf.has(p.id) && (prior.get(p.id) ?? []).some((o) => day(o.order_date) < NL_LIFT_FROM),
+  );
   const shuffled = rng.shuffle(eligibleNl);
   const holdoutCount = Math.max(1, Math.round(shuffled.length * HOLDOUT_SHARE));
   const holdout: HoldoutRow[] = shuffled.map((p, i) => ({ personId: p.id, campaignId: NL_CAMPAIGN_ID, holdout: i < holdoutCount }));
   const holdoutIds = new Set(holdout.filter((h) => h.holdout).map((h) => h.personId));
+  let extraNl = 0;
+  let treatedNl = 0;
   for (const p of shuffled) {
-    const shopId = shopsOf.get(p.id)![0];
-    const espId = espOf.get(p.id);
-    if (espId) tables.email_events.push({ subscriber_id: espId, campaign_id: NL_CAMPAIGN_ID, type: "sent", ts: `${NL_CAMPAIGN_SEND}T09:00:00Z` } satisfies EmailEvent);
     if (holdoutIds.has(p.id)) continue;
-    tables.shop_orders.push(makeOrder(++seq, shopId, `2026-04-${String(rng.int(2, 28)).padStart(2, "0")}`, rng));
-    tables.shop_orders.push(makeOrder(++seq, shopId, `2026-05-${String(rng.int(2, 28)).padStart(2, "0")}`, rng));
+    treatedNl += 1;
+    tables.email_events.push({ subscriber_id: espOf.get(p.id)!, campaign_id: NL_CAMPAIGN_ID, type: "sent", ts: `${NL_CAMPAIGN_SEND}T09:00:00Z` } satisfies EmailEvent);
+    if (!rng.chance(NL_RESPONSE_P)) continue;
+    const month = rng.chance(0.5) ? "04" : "05";
+    tables.shop_orders.push(makeOrder(++seq, shopsOf.get(p.id)![0], `2026-${month}-${String(rng.int(2, 28)).padStart(2, "0")}`, rng));
+    extraNl += 1;
   }
 
-  // BE win-back: extra reactivation orders while the programme runs; none after the September pause.
+  // BE win-back: probabilistic reactivation for customers with a prior order; none after the pause.
   const beforeWinback = ordersByPerson();
+  let beEligible = 0;
+  let beReactivated = 0;
   for (const p of truth.persons) {
     if (p.country !== "BE") continue;
     const shops = shopsOf.get(p.id);
     if (!shops?.length) continue;
     const last = (beforeWinback.get(p.id) ?? []).map((o) => day(o.order_date)).filter((d) => d < BE_WINBACK_FROM).sort().at(-1);
-    if (last && daysBetween(last, BE_WINBACK_FROM) < REACTIVATION_GAP_DAYS) continue;
+    if (!last || daysBetween(last, BE_WINBACK_FROM) < REACTIVATION_GAP_DAYS) continue;
+    beEligible += 1;
+    if (!rng.chance(BE_RESPONSE_P)) continue;
     const month = rng.int(3, 8);
     const date = `2026-${String(month).padStart(2, "0")}-${String(rng.int(2, 27)).padStart(2, "0")}`;
     tables.shop_orders.push(makeOrder(++seq, shops[0], date, rng));
+    beReactivated += 1;
   }
 
   // DE price rise: higher totals, fewer orders from July.
@@ -202,22 +184,49 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
   }
   tables.shop_orders = kept;
 
-  // Shop feed outage: a week of orders never arrives. Truth keeps the withheld rows.
+  // Partial shop feed outage: three days of orders never arrive. Truth keeps the withheld rows.
   const withheldOrders = tables.shop_orders.filter((o) => inRange(o.order_date, OUTAGE_FROM, OUTAGE_TO));
   tables.shop_orders = tables.shop_orders.filter((o) => !inRange(o.order_date, OUTAGE_FROM, OUTAGE_TO));
   tables.shop_orders.sort((a, b) => a.order_date.localeCompare(b.order_date));
   tables.email_events.sort((a, b) => a.ts.localeCompare(b.ts));
 
-  return { stories: CAUSAL_STORIES, holdout, withheldOrders };
+  const stories: CausalStory[] = [
+    story(
+      { id: "nl-spring-campaign", cause: "NL spring email campaign", country: "NL", metric: "repeat_orders", from: NL_LIFT_FROM, to: NL_LIFT_TO, expected: "Treated NL customers place more repeat orders in April and May than the random holdout." },
+      treatedNl ? extraNl / treatedNl : 0,
+      "extra_orders_per_treated_customer",
+    ),
+    story(
+      { id: "be-winback-pause", cause: "BE win-back programme paused", country: "BE", metric: "reactivated_customers", from: BE_PAUSE_FROM, to: "2026-11-30", expected: "Belgian reactivation falls after the win-back programme is paused on 1 September 2026." },
+      beEligible ? beReactivated / beEligible : 0,
+      "reactivation_share_while_programme_ran",
+    ),
+    story(
+      { id: "de-price-rise", cause: "DE price rise", country: "DE", metric: "aov_and_frequency", from: DE_PRICE_FROM, to: "2026-11-30", expected: "German average order value rises and order frequency falls from 1 July 2026." },
+      DE_PRICE_FACTOR,
+      "price_factor",
+    ),
+    story(
+      { id: "shop-feed-outage", cause: "Shop feed outage", country: null, metric: "orders", from: OUTAGE_FROM, to: OUTAGE_TO, expected: "Order volume drops on the outage days because rows never arrived, not because demand fell." },
+      withheldOrders.length,
+      "withheld_orders",
+    ),
+    story(
+      { id: "noise-control", cause: null, country: null, metric: "orders", from: NOISE_FROM, to: NOISE_TO, expected: "January 2026 is ordinary variation. No cause should be named." },
+      0,
+      "none",
+    ),
+  ];
+
+  return { stories, holdout, withheldOrders };
 }
 
 export function eventCalendarRows() {
   const planted = [
-    { event_id: NL_CAMPAIGN_ID, name: "NL spring email campaign", kind: "campaign", country: "NL", start_date: NL_CAMPAIGN_SEND, end_date: NL_LIFT_TO, detail: "Random holdout recorded per customer. Repeat orders lift in April and May." },
+    { event_id: NL_CAMPAIGN_ID, name: "NL spring email campaign", kind: "campaign", country: "NL", start_date: NL_CAMPAIGN_SEND, end_date: NL_CAMPAIGN_SEND, detail: "Email campaign sent to subscribed Dutch customers. A random holdout was recorded." },
     { event_id: "EVT-BE-WINBACK", name: "BE win-back programme", kind: "campaign", country: "BE", start_date: BE_WINBACK_FROM, end_date: BE_WINBACK_TO, detail: "Win-back programme for inactive Belgian customers." },
-    { event_id: "EVT-BE-WINBACK-PAUSE", name: "BE win-back programme paused", kind: "programme_pause", country: "BE", start_date: BE_PAUSE_FROM, end_date: "2026-11-30", detail: "Belgian win-back paused from September; reactivation falls." },
-    { event_id: "EVT-DE-PRICE", name: "DE price rise", kind: "price_change", country: "DE", start_date: DE_PRICE_FROM, end_date: "2026-11-30", detail: "German prices rise: average order value up, order frequency down." },
-    { event_id: "EVT-FEED-OUTAGE", name: "Shop feed outage", kind: "feed_outage", country: null, start_date: OUTAGE_FROM, end_date: OUTAGE_TO, detail: "Shop order feed missed a week of rows. Looks like a sales drop; it is a data-quality issue." },
+    { event_id: "EVT-BE-WINBACK-PAUSE", name: "BE win-back programme paused", kind: "programme_pause", country: "BE", start_date: BE_PAUSE_FROM, end_date: "2026-11-30", detail: "Belgian win-back programme paused." },
+    { event_id: "EVT-DE-PRICE", name: "DE price change", kind: "price_change", country: "DE", start_date: DE_PRICE_FROM, end_date: DE_PRICE_FROM, detail: "Price change in Germany." },
   ];
   const existing = CAMPAIGNS.map((c) => ({
     event_id: c.id,
@@ -226,7 +235,18 @@ export function eventCalendarRows() {
     country: null as string | null,
     start_date: c.date,
     end_date: c.date,
-    detail: "Existing email campaign send. No planted order effect.",
+    detail: "Email campaign send.",
   }));
   return [...planted, ...existing];
+}
+
+/** Daily shop-order volume as delivered. A feed gap shows up here, not on the event calendar. */
+export function shopOrderDailyVolume(orders: ShopOrder[]): SourceDailyVolume[] {
+  const counts = new Map<string, number>();
+  for (const o of orders) {
+    const d = day(o.order_date);
+    if (d > "2026-11-30") continue;
+    counts.set(d, (counts.get(d) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([loadDate, rows]) => ({ sourceTable: "shop_orders", loadDate, rows }));
 }
