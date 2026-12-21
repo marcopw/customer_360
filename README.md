@@ -11,7 +11,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 | Raw source rows | ~50,000 across 8 tables, with 1,900 planted defects |
 | Identity records → golden profiles | 5,084 → 1,643 (1,500 real people in the answer key) |
 | Matching quality | F1 96.1%, precision 99.4%, unsupervised, on Dutch, Flemish and German names |
-| Warehouse | One DuckDB file: raw, staging, core, marts and masked role views (24 tables, 15 views) |
+| Warehouse | One DuckDB file: raw, staging, core, marts and masked role views (32 tables, 27 views) |
 | Agent eval score | 26% → 81% → 99% as the ontology matures (same agent, same data, 68 golden questions) |
 | Full rebuild | about 3 seconds, including the DuckDB file |
 
@@ -46,7 +46,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
                            → execute → cite                segments, policies      consent, households
 ```
 
-* **Build time:** `scripts/pipeline.ts` runs the whole pipeline (pure TypeScript in `src/lib/`), then writes every layer into `data/artifacts/kestrel.duckdb`: `raw` (extracts as delivered), `staging` (rows that passed the contracts, standardised identity records, quarantine), `core` (match pairs, lineage, golden profiles, orders), `marts` (profile summary and summaries), `answer_key`, and one schema of masked views per role. JSON artifacts are still written for the visual pages (charts, graph, linkage explorer).
+* **Build time:** `scripts/pipeline.ts` runs the whole pipeline (pure TypeScript in `src/lib/`), then writes every layer into `data/artifacts/kestrel.duckdb`: `raw` (extracts as delivered), `staging` (rows that passed the contracts, standardised identity records, quarantine), `core` (match pairs, lineage, golden profiles, orders), `marts` (profile summary, order facts, weekly facts, event calendar and campaign exposures), `answer_key`, and one schema of masked views per role. JSON artifacts are still written for the visual pages (charts, graph, linkage explorer).
 * **Run time:** Next.js App Router. The agent, customer list, customer profiles, evals and the SQL console query DuckDB, opened read-only with file access switched off. Governance (masking, consent, minimum group size) is applied on the server before anything reaches the browser.
 * **SQL console:** `/sql` runs one SELECT at a time (500 rows, 5 seconds). DuckDB parses the query and every table it touches is checked against the schemas of the role in the top bar: analysts and marketers only reach their masked views; stewards read every layer.
 * **Agent:** both engines produce a `Plan` that the same executor validates against the ontology and runs under the same policies. Claude never sees raw rows; it gets the ontology catalogue and policy-filtered tool results.

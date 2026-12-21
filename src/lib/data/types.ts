@@ -119,6 +119,8 @@ export interface GroundTruth {
   recordToPerson: Record<string, string>;
   /** defects planted, for the data card */
   plantedDefects: Record<string, number>;
+  /** planted causal stories, holdout assignment and orders withheld by the feed outage */
+  causal: import("./causal").CausalTruth;
 }
 
 export interface TruePerson {

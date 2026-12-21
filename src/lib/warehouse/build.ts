@@ -94,16 +94,31 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
       CREATE VIEW marts.country_summary AS
       SELECT coalesce(country, 'Unknown') AS country, count(*) AS customers, round(sum(revenue)) AS revenue_eur, round(avg(aov), 2) AS avg_order_value_eur, count(*) FILTER (WHERE email_consent) AS emailable
       FROM marts.profile_summary GROUP BY country ORDER BY revenue_eur DESC`);
+    await loadRows(con, tmp, "marts.weekly_facts", w.weeklyFacts.map(snakeRow));
+    await con.run(`COMMENT ON TABLE marts.weekly_facts IS 'One row per Monday-start week, country and segment: placed orders, revenue, repeat orders, reactivation and average order value.'`);
+    await loadRows(con, tmp, "marts.event_calendar", w.eventCalendar);
+    await con.run(`COMMENT ON TABLE marts.event_calendar IS 'Known events: campaigns, price changes, programme pauses and feed outages. Candidate causes for a later diagnosis come from this table.'`);
+    await loadRows(con, tmp, "marts.campaign_exposures", w.campaignExposures.map(snakeRow));
+    await con.run(`COMMENT ON TABLE marts.campaign_exposures IS 'NL spring campaign assignment per golden profile, with the random holdout flag. No personal data.'`);
 
     // answer key
     await loadRows(con, tmp, "answer_key.record_person", Object.entries(w.recordToPerson).map(([record_key, person_id]) => ({ record_key, person_id })));
     await con.run(`COMMENT ON TABLE answer_key.record_person IS 'Synthetic ground truth: the real person behind each source record.'`);
+    await loadRows(con, tmp, "answer_key.causal_stories", w.causal.stories.map(snakeRow));
+    await con.run(`COMMENT ON TABLE answer_key.causal_stories IS 'Planted causal stories and the noise-only control period. Used to score diagnosis, never by the agent.'`);
+    await loadRows(con, tmp, "answer_key.campaign_holdout", w.causal.holdout.map(snakeRow));
+    await con.run(`COMMENT ON TABLE answer_key.campaign_holdout IS 'NL spring campaign holdout assignment per true person.'`);
+    await loadRows(con, tmp, "answer_key.withheld_orders", w.causal.withheldOrders as unknown as Record<string, unknown>[]);
+    await con.run(`COMMENT ON TABLE answer_key.withheld_orders IS 'Shop orders that happened during the feed outage and never arrived in the extract.'`);
 
     // role views
     for (const role of ["analyst", "marketer", "steward"] as const) {
       await con.run(`CREATE VIEW ${role}.orders AS SELECT order_id, profile_id, order_date, channel, store_id, category, items, total_eur, discount_eur, status FROM core.orders`);
       await con.run(`CREATE VIEW ${role}.segment_summary AS SELECT * FROM marts.segment_summary`);
       await con.run(`CREATE VIEW ${role}.country_summary AS SELECT * FROM marts.country_summary`);
+      await con.run(`CREATE VIEW ${role}.weekly_facts AS SELECT * FROM marts.weekly_facts`);
+      await con.run(`CREATE VIEW ${role}.event_calendar AS SELECT * FROM marts.event_calendar`);
+      await con.run(`CREATE VIEW ${role}.campaign_exposures AS SELECT * FROM marts.campaign_exposures`);
     }
     await con.run(`CREATE VIEW marketer.email_audience AS SELECT id, name, email, segment, city, country, nba_rule, nba FROM marketer.customers WHERE email_consent`);
     await con.run(`COMMENT ON VIEW marketer.email_audience IS 'consent_for_activation policy: only customers with provable email consent.'`);
