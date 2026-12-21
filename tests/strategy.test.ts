@@ -7,6 +7,10 @@ describe("revenue metric tree", () => {
   it("ships a valid default strategy model", () => {
     expect(validateStrategy(DEFAULT_STRATEGY)).toEqual([]);
     expect(DEFAULT_STRATEGY.nodes.find((n) => n.id === "net_revenue")?.formula?.children).toEqual(["placed_orders", "revenue_per_order"]);
+    expect(DEFAULT_STRATEGY.nodes.find((n) => n.id === "orders_per_customer")?.binding).toBeNull();
+    expect(DEFAULT_STRATEGY.nodes.find((n) => n.id === "orders_per_customer")?.formula).toEqual({ op: "ratio", children: ["placed_orders", "ordering_customers"] });
+    expect(DEFAULT_STRATEGY.goal.target).toEqual({ kind: "relative", value: 0.1, baseline: "same_weeks_prior_year" });
+    expect(DEFAULT_STRATEGY.levers.find((l) => l.id === "price_change")?.sideEffects).toEqual([{ nodeId: "orders_per_customer", direction: "down" }]);
     expect(DEFAULT_STRATEGY.levers.every((l) => l.scope.countries.every((c) => l.scope.constraintsByCountry[c]))).toBe(true);
   });
 

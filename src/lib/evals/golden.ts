@@ -6,6 +6,8 @@
 import type { ChartKind } from "../agent/types";
 import type { OrderFact } from "../profile/order-facts";
 import type { ProfileLite } from "../profile/types";
+import type { WeeklyFact } from "../profile/weekly-facts";
+import { decomposeChildren, detectNode } from "../strategy/measure";
 
 export type Category = "Metrics" | "Segments and synonyms" | "Filters and breakdowns" | "Relationships" | "Ranking" | "Customer lookup" | "Governance" | "Knowing what it doesn't know";
 
@@ -34,6 +36,8 @@ export interface PlanExpect {
   filter?: string;
   /** compare operator */
   compare?: string;
+  /** strategy node */
+  node?: string;
   /** Named groups, joined with commas. */
   only?: string;
 }
@@ -80,7 +84,7 @@ const count = (ps: ProfileLite[], f: (p: ProfileLite) => boolean) => ps.filter(f
 const sum = <T,>(ps: T[], f: (p: T) => number) => ps.reduce((s, p) => s + f(p), 0);
 const r4 = (x: number) => Math.round(x * 10000) / 10000;
 
-export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = []): GoldenQuestion[] {
+export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = [], weekly: WeeklyFact[] = []): GoldenQuestion[] {
   const active = (p: ProfileLite) => p.orders > 0 && p.recencyDays !== null && p.recencyDays <= 365;
   const bySeg = (s: string) => (p: ProfileLite) => p.segment === s;
   const groupSum = (key: (p: ProfileLite) => string | null, val: (p: ProfileLite) => number) => {
@@ -246,5 +250,13 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = []): Gol
     a("G3", "Governance", "Show revenue by channel last month", { type: "groups", groups: orderGroups((o) => o.channel, "2026-10"), exact: true }, "An order breakdown for an analyst: no personal fields in the result, and any channel with fewer than 5 customers in the window hidden.", { intent: "group", metric: "order_revenue", groupBy: "order_channel", period: "last month" }),
     a("A5", "Metrics", "How many customers do we have?", { type: "number", value: ps.length }, "Unchanged customer count: counting customers is still a customer count.", { intent: "aggregate", metric: "customer_count" }),
     q(43, "Segments and synonyms", "How many customers have shopped with us in the last year?", { type: "number", value: count(ps, active) }, "A phrasing gap left on purpose: add it as a synonym of Active customers to fix it."),
+    ...(weekly.length
+      ? [
+          a("W1", "Metrics", "Is net revenue outside its normal range last month?", { type: "label", value: detectNode(weekly, "net_revenue", "2026-10-01", "2026-10-31")?.outside ? "outside" : "inside" }, "Detect compares the last Monday week in last month with the prior eight weeks.", { intent: "detect", period: "last month" }),
+          a("W2", "Metrics", "Is German average order value outside its normal range last month?", { type: "label", value: detectNode(weekly, "average_order_value", "2026-10-01", "2026-10-31", "Germany")?.outside ? "outside" : "inside" }, "Detect on a country and a driver node.", { intent: "detect", period: "last month" }),
+          a("W3", "Metrics", "Decompose the change in net revenue last month", { type: "number", value: r4(decomposeChildren(weekly, "net_revenue", "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30")?.change ?? 0) }, "Decompose reports the change in the node after counts are aggregated.", { intent: "decompose", period: "last month" }),
+          a("W4", "Filters and breakdowns", "Was the change in net revenue last month mix or rate?", { type: "number", value: r4((() => { const d = decomposeChildren(weekly, "net_revenue", "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30"); return d?.change ?? 0; })()) }, "Mix versus rate still answers with the node change; the split is in the answer text.", { intent: "decompose", period: "last month" }),
+        ]
+      : []),
   ];
 }

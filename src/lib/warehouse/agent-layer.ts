@@ -10,7 +10,7 @@ import { DuckDBInstance, type DuckDBConnection } from "@duckdb/node-api";
 import type { Role } from "../ontology/types";
 import type { OrderFact } from "../profile/order-facts";
 import { toSnake } from "./layers";
-import { ORDER_FACT_COLUMNS, PROFILE_COLUMNS } from "./agent-columns";
+import { ORDER_FACT_COLUMNS, PROFILE_COLUMNS, WEEKLY_FACT_COLUMNS } from "./agent-columns";
 
 export { ORDER_FACT_COLUMNS, PROFILE_COLUMNS };
 
@@ -43,7 +43,7 @@ async function load(con: DuckDBConnection, dir: string, table: string, columns: 
 }
 
 /** Creates marts.profile_summary, marts.order_facts and the agent's role views. */
-export async function createAgentLayer(con: DuckDBConnection, lite: object[], orderFacts: OrderFact[]) {
+export async function createAgentLayer(con: DuckDBConnection, lite: object[], orderFacts: OrderFact[], weeklyFacts: object[] = []) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "kestrel-agent-"));
   try {
     for (const s of ["marts", ...AGENT_ROLES]) await con.run(`CREATE SCHEMA IF NOT EXISTS ${s}`);
@@ -58,16 +58,19 @@ export async function createAgentLayer(con: DuckDBConnection, lite: object[], or
       // order facts carry no personal data, so every role sees the same columns
       await con.run(`CREATE VIEW ${role}.order_facts AS SELECT * FROM marts.order_facts`);
     }
+    await load(con, dir, "marts.weekly_facts", WEEKLY_FACT_COLUMNS, weeklyFacts);
+    await con.run(`COMMENT ON TABLE marts.weekly_facts IS 'One row per Monday-start week, country and segment. Detect and decompose read this table.'`);
+    for (const role of AGENT_ROLES) await con.run(`CREATE VIEW ${role}.weekly_facts AS SELECT * FROM marts.weekly_facts`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 /** An in-memory database with only the agent layer, for evals and tests. */
-export async function openAgentDb(lite: object[], orderFacts: OrderFact[]): Promise<{ con: DuckDBConnection; close: () => void }> {
+export async function openAgentDb(lite: object[], orderFacts: OrderFact[], weeklyFacts: object[] = []): Promise<{ con: DuckDBConnection; close: () => void }> {
   const db = await DuckDBInstance.create(":memory:", { threads: "2" });
   const con = await db.connect();
-  await createAgentLayer(con, lite, orderFacts);
+  await createAgentLayer(con, lite, orderFacts, weeklyFacts);
   return {
     con,
     close: () => {

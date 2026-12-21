@@ -9,6 +9,7 @@ import { runEvals } from "../src/lib/evals/runner";
 import { DEFAULT_ONTOLOGY, SHIPPED_VERSIONS } from "../src/lib/ontology/versions";
 import { validateStrategy } from "../src/lib/strategy/validate";
 import { DEFAULT_STRATEGY } from "../src/lib/strategy/versions";
+import { decomposeChildren, identityGaps } from "../src/lib/strategy/measure";
 import { runPipeline } from "../src/lib/pipeline";
 import { openAgentDb } from "../src/lib/warehouse/agent-layer";
 import { agentDbFor } from "../src/lib/warehouse/agent-db";
@@ -16,10 +17,10 @@ import { agentDbFor } from "../src/lib/warehouse/agent-db";
 const MIN_SCORE = Number(process.env.EVAL_MIN_SCORE ?? 0.9);
 
 const pipeline = runPipeline();
-const { lite, orderFacts } = pipeline;
-const golden = buildGoldenSet(lite, orderFacts);
+const { lite, orderFacts, weeklyFacts } = pipeline;
+const golden = buildGoldenSet(lite, orderFacts, weeklyFacts);
 // the agent's role views in an in-memory DuckDB, built by the same code as the warehouse file
-const agent = await openAgentDb(lite, orderFacts);
+const agent = await openAgentDb(lite, orderFacts, weeklyFacts);
 const db = agentDbFor(agent.con);
 let failed = false;
 
@@ -63,5 +64,11 @@ if (causalFailed.length) failed = true;
 const strategyIssues = validateStrategy(DEFAULT_STRATEGY);
 console.log(`${strategyIssues.length ? "✗" : "✓"} strategy model  ${strategyIssues.length ? strategyIssues.join("; ") : DEFAULT_STRATEGY.label}`);
 if (strategyIssues.length) failed = true;
+
+const gaps = identityGaps(weeklyFacts);
+const split = decomposeChildren(weeklyFacts, "net_revenue", "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
+const splitOk = !!split && Math.abs(split.parts.reduce((s, p) => s + p.value, 0) - split.change) < 0.05;
+console.log(`${gaps.length || !splitOk ? "✗" : "✓"} tree identities  ${gaps.length ? gaps.slice(0, 3).join("; ") : "counts reproduce each product node"}${splitOk ? "" : "; decompose parts do not add up"}`);
+if (gaps.length || !splitOk) failed = true;
 
 process.exit(failed ? 1 : 0);

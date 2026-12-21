@@ -13,6 +13,21 @@ export const PROFILE_COLUMNS: Record<string, string> = {
   fulfilledOrders: "BIGINT", returns: "BIGINT", aov: "DOUBLE", categories: "VARCHAR[]", emailSent: "BIGINT", emailOpens: "BIGINT",
 };
 
+/** Column types of marts.weekly_facts. No personal data. */
+export const WEEKLY_FACT_COLUMNS: Record<string, string> = {
+  weekStart: "DATE",
+  country: "VARCHAR",
+  segment: "VARCHAR",
+  orders: "BIGINT",
+  revenueEur: "DOUBLE",
+  customers: "BIGINT",
+  repeatOrders: "BIGINT",
+  fulfilledOrders: "BIGINT",
+  aovEur: "DOUBLE",
+  reactivatedCustomers: "BIGINT",
+  ordersPerCustomer: "DOUBLE",
+};
+
 /** Column types of marts.order_facts. */
 export const ORDER_FACT_COLUMNS: Record<keyof OrderFact, string> = {
   orderId: "VARCHAR", profileId: "VARCHAR", orderDate: "DATE", orderMonth: "VARCHAR", channel: "VARCHAR", storeId: "VARCHAR", storeName: "VARCHAR", category: "VARCHAR", items: "BIGINT",

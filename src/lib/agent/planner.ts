@@ -126,7 +126,53 @@ export interface PlannerResult {
   reason?: string;
 }
 
+const NODE_WORDS: [string, string][] = [
+  ["average order value", "average_order_value"],
+  ["orders per customer", "orders_per_customer"],
+  ["revenue per order", "revenue_per_order"],
+  ["reactivated customers", "reactivated_customers"],
+  ["ordering customers", "ordering_customers"],
+  ["repeat orders", "repeat_orders"],
+  ["placed orders", "placed_orders"],
+  ["net revenue", "net_revenue"],
+];
+const COUNTRY_WORDS: [string, string][] = [
+  ["netherlands", "Netherlands"],
+  ["belgium", "Belgium"],
+  ["germany", "Germany"],
+];
+
+/** Detect and decompose questions name a strategy node. They are planned before the ontology parser. */
+function planStrategy(question: string): PlannerResult | null {
+  const q = question.toLowerCase();
+  const detect = /\b(outside|normal range|detect)\b/.test(q);
+  const decompose = /\b(decompose|mix or rate|mix versus rate)\b/.test(q);
+  if (!detect && !decompose) return null;
+  const node = NODE_WORDS.find(([w]) => q.includes(w))?.[1];
+  const country = COUNTRY_WORDS.find(([w]) => q.includes(w))?.[1];
+  const tokens = question.toLowerCase().replace(/[^a-z0-9€%]+/g, " ").trim().split(/\s+/);
+  const found = findPeriod(tokens);
+  const trace: TraceStep[] = [{ step: "Strategy operator", detail: detect ? "detect" : "decompose" }];
+  if (!node) return { plan: null, links: [], unknown: [], trace, reason: "Name a strategy-tree node, such as net revenue or average order value." };
+  if (!found || "unknown" in found) return { plan: null, links: [], unknown: [], trace, reason: "Detect and decompose need an agreed period, such as last month." };
+  const plan: Plan = {
+    intent: detect ? "detect" : "decompose",
+    segments: [],
+    filters: [],
+    fields: [],
+    purpose: "analysis",
+    node,
+    period: { from: found.period.from, to: found.period.to, label: found.period.label },
+    ...(country ? { country } : {}),
+    ...(decompose ? { decomposeBy: /\bmix\b/.test(q) ? "segment" : "children" } : {}),
+  };
+  trace.push({ step: "Plan", detail: `${plan.intent} ${node} ${found.period.label}` });
+  return { plan, links: [], unknown: [], trace };
+}
+
 export function planQuestion(question: string, o: Ontology): PlannerResult {
+  const strategy = planStrategy(question);
+  if (strategy) return strategy;
   const tokens = tokenize(question);
   const lex = buildLexicon(o);
   // an agreed period ("last month") wins over a concept inside it ("month"), but not over a longer

@@ -10,6 +10,7 @@ export function validateStrategy(model: StrategyModel): string[] {
   const ids = new Set(model.nodes.map((n) => n.id));
   if (ids.size !== model.nodes.length) issues.push("duplicate tree node id");
   if (!ids.has(model.goal.nodeId)) issues.push(`goal ${model.goal.id} points at missing node ${model.goal.nodeId}`);
+  if (model.goal.target.kind !== "relative" || !(model.goal.target.value > 0) || model.goal.target.baseline !== "same_weeks_prior_year") issues.push(`goal ${model.goal.id} target is not structured`);
 
   const childOf = new Map<string, string>();
   for (const node of model.nodes) {
@@ -17,6 +18,12 @@ export function validateStrategy(model: StrategyModel): string[] {
     if (node.driverOf && !ids.has(node.driverOf)) issues.push(`${node.id} drives missing node ${node.driverOf}`);
     if (node.driverOf && node.formula) issues.push(`${node.id} cannot be both a formula node and a driver`);
     if (!node.formula) continue;
+    if (node.formula.op === "ratio") {
+      if (node.binding) issues.push(`${node.id} ratio must be computed, not read from a rounded column`);
+      if (node.formula.children.length !== 2) issues.push(`${node.id} ratio needs a numerator and a denominator`);
+      for (const child of node.formula.children) if (!ids.has(child)) issues.push(`${node.id} ratio names missing node ${child}`);
+      continue;
+    }
     if (node.formula.children.length < 2) issues.push(`${node.id} formula needs at least two children`);
     for (const child of node.formula.children) {
       if (!ids.has(child)) issues.push(`${node.id} formula names missing child ${child}`);
@@ -38,7 +45,7 @@ export function validateStrategy(model: StrategyModel): string[] {
     if (seen.has(id)) return;
     visiting.add(id);
     const node = model.nodes.find((n) => n.id === id);
-    for (const child of node?.formula?.children ?? []) walk(child);
+    if (node?.formula?.op !== "ratio") for (const child of node?.formula?.children ?? []) walk(child);
     visiting.delete(id);
     seen.add(id);
   };
@@ -46,6 +53,7 @@ export function validateStrategy(model: StrategyModel): string[] {
 
   for (const lever of model.levers) {
     if (!ids.has(lever.nodeId)) issues.push(`lever ${lever.id} points at missing node ${lever.nodeId}`);
+    for (const side of lever.sideEffects ?? []) if (!ids.has(side.nodeId)) issues.push(`lever ${lever.id} side effect names missing node ${side.nodeId}`);
     if (lever.scope.countries.length === 0) issues.push(`lever ${lever.id} has no country in scope`);
     for (const country of lever.scope.countries) {
       if (!STRATEGY_COUNTRIES.includes(country)) issues.push(`lever ${lever.id} names unknown country ${country}`);

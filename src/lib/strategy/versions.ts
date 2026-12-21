@@ -37,8 +37,9 @@ const nodes: TreeNode[] = [
   node({
     id: "revenue_per_order",
     label: "Revenue per order",
-    description: "Net revenue divided by placed orders. Distinct from fulfilled average order value.",
+    description: "Net revenue divided by placed orders, after counts are aggregated. Distinct from fulfilled average order value.",
     unit: "eur",
+    formula: { op: "ratio", children: ["net_revenue", "placed_orders"] },
     owner: "Commercial lead",
   }),
   node({
@@ -54,7 +55,7 @@ const nodes: TreeNode[] = [
     label: "Orders per customer",
     description: "Placed orders divided by ordering customers.",
     unit: "ratio",
-    binding: "orders_per_customer",
+    formula: { op: "ratio", children: ["placed_orders", "ordering_customers"] },
     owner: "CRM",
   }),
   node({
@@ -90,7 +91,7 @@ const goal: Goal = {
   id: "grow_net_revenue",
   label: "Grow net revenue",
   nodeId: "net_revenue",
-  target: "+10% versus the same weeks of 2026",
+  target: { kind: "relative", value: 0.1, baseline: "same_weeks_prior_year" },
   date: "2027-06-30",
   owner: "Commercial lead",
 };
@@ -104,6 +105,7 @@ const levers: Lever[] = [
     label: "Win-back email",
     actionType: "email_campaign",
     nodeId: "reactivated_customers",
+    sideEffects: [],
     costModel: "Cost per send, consent required",
     owner: "CRM Marketing",
     scope: {
@@ -117,6 +119,7 @@ const levers: Lever[] = [
     label: "Seasonal email campaign",
     actionType: "email_campaign",
     nodeId: "repeat_orders",
+    sideEffects: [],
     costModel: "Cost per send, consent required",
     owner: "CRM Marketing",
     scope: {
@@ -130,6 +133,7 @@ const levers: Lever[] = [
     label: "Price change",
     actionType: "price_change",
     nodeId: "average_order_value",
+    sideEffects: [{ nodeId: "orders_per_customer", direction: "down" }],
     costModel: "Margin effect of the price change",
     owner: "Commercial lead",
     scope: {

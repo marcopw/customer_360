@@ -1,3 +1,4 @@
+import { goalTargetLabel } from "@/lib/strategy/types";
 import { DEFAULT_STRATEGY } from "@/lib/strategy/versions";
 import type { TreeNode } from "@/lib/strategy/types";
 import { Card, Table } from "./ui";
@@ -6,7 +7,7 @@ const byId = new Map(DEFAULT_STRATEGY.nodes.map((n) => [n.id, n]));
 
 function formulaText(node: TreeNode): string {
   if (!node.formula) return node.driverOf ? `Driver of ${byId.get(node.driverOf)?.label ?? node.driverOf}` : "Leaf";
-  const joiner = node.formula.op === "product" ? " × " : " + ";
+  const joiner = node.formula.op === "product" ? " × " : node.formula.op === "ratio" ? " / " : " + ";
   return node.formula.children.map((id) => byId.get(id)?.label ?? id).join(joiner);
 }
 
@@ -45,7 +46,7 @@ export function MetricTree() {
       subtitle={`${model.label} · version ${model.version}. Defaults live in code. Lever editing ships in phase 2; the types already carry country and role scope.`}
     >
       <p className="mb-3 text-[13.5px] text-fg">
-        Goal: {model.goal.label}, {model.goal.target}, by {model.goal.date}. Owner: {model.goal.owner}.
+        Goal: {model.goal.label}, {goalTargetLabel(model.goal.target)}, by {model.goal.date}. Owner: {model.goal.owner}.
       </p>
       {root && (
         <ul className="mb-5">
@@ -57,7 +58,7 @@ export function MetricTree() {
         columns={["Lever", "Moves", "Countries", "Propose", "Approve"]}
         rows={model.levers.map((lever) => [
           <span key="l" className="font-bold">{lever.label}</span>,
-          byId.get(lever.nodeId)?.label ?? lever.nodeId,
+          [byId.get(lever.nodeId)?.label ?? lever.nodeId, ...lever.sideEffects.map((s) => `${byId.get(s.nodeId)?.label ?? s.nodeId} ${s.direction}`)].join("; "),
           lever.scope.countries
             .map((c) => {
               const k = lever.scope.constraintsByCountry[c];
