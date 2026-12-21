@@ -85,7 +85,7 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
 
     // marts
     // the agent layer: profile summary, order facts and the role views over them
-    await createAgentLayer(con, r.lite, r.orderFacts);
+    await createAgentLayer(con, r.lite, r.orderFacts, r.weeklyFacts);
     await con.run(`
       CREATE VIEW marts.segment_summary AS
       SELECT segment, count(*) AS customers, round(sum(revenue)) AS revenue_eur, round(avg(clv)) AS avg_clv_eur, round(avg(churn_risk), 3) AS avg_churn_risk
@@ -94,7 +94,6 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
       CREATE VIEW marts.country_summary AS
       SELECT coalesce(country, 'Unknown') AS country, count(*) AS customers, round(sum(revenue)) AS revenue_eur, round(avg(aov), 2) AS avg_order_value_eur, count(*) FILTER (WHERE email_consent) AS emailable
       FROM marts.profile_summary GROUP BY country ORDER BY revenue_eur DESC`);
-    await loadRows(con, tmp, "marts.weekly_facts", w.weeklyFacts.map(snakeRow));
     await con.run(`COMMENT ON TABLE marts.weekly_facts IS 'One row per Monday-start week, country and segment: placed orders, revenue, repeat orders, reactivation and average order value.'`);
     await loadRows(con, tmp, "marts.event_calendar", w.eventCalendar);
     await con.run(`COMMENT ON TABLE marts.event_calendar IS 'Known business events: campaigns, price changes and programme pauses. Describes what happened, not what it caused.'`);
@@ -118,7 +117,6 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
       await con.run(`CREATE VIEW ${role}.orders AS SELECT order_id, profile_id, order_date, channel, store_id, category, items, total_eur, discount_eur, status FROM core.orders`);
       await con.run(`CREATE VIEW ${role}.segment_summary AS SELECT * FROM marts.segment_summary`);
       await con.run(`CREATE VIEW ${role}.country_summary AS SELECT * FROM marts.country_summary`);
-      await con.run(`CREATE VIEW ${role}.weekly_facts AS SELECT * FROM marts.weekly_facts`);
       await con.run(`CREATE VIEW ${role}.event_calendar AS SELECT * FROM marts.event_calendar`);
       await con.run(`CREATE VIEW ${role}.campaign_exposures AS SELECT * FROM marts.campaign_exposures`);
       await con.run(`CREATE VIEW ${role}.source_daily_volume AS SELECT * FROM marts.source_daily_volume`);

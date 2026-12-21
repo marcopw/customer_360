@@ -1,3 +1,4 @@
+import { goalTargetLabel } from "@/lib/strategy/types";
 import { DEFAULT_STRATEGY } from "@/lib/strategy/versions";
 import type { TreeNode } from "@/lib/strategy/types";
 import { Card, Table } from "./ui";
@@ -6,14 +7,15 @@ const byId = new Map(DEFAULT_STRATEGY.nodes.map((n) => [n.id, n]));
 
 function formulaText(node: TreeNode): string {
   if (!node.formula) return node.driverOf ? `Driver of ${byId.get(node.driverOf)?.label ?? node.driverOf}` : "Leaf";
-  const joiner = node.formula.op === "product" ? " × " : " + ";
+  const joiner = node.formula.op === "product" ? " × " : node.formula.op === "ratio" ? " / " : " + ";
   return node.formula.children.map((id) => byId.get(id)?.label ?? id).join(joiner);
 }
 
 function TreeBranch({ id, depth }: { id: string; depth: number }) {
   const node = byId.get(id);
   if (!node) return null;
-  const children = node.formula?.children ?? [];
+  // Ratio children name the nodes a ratio is computed from, so they are not walked as a breakdown.
+  const children = node.formula && node.formula.op !== "ratio" ? node.formula.children : [];
   const drivers = DEFAULT_STRATEGY.nodes.filter((n) => n.driverOf === node.id);
   return (
     <li className="mt-2">
@@ -38,14 +40,14 @@ function TreeBranch({ id, depth }: { id: string; depth: number }) {
 /** Read-only revenue tree and lever scope. Editing ships in phase 2. */
 export function MetricTree() {
   const model = DEFAULT_STRATEGY;
-  const root = model.nodes.find((n) => !n.driverOf && !model.nodes.some((p) => p.formula?.children.includes(n.id)));
+  const root = model.nodes.find((n) => !n.driverOf && !model.nodes.some((p) => p.formula && p.formula.op !== "ratio" && p.formula.children.includes(n.id)));
   return (
     <Card
       title="Revenue metric tree"
       subtitle={`${model.label} · version ${model.version}. Defaults live in code. Lever editing ships in phase 2; the types already carry country and role scope.`}
     >
       <p className="mb-3 text-[13.5px] text-fg">
-        Goal: {model.goal.label}, {model.goal.target}, by {model.goal.date}. Owner: {model.goal.owner}.
+        Goal: {model.goal.label}, {goalTargetLabel(model.goal.target)}, by {model.goal.date}. Owner: {model.goal.owner}.
       </p>
       {root && (
         <ul className="mb-5">
@@ -57,7 +59,7 @@ export function MetricTree() {
         columns={["Lever", "Moves", "Countries", "Propose", "Approve"]}
         rows={model.levers.map((lever) => [
           <span key="l" className="font-bold">{lever.label}</span>,
-          byId.get(lever.nodeId)?.label ?? lever.nodeId,
+          [byId.get(lever.nodeId)?.label ?? lever.nodeId, ...lever.sideEffects.map((s) => `${byId.get(s.nodeId)?.label ?? s.nodeId} ${s.direction}`)].join("; "),
           lever.scope.countries
             .map((c) => {
               const k = lever.scope.constraintsByCountry[c];

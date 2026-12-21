@@ -12,6 +12,8 @@ import { type AgentAnswer, type AgentDb, type DataRow, groupKeys, KEY_SEP, type 
 import { describeWindow, monthsIn, previousPeriod } from "./calendar";
 import { ONLINE } from "../profile/order-facts";
 import { compileCustomerQuery, compileOrderQuery, type CustomerQuery, type CustomerScope } from "./sql";
+import { compileDetect, compileMixRate, compileWindow } from "./strategy-sql";
+import { DEFAULT_STRATEGY } from "../strategy/versions";
 import { toCamel } from "../warehouse/layers";
 import { decideChart, describeChart, SUPPRESS_WORDS } from "./chart-spec";
 import { explainPlan, metricGrain, PLAN_CONTRACT, shareWords, type Slot, uncoveredSlots, validatePlan } from "./validate";
@@ -158,6 +160,107 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     trace.push({ step: "Abstain", detail: text });
     return { ...base, status: "abstained", text, citations: [...cites.values()], confidence };
   };
+
+  if (plan.intent === "detect" || plan.intent === "decompose") {
+    const node = DEFAULT_STRATEGY.nodes.find((n) => n.id === plan.node);
+    if (!node || !plan.period) return abstain("That strategy node or period is not defined.");
+    const db = await dbFor(ctx);
+    applied.add("node");
+    applied.add("period");
+    if (plan.country) applied.add("country");
+    const weeks = (from: string, to: string) => {
+      const out: string[] = [];
+      for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${to}T00:00:00Z`); t += 86_400_000) {
+        const d = new Date(t);
+        if (d.getUTCDay() === 1) out.push(d.toISOString().slice(0, 10));
+      }
+      return out;
+    };
+    const inWindow = weeks(plan.period.from, plan.period.to);
+    if (!inWindow.length) return abstain("That period contains no Monday-start week.");
+    if (plan.intent === "detect") {
+      const week = inWindow.at(-1)!;
+      const trailFrom = new Date(Date.parse(`${week}T00:00:00Z`) - 56 * 86_400_000).toISOString().slice(0, 10);
+      const q = compileDetect(ctx.role, node.id, week, trailFrom, plan.country);
+      trace.push({ step: "SQL", detail: q.sql.replace(/\n/g, " ") });
+      const row = (await db.query(q.sql, q.params, ctx.role))[0] ?? {};
+      const value = Number(row.value ?? 0);
+      const mean = Number(row.mean ?? 0);
+      const sd = Number(row.sd ?? 0);
+      const n = Number(row.n ?? 0);
+      const low = mean - 2 * sd;
+      const high = mean + 2 * sd;
+      const outside = n >= 4 && (value < low || value > high);
+      const label = outside ? "outside" : "inside";
+      return {
+        ...base,
+        status: "answered",
+        text: `${node.label} in the week of ${week}${plan.country ? ` in ${plan.country}` : ""} is ${value.toFixed(2)}, ${label} its normal range ${low.toFixed(2)} to ${high.toFixed(2)} from the prior ${n} weeks.`,
+        value,
+        label,
+        citations: [...cites.values()],
+        confidence: 0.9,
+      };
+    }
+    applied.add("decomposeBy");
+    const prev = previousPeriod(plan.period);
+    const windowValue = async (id: string, from: string, to: string) => {
+      const q = compileWindow(ctx.role, id, from, to, plan.country);
+      trace.push({ step: "SQL", detail: q.sql.replace(/\n/g, " ") });
+      return Number((await db.query(q.sql, q.params, ctx.role))[0]?.value ?? 0);
+    };
+    const now = await windowValue(node.id, plan.period.from, plan.period.to);
+    const was = await windowValue(node.id, prev.from, prev.to);
+    const change = now - was;
+    if (plan.decomposeBy === "segment") {
+      const q = compileMixRate(ctx.role, plan.period.from, plan.period.to, prev.from, prev.to, plan.country);
+      trace.push({ step: "SQL", detail: q.sql.replace(/\n/g, " ") });
+      const row = (await db.query(q.sql, q.params, ctx.role))[0] ?? {};
+      const mix = Number(row.mix ?? 0);
+      const rate = Number(row.rate ?? 0);
+      return {
+        ...base,
+        status: "answered",
+        text: `${node.label} changed by ${change.toFixed(2)} from ${prev.label} to ${plan.period.label}: mix ${mix.toFixed(2)}, rate ${rate.toFixed(2)}.`,
+        value: change,
+        groups: [
+          { key: "mix", value: mix },
+          { key: "rate", value: rate },
+        ],
+        citations: [...cites.values()],
+        confidence: 0.9,
+      };
+    }
+    const kids = node.formula?.children ?? [];
+    const parts: { key: string; value: number; label: string }[] = [];
+    if (node.formula && kids.length === 2) {
+      const [a, b] = kids;
+      const a1 = await windowValue(a, plan.period.from, plan.period.to);
+      const b1 = await windowValue(b, plan.period.from, plan.period.to);
+      const a0 = await windowValue(a, prev.from, prev.to);
+      const b0 = await windowValue(b, prev.from, prev.to);
+      const contrib =
+        node.formula.op === "product"
+          ? [
+              { key: a, value: (a1 - a0) * b0 },
+              { key: b, value: a1 * (b1 - b0) },
+            ]
+          : [
+              { key: a, value: b1 ? (a1 - a0) / b0 : 0 },
+              { key: b, value: b0 && b1 ? a1 * (1 / b1 - 1 / b0) : 0 },
+            ];
+      for (const part of contrib) parts.push({ ...part, label: DEFAULT_STRATEGY.nodes.find((n) => n.id === part.key)?.label ?? part.key });
+    }
+    return {
+      ...base,
+      status: "answered",
+      text: `${node.label} changed by ${change.toFixed(2)} from ${prev.label} to ${plan.period.label}. ${parts.map((p) => `${p.label} explains ${p.value.toFixed(2)}`).join("; ")}.`,
+      value: change,
+      groups: parts.map((p) => ({ key: p.label, value: p.value })),
+      citations: [...cites.values()],
+      confidence: 0.9,
+    };
+  }
 
   // ---------- 1. validate every reference against the ontology ----------
   const prop = (id: string): OntProperty | null => o.properties.find((p) => p.id === id) ?? null;

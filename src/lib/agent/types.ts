@@ -1,7 +1,7 @@
 import type { Condition, ElementRef, Role } from "../ontology/types";
 
 export interface Plan {
-  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup";
+  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose";
   metric?: string;
   segments: string[];
   filters: Condition[];
@@ -21,6 +21,12 @@ export interface Plan {
   /** Order date window (inclusive, YYYY-MM-DD) from the calendar module, for order-grain metrics only. */
   period?: { from: string; to: string; label: string };
   purpose: "analysis" | "activation";
+  /** Strategy-tree node for detect and decompose. */
+  node?: string;
+  /** Country full name on weekly facts, when the question names one. */
+  country?: string;
+  /** Decompose into tree children, or into mix versus rate by segment. */
+  decomposeBy?: "children" | "segment";
 }
 
 /** The grouping properties of a plan, as a list (empty when it has none). */

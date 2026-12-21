@@ -4,7 +4,7 @@
  * the stories deterministic.
  */
 import { CAMPAIGNS, CATEGORIES } from "./reference";
-import { Rng } from "./random";
+import { AS_OF, isoDate, Rng } from "./random";
 import type { EmailEvent, GroundTruth, ShopOrder, SourceTables } from "./types";
 
 export const NL_CAMPAIGN_ID = "CMP-NL-SPRING-26";
@@ -252,13 +252,13 @@ export function shopOrderDailyVolume(orders: ShopOrder[]): SourceDailyVolume[] {
   const counts = new Map<string, number>();
   for (const o of orders) {
     const d = day(o.order_date);
-    if (d > "2026-11-30") continue;
+    if (d > isoDate(AS_OF)) continue;
     counts.set(d, (counts.get(d) ?? 0) + 1);
   }
   if (counts.size === 0) return [];
   const start = [...counts.keys()].sort()[0];
   const rows: SourceDailyVolume[] = [];
-  for (let t = Date.parse(`${start}T00:00:00Z`); t <= Date.parse("2026-11-30T00:00:00Z"); t += 86_400_000) {
+  for (let t = Date.parse(`${start}T00:00:00Z`); t <= Date.parse(`${isoDate(AS_OF)}T00:00:00Z`); t += 86_400_000) {
     const loadDate = new Date(t).toISOString().slice(0, 10);
     rows.push({ sourceTable: "shop_orders", loadDate, rows: counts.get(loadDate) ?? 0 });
   }

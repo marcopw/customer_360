@@ -8,7 +8,7 @@ import type { Role } from "../ontology/types";
 export const STRATEGY_COUNTRIES = ["NL", "BE", "DE"] as const;
 export type StrategyCountry = (typeof STRATEGY_COUNTRIES)[number];
 
-export type TreeOp = "product" | "sum";
+export type TreeOp = "product" | "sum" | "ratio";
 
 export interface TreeNode {
   id: string;
@@ -19,6 +19,7 @@ export interface TreeNode {
   /** Column on marts.weekly_facts, or null when the node is computed from its children. */
   binding: string | null;
   formula: { op: TreeOp; children: string[] } | null;
+  /** Ratio nodes are derived after counts are aggregated. Children are [numerator, denominator]. */
   /** A diagnostic driver of another node. Drivers are not part of that node's identity formula. */
   driverOf: string | null;
   normalRange: { method: "trailing_weeks"; weeks: number };
@@ -37,6 +38,8 @@ export interface Lever {
   label: string;
   actionType: "email_campaign" | "price_change" | "programme";
   nodeId: string;
+  /** Other nodes the lever is expected to move, direction only. */
+  sideEffects: { nodeId: string; direction: "up" | "down" }[];
   costModel: string;
   owner: string;
   scope: {
@@ -46,14 +49,22 @@ export interface Lever {
   };
 }
 
+export interface GoalTarget {
+  kind: "relative";
+  value: number;
+  baseline: "same_weeks_prior_year";
+}
+
 export interface Goal {
   id: string;
   label: string;
   nodeId: string;
-  target: string;
+  target: GoalTarget;
   date: string;
   owner: string;
 }
+
+export const goalTargetLabel = (t: GoalTarget) => `+${Math.round(t.value * 100)}% versus the same weeks of the prior year`;
 
 export interface StrategyModel {
   id: string;
