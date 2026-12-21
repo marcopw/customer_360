@@ -6,6 +6,7 @@ import { LOGICAL_ENTITIES } from "@/lib/models/logical";
 import type { TableProfile } from "@/lib/models/profile-schema";
 import type { CatalogTable, LayerInfo } from "@/lib/warehouse/layers";
 import { CONTRACTS } from "@/lib/quality/contracts";
+import { MetricTree } from "./metric-tree";
 import { useApp } from "./providers";
 import { Badge, Card, num, pct, Pill, Table } from "./ui";
 import { fixed } from "@/lib/money";
@@ -63,6 +64,7 @@ export function DataModels({ schema, catalog }: { schema: TableProfile[]; catalo
 
   return (
     <div className="flex flex-col gap-6">
+      <MetricTree />
       <Card title="How the three levels connect" subtitle={`Each business concept in the active ontology (${ontology.label.split(" · ")[0]}) is carried by a logical entity, which is built from physical tables.`}>
         <Table
           dense

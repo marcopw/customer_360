@@ -40,6 +40,8 @@ export interface CausalStory {
   expected: string;
   effectSize: number;
   effectUnit: string;
+  /** Share of orders removed by the planted cause. Used by the German price rise; null otherwise. */
+  dropShare: number | null;
 }
 
 export interface HoldoutRow {
@@ -68,7 +70,12 @@ const inRange = (iso: string, from: string, to: string) => {
 };
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 
-const story = (partial: Omit<CausalStory, "effectSize" | "effectUnit">, effectSize: number, effectUnit: string): CausalStory => ({ ...partial, effectSize, effectUnit });
+const story = (partial: Omit<CausalStory, "effectSize" | "effectUnit" | "dropShare"> & { dropShare?: number | null }, effectSize: number, effectUnit: string): CausalStory => ({
+  dropShare: null,
+  ...partial,
+  effectSize,
+  effectUnit,
+});
 
 function shopIndex(truth: GroundTruth) {
   const personOfShop = new Map<string, string>();
@@ -202,7 +209,7 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
       "reactivation_share_while_programme_ran",
     ),
     story(
-      { id: "de-price-rise", cause: "DE price rise", country: "DE", metric: "aov_and_frequency", from: DE_PRICE_FROM, to: "2026-11-30", expected: "German average order value rises and order frequency falls from 1 July 2026." },
+      { id: "de-price-rise", cause: "DE price rise", country: "DE", metric: "aov_and_frequency", from: DE_PRICE_FROM, to: "2026-11-30", expected: "German average order value rises and order frequency falls from 1 July 2026.", dropShare: DE_DROP_SHARE },
       DE_PRICE_FACTOR,
       "price_factor",
     ),
@@ -240,7 +247,7 @@ export function eventCalendarRows() {
   return [...planted, ...existing];
 }
 
-/** Daily shop-order volume as delivered. A feed gap shows up here, not on the event calendar. */
+/** Daily shop-order volume as delivered. Days with no rows are kept at 0 so a feed gap is visible. */
 export function shopOrderDailyVolume(orders: ShopOrder[]): SourceDailyVolume[] {
   const counts = new Map<string, number>();
   for (const o of orders) {
@@ -248,5 +255,12 @@ export function shopOrderDailyVolume(orders: ShopOrder[]): SourceDailyVolume[] {
     if (d > "2026-11-30") continue;
     counts.set(d, (counts.get(d) ?? 0) + 1);
   }
-  return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([loadDate, rows]) => ({ sourceTable: "shop_orders", loadDate, rows }));
+  if (counts.size === 0) return [];
+  const start = [...counts.keys()].sort()[0];
+  const rows: SourceDailyVolume[] = [];
+  for (let t = Date.parse(`${start}T00:00:00Z`); t <= Date.parse("2026-11-30T00:00:00Z"); t += 86_400_000) {
+    const loadDate = new Date(t).toISOString().slice(0, 10);
+    rows.push({ sourceTable: "shop_orders", loadDate, rows: counts.get(loadDate) ?? 0 });
+  }
+  return rows;
 }

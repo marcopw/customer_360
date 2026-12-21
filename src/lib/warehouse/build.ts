@@ -101,7 +101,7 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
     await loadRows(con, tmp, "marts.campaign_exposures", w.campaignExposures.map(snakeRow));
     await con.run(`COMMENT ON TABLE marts.campaign_exposures IS 'NL spring campaign assignment per golden profile, with the random holdout flag. No personal data.'`);
     await loadRows(con, tmp, "marts.source_daily_volume", w.sourceDailyVolume.map(snakeRow));
-    await con.run(`COMMENT ON TABLE marts.source_daily_volume IS 'Rows delivered per source table and day. A feed gap shows up here as a volume drop.'`);
+    await con.run(`COMMENT ON TABLE marts.source_daily_volume IS 'Rows delivered per source table and day, including days with zero rows. A feed gap shows up here as a volume drop.'`);
 
     // answer key
     await loadRows(con, tmp, "answer_key.record_person", Object.entries(w.recordToPerson).map(([record_key, person_id]) => ({ record_key, person_id })));
