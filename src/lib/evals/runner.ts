@@ -26,7 +26,7 @@ export interface EvalCase {
   failure?: string;
   /** Chart choice, scored separately from the answer: expected and actual kind ("none" for no chart). */
   chart: { expected: string; got: string; passed: boolean };
-  answer: Pick<AgentAnswer, "status" | "text" | "policies" | "citations" | "unknownTerms" | "value" | "label" | "ids">;
+  answer: Pick<AgentAnswer, "status" | "text" | "policies" | "citations" | "unknownTerms" | "value" | "label" | "ids" | "evidence">;
 }
 
 export interface EvalRun {
@@ -119,6 +119,14 @@ export function scoreCase(q: GoldenQuestion, a: AgentAnswer): EvalCase {
       planMismatch = `Wrong plan: ${wrong.map(([k, v]) => `${k} should be ${v}, was ${planField(a, k, v) || "missing"}`).join("; ")}`;
     }
   }
+  if (passed && q.grade && a.evidence?.grade !== q.grade) {
+    passed = false;
+    planMismatch = `Evidence grade should be ${q.grade}, was ${a.evidence?.grade ?? "missing"}`;
+  }
+  if (passed && a.evidence && (a.evidence.grade === "Supported" || a.evidence.grade === "Tested") && !(a.evidence.checks.dataQuality && a.evidence.checks.placebo && a.evidence.checks.comparison)) {
+    passed = false;
+    planMismatch = "A grade above Associated needs a passed refutation check";
+  }
   if (planMismatch) failure = planMismatch;
   else if (!passed) {
     if (a.status === "abstained" && e.type !== "abstain") failure = a.unknownTerms?.length ? `Unknown terms: ${a.unknownTerms.join(", ")}` : a.text;
@@ -137,7 +145,7 @@ export function scoreCase(q: GoldenQuestion, a: AgentAnswer): EvalCase {
     got,
     failure,
     chart: { expected: q.chart, got: a.chart?.kind ?? "none", passed: q.chart === (a.chart?.kind ?? "none") },
-    answer: { status: a.status, text: a.text, policies: a.policies, citations: a.citations, unknownTerms: a.unknownTerms, value: a.value, label: a.label, ids: a.ids?.slice(0, 10) },
+    answer: { status: a.status, text: a.text, policies: a.policies, citations: a.citations, unknownTerms: a.unknownTerms, value: a.value, label: a.label, ids: a.ids?.slice(0, 10), evidence: a.evidence },
   };
 }
 

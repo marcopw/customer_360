@@ -10,6 +10,7 @@ import type { ElementRef, Ontology, Role } from "../ontology/types";
 import { execute } from "./executor";
 import { type AgentAnswer, type AgentSource, groupKeys, type Plan, sourceCtx, type TraceStep } from "./types";
 import { findPeriod, periodWindows, type Period } from "./calendar";
+import { eventCalendarRows } from "../data/causal";
 import { type Link, type LinkRef, unrepresentedLinks } from "./coverage";
 import { ORDER_INTENTS, metricGrain, propertyGrain } from "./validate";
 
@@ -144,21 +145,26 @@ const COUNTRY_WORDS: [string, string][] = [
   ["belgian", "Belgium"],
   ["german", "Germany"],
 ];
-const STRATEGY_WORDS = new Set(["outside", "normal", "range", "detect", "decompose", "mix", "rate", "versus", "vs", "or", "change", "changed"]);
+const STRATEGY_WORDS = new Set(["outside", "normal", "range", "detect", "decompose", "mix", "rate", "versus", "vs", "or", "change", "changed", "why", "did", "rise", "rose", "fall", "fell", "refute", "cause"]);
 
-/** Detect and decompose run only when the question names a strategy node. Other "outside" questions fall through. */
+/** Detect, decompose, why and refute run only when the question names a strategy node. Other questions fall through. */
 function planStrategy(question: string): PlannerResult | null {
   const q = question.toLowerCase();
   const detect = /\b(outside|normal range|detect)\b/.test(q);
   const decompose = /\b(decompose|mix or rate|mix versus rate)\b/.test(q);
-  if (!detect && !decompose) return null;
+  const refute = /\brefute\b/.test(q);
+  const why = /\bwhy\b/.test(q);
+  if (!detect && !decompose && !refute && !why) return null;
   const nodeWord = NODE_WORDS.find(([w]) => q.includes(w));
   if (!nodeWord) return null;
   const countryWord = COUNTRY_WORDS.find(([w]) => new RegExp(`\\b${w}\\b`).test(q));
   const tokens = tokenize(question);
   const found = findPeriod(tokens);
-  const trace: TraceStep[] = [{ step: "Strategy operator", detail: detect ? "detect" : "decompose" }];
-  if (!found || "unknown" in found) return { plan: null, links: [], unknown: [], trace, reason: "Detect and decompose need an agreed period, such as last month." };
+  const cause = refute ? eventCalendarRows().find((e) => q.includes(e.name.toLowerCase()) || q.includes(e.event_id.toLowerCase())) : undefined;
+  const intent = refute ? "refute" : why ? "diagnose" : detect ? "detect" : "decompose";
+  const trace: TraceStep[] = [{ step: "Strategy operator", detail: intent }];
+  if (!found || "unknown" in found) return { plan: null, links: [], unknown: [], trace, reason: "This strategy question needs an agreed period, such as last month." };
+  if (refute && !cause) return { plan: null, links: [], unknown: [], trace, reason: "Refute needs a cause named on the event calendar." };
   const covered = tokens.map(() => false);
   const mark = (phrase: string) => {
     const words = phrase.split(" ");
@@ -168,6 +174,10 @@ function planStrategy(question: string): PlannerResult | null {
   };
   mark(nodeWord[0]);
   if (countryWord) mark(countryWord[0]);
+  if (cause) {
+    mark(cause.name.toLowerCase());
+    mark(cause.event_id.toLowerCase());
+  }
   for (let i = found.start; i < found.end; i++) covered[i] = true;
   const unknown = tokens.filter((t, i) => !covered[i] && !STRUCTURAL.has(t) && !STRATEGY_WORDS.has(t));
   if (unknown.length) {
@@ -177,7 +187,7 @@ function planStrategy(question: string): PlannerResult | null {
   }
   trace.push({ step: "Check coverage", detail: "Every strategy word is represented in the plan" });
   const plan: Plan = {
-    intent: detect ? "detect" : "decompose",
+    intent,
     segments: [],
     filters: [],
     fields: [],
@@ -185,7 +195,8 @@ function planStrategy(question: string): PlannerResult | null {
     node: nodeWord[1],
     period: { from: found.period.from, to: found.period.to, label: found.period.label },
     ...(countryWord ? { country: countryWord[1] } : {}),
-    ...(decompose ? { decomposeBy: /\bmix\b/.test(q) ? "segment" : "children" } : {}),
+    ...(decompose && !why && !refute ? { decomposeBy: /\bmix\b/.test(q) ? "segment" : "children" } : {}),
+    ...(cause ? { cause: cause.event_id } : {}),
   };
   trace.push({ step: "Plan", detail: `${plan.intent} ${plan.node} ${found.period.label}${plan.country ? ` ${plan.country}` : ""}` });
   return { plan, links: [], unknown: [], trace };

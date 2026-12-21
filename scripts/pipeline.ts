@@ -18,7 +18,7 @@ mkdirSync(out, { recursive: true });
 const t0 = Date.now();
 const r = runPipeline();
 const golden = buildGoldenSet(r.lite, r.orderFacts, r.weeklyFacts);
-const agent = await openAgentDb(r.lite, r.orderFacts, r.weeklyFacts);
+const agent = await openAgentDb(r.lite, r.orderFacts, r.weeklyFacts, { calendar: r.eventCalendar, volume: r.sourceDailyVolume, exposures: r.campaignExposures });
 const agentDb = agentDbFor(agent.con);
 const evalRuns: Awaited<ReturnType<typeof runEvals>>[] = [];
 for (const o of SHIPPED_VERSIONS) evalRuns.push(await runEvals(golden, o, agentDb, "analyst"));

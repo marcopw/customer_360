@@ -17,6 +17,9 @@ describe("calendar (R-TIME-1)", () => {
     expect(w("last 30 days")).toEqual(["2026-11-01", "2026-11-30"]);
     expect(w("last 90 days")).toEqual(["2026-09-02", "2026-11-30"]);
     expect(w("last 365 days")).toEqual(["2025-12-01", "2026-11-30"]);
+    expect(w("april and may")).toEqual(["2026-04-01", "2026-05-31"]);
+    expect(w("january")).toEqual(["2026-01-01", "2026-01-31"]);
+    expect(resolvePeriod("may")).toBeNull();
   });
   it("keeps the label of the phrase, even when two windows are equal", async () => {
     expect(resolvePeriod("this month")!.label).toBe("this month");

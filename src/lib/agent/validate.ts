@@ -25,7 +25,7 @@ export const previousPeriodLabel = (p: { from: string; to: string; label: string
 };
 import { groupKeys, type Plan } from "./types";
 
-export type Slot = "metric" | "segments" | "filters" | "share" | "groupBy" | "only" | "rank" | "compare" | "pareto" | "period" | "entity" | "fields" | "node" | "country" | "decomposeBy";
+export type Slot = "metric" | "segments" | "filters" | "share" | "groupBy" | "only" | "rank" | "compare" | "pareto" | "period" | "entity" | "fields" | "node" | "country" | "decomposeBy" | "cause";
 
 /** The grain a property is read on: one row per customer, or one row per order. */
 export const propertyGrain = (p: OntProperty): "customer" | "order" => (p.binding === PLANNED ? "customer" : bindingGrain(p.binding));
@@ -54,6 +54,8 @@ export const PLAN_CONTRACT: Record<Intent, { required: Slot[]; optional: Slot[];
   lookup: { required: ["entity"], optional: ["fields"], meaning: "attributes of one customer" },
   detect: { required: ["node", "period"], optional: ["country"], meaning: "a strategy node against its trailing normal range" },
   decompose: { required: ["node", "period", "decomposeBy"], optional: ["country"], meaning: "a change in a strategy node split into children, or into mix versus rate" },
+  diagnose: { required: ["node", "period"], optional: ["country"], meaning: "why a strategy node moved, with an evidence grade" },
+  refute: { required: ["node", "period", "cause"], optional: ["country"], meaning: "placebo, comparison-segment and data-quality checks for one calendar cause" },
 };
 
 /** "top 10%" or "top 10" in words. */
@@ -81,6 +83,7 @@ export function filledSlots(p: Plan): Slot[] {
   if (p.node) out.push("node");
   if (p.country) out.push("country");
   if (p.decomposeBy) out.push("decomposeBy");
+  if (p.cause) out.push("cause");
   return out;
 }
 
@@ -100,6 +103,7 @@ const SLOT_WORDS: Record<Slot, string> = {
   node: "a strategy node",
   country: "a country",
   decomposeBy: "a decomposition",
+  cause: "a calendar cause",
 };
 
 const NUMERIC_OPS = new Set([">", ">=", "<", "<="]);
@@ -108,7 +112,7 @@ export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
   const problems: PlanProblem[] = [];
   const contract = PLAN_CONTRACT[plan.intent];
   if (!contract) return [{ slot: "intent", message: `"${plan.intent}" is not a known intent.` }];
-  if (plan.intent === "detect" || plan.intent === "decompose") {
+  if (plan.intent === "detect" || plan.intent === "decompose" || plan.intent === "diagnose" || plan.intent === "refute") {
     const filled = filledSlots(plan);
     for (const s of contract.required) if (!filled.includes(s)) problems.push({ slot: s, message: `A ${plan.intent} plan needs ${SLOT_WORDS[s]}.` });
     for (const s of filled) if (!contract.required.includes(s) && !contract.optional.includes(s)) problems.push({ slot: s, message: `A ${plan.intent} plan cannot use ${SLOT_WORDS[s]}.` });
@@ -282,6 +286,12 @@ export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): strin
       break;
     case "decompose":
       parts.push(`decompose ${plan.node} by ${plan.decomposeBy}${plan.country ? ` in ${plan.country}` : ""}${plan.period ? ` ${plan.period.label}` : ""}`);
+      break;
+    case "diagnose":
+      parts.push(`why ${plan.node} moved${plan.country ? ` in ${plan.country}` : ""}${plan.period ? ` ${plan.period.label}` : ""}`);
+      break;
+    case "refute":
+      parts.push(`refute ${plan.cause} for ${plan.node}${plan.country ? ` in ${plan.country}` : ""}${plan.period ? ` ${plan.period.label}` : ""}`);
       break;
   }
   if (share) parts.push(`over ${share}`);

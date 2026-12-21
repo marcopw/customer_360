@@ -20,7 +20,7 @@ const pipeline = runPipeline();
 const { lite, orderFacts, weeklyFacts } = pipeline;
 const golden = buildGoldenSet(lite, orderFacts, weeklyFacts);
 // the agent's role views in an in-memory DuckDB, built by the same code as the warehouse file
-const agent = await openAgentDb(lite, orderFacts, weeklyFacts);
+const agent = await openAgentDb(lite, orderFacts, weeklyFacts, { calendar: pipeline.eventCalendar, volume: pipeline.sourceDailyVolume, exposures: pipeline.campaignExposures });
 const db = agentDbFor(agent.con);
 let failed = false;
 
@@ -71,5 +71,14 @@ const mix = decomposeMixRate(weeklyFacts, orderFacts, "2026-10-01", "2026-10-31"
 const splitOk = !!split && Math.abs(split.parts.reduce((s, p) => s + p.value, 0) - split.change) < 0.05 && Math.abs(mix.mix + mix.rate - mix.change) < 0.05;
 console.log(`${gaps.length || !splitOk ? "✗" : "✓"} tree identities  ${gaps.length ? gaps.slice(0, 3).join("; ") : "counts reproduce each product node"}${splitOk ? "" : "; decompose parts do not add up"}`);
 if (gaps.length || !splitOk) failed = true;
+
+const why = golden.filter((q) => ["W6", "W7", "W8", "W9", "W10", "W11"].includes(q.id));
+const whyAgent = await openAgentDb(lite, orderFacts, weeklyFacts, { calendar: pipeline.eventCalendar, volume: pipeline.sourceDailyVolume, exposures: pipeline.campaignExposures });
+const whyRun = await runEvals(why, DEFAULT_ONTOLOGY, agentDbFor(whyAgent.con), "analyst");
+whyAgent.close();
+const whyFailed = whyRun.cases.filter((c) => !c.passed);
+console.log(`${whyFailed.length || why.length !== 6 ? "✗" : "✓"} why and refute  ${whyRun.passed}/${why.length}`);
+for (const c of whyFailed) console.log(`    ${c.id} ${c.failure ?? c.got}`);
+if (whyFailed.length || why.length !== 6) failed = true;
 
 process.exit(failed ? 1 : 0);

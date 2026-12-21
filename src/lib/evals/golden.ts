@@ -40,6 +40,8 @@ export interface PlanExpect {
   node?: string;
   /** strategy country, full name */
   country?: string;
+  /** event-calendar id on a refute plan */
+  cause?: string;
   /** Named groups, joined with commas. */
   only?: string;
 }
@@ -54,6 +56,8 @@ export interface GoldenQuestion {
   plan?: PlanExpect;
   /** The chart the answer must carry ("none" = no chart). Chart choice is deterministic, so CI requires every one to match. */
   chart: ChartKind | "none";
+  /** Evidence grade a why answer must carry. */
+  grade?: "Observed" | "Associated" | "Supported" | "Tested";
 }
 
 /** Questions whose answer must carry a chart; every other golden question must carry none. */
@@ -139,7 +143,7 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = [], week
   for (const [k, rs] of regions) if (rs.length >= 5) bestPerRegion[k] = [...rs].sort((a, b) => b.clv - a.clv || a.id.localeCompare(b.id)).slice(0, 3).map((p) => p.id);
 
   /** A question with an id from the requirements brief (A1, C3 ...) instead of a number. */
-  const a = (qid: string, category: Category, question: string, expect: Expectation, why: string, plan?: GoldenQuestion["plan"]): GoldenQuestion => ({ id: qid, question, category, why, expect, chart: CHART_EXPECT[qid] ?? "none", ...(plan ? { plan } : {}) });
+  const a = (qid: string, category: Category, question: string, expect: Expectation, why: string, plan?: GoldenQuestion["plan"], grade?: GoldenQuestion["grade"]): GoldenQuestion => ({ id: qid, question, category, why, expect, chart: CHART_EXPECT[qid] ?? "none", ...(plan ? { plan } : {}), ...(grade ? { grade } : {}) });
   // orders that count: everything except cancelled orders (their net revenue is 0 anyway)
   const placed = orders.filter((o) => o.status !== "cancelled");
   const orderGroups = (key: (o: OrderFact) => string, month?: string) => {
@@ -259,6 +263,12 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = [], week
           a("W3", "Metrics", "Decompose the change in net revenue last month", { type: "number", value: r4(decomposeChildren(weekly, orders, "net_revenue", "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30")?.change ?? 0) }, "Decompose reports the change in the node after counts are aggregated.", { intent: "decompose", period: "last month", node: "net_revenue" }),
           a("W4", "Filters and breakdowns", "Was the change in net revenue last month mix or rate?", { type: "groups", groups: (() => { const d = decomposeMixRate(weekly, orders, "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30"); return { mix: r4(d.mix), rate: r4(d.rate) }; })(), exact: true }, "Mix and rate are scored against the distinct-customer split, and the two parts add up to the revenue change.", { intent: "decompose", period: "last month", node: "net_revenue" }),
           a("W5", "Metrics", "Is Dutch net revenue outside its normal range last month?", { type: "label", value: detectNode(weekly, "net_revenue", "2026-10-01", "2026-10-31", "Netherlands")?.outside ? "outside" : "inside" }, "A country adjective must stay on the plan.", { intent: "detect", period: "last month", node: "net_revenue", country: "Netherlands" }),
+          a("W6", "Metrics", "Why did Dutch repeat orders rise in April and May?", { type: "label", value: "NL spring email campaign" }, "The NL campaign is named from the event calendar, and the holdout grades the answer Tested.", { intent: "diagnose", period: "april and may", node: "repeat_orders", country: "Netherlands" }, "Tested"),
+          a("W7", "Metrics", "Why did Belgian reactivated customers fall in September to November?", { type: "label", value: "BE win-back programme paused" }, "The Belgian pause ranks first for the reactivation drop.", { intent: "diagnose", period: "september to november", node: "reactivated_customers", country: "Belgium" }, "Supported"),
+          a("W8", "Metrics", "Why did German average order value rise in July?", { type: "label", value: "DE price change" }, "The German price change ranks first for the July order-value rise.", { intent: "diagnose", period: "july", node: "average_order_value", country: "Germany" }, "Supported"),
+          a("W9", "Metrics", "Why did placed orders fall in June?", { type: "label", value: "data quality" }, "The June feed gap is reported as data quality, not a sales trend.", { intent: "diagnose", period: "june", node: "placed_orders" }, "Observed"),
+          a("W10", "Metrics", "Why did placed orders change in January?", { type: "label", value: "normal variation" }, "The noise-only month names no cause.", { intent: "diagnose", period: "january", node: "placed_orders" }, "Observed"),
+          a("W11", "Metrics", "Refute the NL spring email campaign for Dutch repeat orders in April and May", { type: "label", value: "passed" }, "Refute runs the placebo, comparison and data-quality checks.", { intent: "refute", period: "april and may", node: "repeat_orders", country: "Netherlands", cause: "CMP-NL-SPRING-26" }, "Supported"),
         ]
       : []),
   ];

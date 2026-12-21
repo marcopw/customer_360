@@ -38,7 +38,7 @@ describe("detect and decompose", () => {
   });
 
   it("answers detect and decompose through compiled SQL", async () => {
-    const agent = await openAgentDb(r.lite, r.orderFacts, r.weeklyFacts);
+    const agent = await openAgentDb(r.lite, r.orderFacts, r.weeklyFacts, { calendar: r.eventCalendar, volume: r.sourceDailyVolume, exposures: r.campaignExposures });
     const db = agentDbFor(agent.con);
     const detected = detectNode(r.weeklyFacts, "net_revenue", "2026-10-01", "2026-10-31");
     const a = await answerDeterministic("Is net revenue outside its normal range last month?", DEFAULT_ONTOLOGY, db, "analyst");
@@ -56,6 +56,28 @@ describe("detect and decompose", () => {
     const parts = mixAnswer.text.match(/mix (-?\d+(?:\.\d+)?), rate (-?\d+(?:\.\d+)?)/);
     expect(parts).not.toBeNull();
     expect(Number(parts![1]) + Number(parts![2])).toBeCloseTo(mixAnswer.value!, 1);
+    agent.close();
+  });
+
+  it("ranks each planted cause and names none for noise", async () => {
+    const agent = await openAgentDb(r.lite, r.orderFacts, r.weeklyFacts, { calendar: r.eventCalendar, volume: r.sourceDailyVolume, exposures: r.campaignExposures });
+    const db = agentDbFor(agent.con);
+    const ask = (q: string) => answerDeterministic(q, DEFAULT_ONTOLOGY, db, "analyst");
+    const nl = await ask("Why did Dutch repeat orders rise in April and May?");
+    expect(nl.label).toBe("NL spring email campaign");
+    expect(nl.text).toContain("CMP-NL-SPRING-26");
+    expect(nl.evidence?.grade).toBe("Tested");
+    expect((await ask("Why did Belgian reactivated customers fall in September to November?")).label).toBe("BE win-back programme paused");
+    expect((await ask("Why did German average order value rise in July?")).label).toBe("DE price change");
+    const june = await ask("Why did placed orders fall in June?");
+    expect(june.label).toBe("data quality");
+    expect(june.text).toMatch(/data-quality issue/);
+    const january = await ask("Why did placed orders change in January?");
+    expect(january.label).toBe("normal variation");
+    expect(january.evidence?.cause).toBeNull();
+    const refute = await ask("Refute the NL spring email campaign for Dutch repeat orders in April and May");
+    expect(refute.label).toBe("passed");
+    expect(refute.evidence?.checks).toEqual({ dataQuality: true, placebo: true, comparison: true });
     agent.close();
   });
 });

@@ -48,6 +48,14 @@ export function periodWindows(asOf: Date = AS_OF): Record<string, Period> {
     "year to date": { from: iso(utc(y, 0, 1)), to: today, label: "year to date" },
   };
   for (const n of ROLLING_DAYS) out[`last ${n} days`] = { from: addDays(today, -(n - 1)), to: today, label: `last ${n} days` };
+  // Named months the phase 1 why questions use. "may" is omitted: it is also a modal verb.
+  const months: [string, number][] = [["january", 0], ["june", 5], ["july", 6], ["september", 8]];
+  for (const [name, month] of months) {
+    if (month < m || (month === m && today === iso(utc(y, month + 1, 0)))) out[name] = monthWindow(y, month, name);
+    else if (month === m) out[name] = { from: iso(utc(y, month, 1)), to: today, label: name };
+  }
+  if (m > 4 || (m === 4 && today === iso(utc(y, 5, 0)))) out["april and may"] = { from: iso(utc(y, 3, 1)), to: iso(utc(y, 4, 31)), label: "april and may" };
+  if (m > 10 || (m === 10 && today === iso(utc(y, 11, 0)))) out["september to november"] = { from: iso(utc(y, 8, 1)), to: iso(utc(y, 10, 30)), label: "september to november" };
   return out;
 }
 
