@@ -20,6 +20,10 @@ describe("calendar (R-TIME-1)", () => {
     expect(w("april and may")).toEqual(["2026-04-01", "2026-05-31"]);
     expect(w("january")).toEqual(["2026-01-01", "2026-01-31"]);
     expect(resolvePeriod("may")).toBeNull();
+    expect(w("in may")).toEqual(["2026-05-01", "2026-05-31"]);
+    expect(w("march")).toEqual(["2026-03-01", "2026-03-31"]);
+    expect(w("september to november")).toEqual(["2026-09-01", "2026-11-30"]);
+    expect(w("december")).toEqual(["2025-12-01", "2025-12-31"]);
   });
   it("keeps the label of the phrase, even when two windows are equal", async () => {
     expect(resolvePeriod("this month")!.label).toBe("this month");

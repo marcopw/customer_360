@@ -72,13 +72,13 @@ const splitOk = !!split && Math.abs(split.parts.reduce((s, p) => s + p.value, 0)
 console.log(`${gaps.length || !splitOk ? "✗" : "✓"} tree identities  ${gaps.length ? gaps.slice(0, 3).join("; ") : "counts reproduce each product node"}${splitOk ? "" : "; decompose parts do not add up"}`);
 if (gaps.length || !splitOk) failed = true;
 
-const why = golden.filter((q) => ["W6", "W7", "W8", "W9", "W10", "W11"].includes(q.id));
+const why = golden.filter((q) => ["W6", "W7", "W8", "W9", "W10", "W11", "W12", "W13"].includes(q.id));
 const whyAgent = await openAgentDb(lite, orderFacts, weeklyFacts, { calendar: pipeline.eventCalendar, volume: pipeline.sourceDailyVolume, exposures: pipeline.campaignExposures });
 const whyRun = await runEvals(why, DEFAULT_ONTOLOGY, agentDbFor(whyAgent.con), "analyst");
 whyAgent.close();
 const whyFailed = whyRun.cases.filter((c) => !c.passed);
-console.log(`${whyFailed.length || why.length !== 6 ? "✗" : "✓"} why and refute  ${whyRun.passed}/${why.length}`);
+console.log(`${whyFailed.length || why.length !== 8 ? "✗" : "✓"} why and refute  ${whyRun.passed}/${why.length}`);
 for (const c of whyFailed) console.log(`    ${c.id} ${c.failure ?? c.got}`);
-if (whyFailed.length || why.length !== 6) failed = true;
+if (whyFailed.length || why.length !== 8) failed = true;
 
 process.exit(failed ? 1 : 0);

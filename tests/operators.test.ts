@@ -66,7 +66,7 @@ describe("detect and decompose", () => {
     const nl = await ask("Why did Dutch repeat orders rise in April and May?");
     expect(nl.label).toBe("NL spring email campaign");
     expect(nl.text).toContain("CMP-NL-SPRING-26");
-    expect(nl.evidence?.grade).toBe("Tested");
+    expect(nl.evidence?.grade).toBe("Supported");
     expect((await ask("Why did Belgian reactivated customers fall in September to November?")).label).toBe("BE win-back programme paused");
     expect((await ask("Why did German average order value rise in July?")).label).toBe("DE price change");
     const june = await ask("Why did placed orders fall in June?");
@@ -78,6 +78,17 @@ describe("detect and decompose", () => {
     const refute = await ask("Refute the NL spring email campaign for Dutch repeat orders in April and May");
     expect(refute.label).toBe("passed");
     expect(refute.evidence?.checks).toEqual({ dataQuality: true, placebo: true, comparison: true });
+    const july = await ask("Why did placed orders rise in July?");
+    expect(july.label).toBe("data quality");
+    expect(july.text).not.toMatch(/win-back/i);
+    const unscoped = await ask("Why did repeat orders rise in April and May?");
+    expect(unscoped.plan?.country).toBeUndefined();
+    expect(unscoped.label).not.toBe("NL spring email campaign");
+    expect(unscoped.evidence?.grade).not.toBe("Tested");
+    expect(unscoped.text).toMatch(/NL spring email campaign/);
+    expect(unscoped.text).not.toMatch(/win-back/i);
+    const mismatch = await ask("Refute the NL spring email campaign for Belgian repeat orders in April and May");
+    expect(mismatch.label).toBe("does not apply");
     agent.close();
   });
 });

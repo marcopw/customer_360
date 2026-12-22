@@ -55,11 +55,14 @@ export function compileHoldout(role: Role, campaignId: string, from: string, to:
       SELECT profile_id, order_date, row_number() OVER (PARTITION BY profile_id ORDER BY order_date, order_id) AS n
       FROM ${role}.order_facts WHERE is_placed = 1
     )
-    SELECT e.treated AS treated, count(DISTINCT e.profile_id) AS customers,
-      count(*) FILTER (WHERE o.n > 1 AND o.order_date >= ${params.add(from)} AND o.order_date <= ${params.add(to)}) AS repeats
-    FROM ${role}.campaign_exposures e
-    LEFT JOIN ordered o ON o.profile_id = e.profile_id
-    WHERE e.campaign_id = ${params.add(campaignId)}
+    SELECT e.treated AS treated, count(*) AS customers, avg(repeats) AS mean, coalesce(var_samp(repeats), 0) AS variance
+    FROM (
+      SELECT e.profile_id, e.treated, count(*) FILTER (WHERE o.n > 1 AND o.order_date >= ${params.add(from)} AND o.order_date <= ${params.add(to)}) AS repeats
+      FROM ${role}.campaign_exposures e
+      LEFT JOIN ordered o ON o.profile_id = e.profile_id
+      WHERE e.campaign_id = ${params.add(campaignId)}
+      GROUP BY e.profile_id, e.treated
+    ) e
     GROUP BY e.treated`;
   return { sql, params: params.values };
 }
