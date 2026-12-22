@@ -61,7 +61,7 @@ export function decideChart(plan: Plan, a: AgentAnswer, o: Ontology): ChartDecis
   const none = (reason: SuppressReason): ChartDecision => ({ chart: null, reason });
   if (a.status !== "answered" || a.planProblems?.length) return none("not_answered");
   if (plan.intent === "list" || plan.intent === "lookup") return none("table_is_answer");
-  if (plan.intent === "rank" || plan.intent === "top_per_group" || plan.intent === "detect" || plan.intent === "decompose") return none("no_chart_kind");
+  if (plan.intent === "rank" || plan.intent === "top_per_group" || plan.intent === "detect" || plan.intent === "decompose" || plan.intent === "diagnose" || plan.intent === "refute") return none("no_chart_kind");
 
   const metric = plan.metric ? o.metrics.find((m) => m.id === plan.metric) : undefined;
   const additive = !metric || metric.calc.kind === "sum" || metric.calc.kind === "count";

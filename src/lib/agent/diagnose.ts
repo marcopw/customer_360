@@ -1,0 +1,246 @@
+/**
+ * Why answers and the refute operator. Candidate causes come only from the event calendar.
+ * A cause is named only after the data-quality, placebo and comparison checks pass.
+ */
+import type { Role } from "../ontology/types";
+import { previousPeriod } from "./calendar";
+import { compileHoldout, compileCalendar, compileFeedGaps, compilePeriodNode } from "./refute-sql";
+import type { AgentAnswer, AgentDb, Plan, TraceStep } from "./types";
+import { DEFAULT_STRATEGY } from "../strategy/versions";
+
+export type Grade = "Observed" | "Associated" | "Supported" | "Tested";
+
+const COUNTRY: Record<string, string> = { NL: "Netherlands", BE: "Belgium", DE: "Germany" };
+const COUNTRIES = ["Netherlands", "Belgium", "Germany"];
+const VOLUME = new Set(["placed_orders", "net_revenue", "repeat_orders", "ordering_customers", "reactivated_customers"]);
+const KIND_NODES: Record<string, string[]> = {
+  campaign: ["repeat_orders", "placed_orders", "net_revenue", "ordering_customers"],
+  programme_pause: ["reactivated_customers"],
+  price_change: ["average_order_value", "revenue_per_order", "orders_per_customer", "placed_orders", "net_revenue"],
+};
+/** A period move smaller than this is normal variation. */
+export const MOVE_SHARE = 0.1;
+
+const day = (v: unknown) => String(v ?? "").slice(0, 10);
+const rel = (now: number, was: number) => (was === 0 ? (now === 0 ? 0 : 1) : (now - was) / Math.abs(was));
+const monthEnd = (from: string) => {
+  const d = new Date(`${from}T00:00:00Z`);
+  return from.endsWith("-01") && new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
+};
+
+interface EventRow {
+  id: string;
+  name: string;
+  kind: string;
+  country: string | null;
+  start: string;
+  end: string;
+}
+
+export interface RefuteResult {
+  passed: boolean;
+  dataQuality: boolean;
+  placebo: boolean;
+  comparison: boolean;
+  gaps: string[];
+  asked: number;
+  placeboMove: number;
+}
+
+async function nodeAt(db: AgentDb, role: Role, node: string, from: string, to: string, country: string | undefined, trace: TraceStep[]) {
+  const q = compilePeriodNode(role, node, from, to, country);
+  trace.push({ step: "SQL", detail: q.sql.replace(/\n/g, " ") });
+  return Number((await db.query(q.sql, q.params, role))[0]?.value ?? 0);
+}
+
+async function gapsIn(db: AgentDb, role: Role, from: string, to: string, trace: TraceStep[]) {
+  const q = compileFeedGaps(role, from, to);
+  trace.push({ step: "SQL", detail: q.sql });
+  return (await db.query(q.sql, q.params, role)).map((r) => day(r.load_date));
+}
+
+async function events(db: AgentDb, role: Role, trace: TraceStep[]): Promise<EventRow[]> {
+  const q = compileCalendar(role);
+  trace.push({ step: "SQL", detail: q.sql });
+  return (await db.query(q.sql, q.params, role)).map((r) => ({
+    id: String(r.event_id),
+    name: String(r.name),
+    kind: String(r.kind),
+    country: r.country == null || r.country === "" ? null : String(r.country),
+    start: day(r.start_date),
+    end: day(r.end_date),
+  }));
+}
+
+/** A cause is a change: it starts in the period or up to 31 days before it, or it ends in the period. */
+const isChange = (e: EventRow, from: string, to: string) => {
+  const lead = new Date(`${from}T00:00:00Z`);
+  lead.setUTCDate(lead.getUTCDate() - 31);
+  const leadDay = lead.toISOString().slice(0, 10);
+  const starts = e.start >= leadDay && e.start <= to;
+  const ends = e.end >= from && e.end <= to && e.start < from;
+  return starts || ends;
+};
+
+async function windowGaps(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[]) {
+  const period = plan.period!;
+  const prev = previousPeriod(period);
+  const before = previousPeriod(prev);
+  const asked = await gapsIn(db, role, period.from, period.to, trace);
+  const prior = await gapsIn(db, role, prev.from, prev.to, trace);
+  const placebo = await gapsIn(db, role, before.from, before.to, trace);
+  return { asked, prior, placebo, prev, before };
+}
+
+export async function refuteCause(db: AgentDb, role: Role, plan: Plan, event: EventRow, trace: TraceStep[]): Promise<RefuteResult> {
+  const period = plan.period!;
+  const { asked: askedGaps, prior, placebo: placeboGaps, prev, before } = await windowGaps(db, role, plan, trace);
+  const gaps = [...askedGaps, ...prior, ...placeboGaps];
+  // Measure the scope the question asked for. An unscoped question is not rewritten to the event's country.
+  const country = plan.country;
+  const now = await nodeAt(db, role, plan.node!, period.from, period.to, country, trace);
+  const was = await nodeAt(db, role, plan.node!, prev.from, prev.to, country, trace);
+  const placeboWas = await nodeAt(db, role, plan.node!, before.from, before.to, country, trace);
+  const asked = rel(now, was);
+  const placeboMove = rel(was, placeboWas);
+  const dir = Math.sign(asked) || 1;
+  const placebo = Math.sign(placeboMove) !== dir || Math.abs(placeboMove) < Math.abs(asked) / 2;
+  let comparison = false;
+  const eventCountry = event.country ? COUNTRY[event.country] : undefined;
+  if (eventCountry && (!plan.country || plan.country === eventCountry)) {
+    const moves = [];
+    for (const c of COUNTRIES) {
+      const a = await nodeAt(db, role, plan.node!, period.from, period.to, c, trace);
+      const b = await nodeAt(db, role, plan.node!, prev.from, prev.to, c, trace);
+      moves.push({ c, change: a - b, move: rel(a, b) * dir });
+    }
+    const mine = moves.find((m) => m.c === eventCountry);
+    const total = moves.reduce((s, m) => s + m.change, 0);
+    const largest = moves.every((m) => m.c === eventCountry || m.move < (mine?.move ?? 0));
+    const carries = plan.country ? true : !!mine && Math.sign(total) === dir && Math.abs(mine.change) > Math.abs(total) / 2 && Math.sign(mine.change) === dir;
+    comparison = !!mine && mine.move > 0 && largest && carries;
+  }
+  // A one-month volume baseline that contains a feed gap is not usable. A longer window still runs.
+  const baselineGap = VOLUME.has(plan.node!) && prior.length > 0 && monthEnd(prev.from) === prev.to;
+  const dataQuality = askedGaps.length === 0 && placeboGaps.length === 0 && !baselineGap;
+  return { passed: dataQuality && placebo && comparison, dataQuality, placebo, comparison, gaps, asked, placeboMove };
+}
+
+async function holdoutTest(db: AgentDb, role: Role, campaignId: string, from: string, to: string, trace: TraceStep[]) {
+  const q = compileHoldout(role, campaignId, from, to);
+  trace.push({ step: "SQL", detail: q.sql.replace(/\n/g, " ") });
+  const rows = await db.query(q.sql, q.params, role);
+  const side = (treated: boolean) => rows.find((r) => Boolean(r.treated) === treated);
+  const t = side(true);
+  const h = side(false);
+  const n1 = Number(t?.customers ?? 0);
+  const n0 = Number(h?.customers ?? 0);
+  if (n1 < 2 || n0 < 2) return null;
+  const diff = Number(t?.mean ?? 0) - Number(h?.mean ?? 0);
+  const se = Math.sqrt(Number(t?.variance ?? 0) / n1 + Number(h?.variance ?? 0) / n0);
+  const low = diff - 1.96 * se;
+  return { diff, low, treated: Number(t?.mean ?? 0), holdout: Number(h?.mean ?? 0), tested: low > 0 };
+}
+
+async function exposuresExist(db: AgentDb, role: Role, campaignId: string, trace: TraceStep[]) {
+  const sql = `SELECT count(*) AS n FROM ${role}.campaign_exposures WHERE campaign_id = $id`;
+  trace.push({ step: "SQL", detail: sql });
+  return Number((await db.query(sql, { id: campaignId }, role))[0]?.n ?? 0) > 0;
+}
+
+const moved = (label: string) => (/^(last|this|next)\b/.test(label) ? label : `in ${label}`);
+
+export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[]): Promise<Pick<AgentAnswer, "status" | "text" | "label" | "evidence" | "value">> {
+  const node = DEFAULT_STRATEGY.nodes.find((n) => n.id === plan.node);
+  const period = plan.period!;
+  const gaps = await windowGaps(db, role, plan, trace);
+  if (gaps.asked.length) {
+    return {
+      status: "answered",
+      label: "data quality",
+      text: `${node?.label ?? "The metric"} ${moved(period.label)} is a data-quality issue, not a sales trend. The shop feed delivered no rows on ${gaps.asked.join(", ")}.`,
+      evidence: { grade: "Observed", cause: null, checks: { dataQuality: false, placebo: false, comparison: false } },
+    };
+  }
+  const volumeBaselineGap = VOLUME.has(plan.node!) && gaps.prior.length > 0 && monthEnd(gaps.prev.from) === gaps.prev.to;
+  if (volumeBaselineGap) {
+    return {
+      status: "answered",
+      label: "data quality",
+      text: `${node?.label ?? plan.node} ${moved(period.label)} is compared with a period whose shop feed delivered no rows on ${gaps.prior.join(", ")}. That gap can look like a rise, so no cause is named.`,
+      evidence: { grade: "Observed", cause: null, checks: { dataQuality: false, placebo: false, comparison: false } },
+    };
+  }
+  const now = await nodeAt(db, role, plan.node!, period.from, period.to, plan.country, trace);
+  const was = await nodeAt(db, role, plan.node!, gaps.prev.from, gaps.prev.to, plan.country, trace);
+  const move = rel(now, was);
+  if (Math.abs(move) < MOVE_SHARE) {
+    return {
+      status: "answered",
+      label: "normal variation",
+      value: now,
+      text: `${node?.label ?? plan.node} ${moved(period.label)} is normal variation. No cause is named.`,
+      evidence: { grade: "Observed", cause: null, checks: { dataQuality: true, placebo: false, comparison: false } },
+    };
+  }
+  const calendar = await events(db, role, trace);
+  const candidates = calendar.filter((e) => isChange(e, period.from, period.to) && (KIND_NODES[e.kind] ?? []).includes(plan.node!) && (!plan.country || !e.country || COUNTRY[e.country] === plan.country));
+  const ranked: { event: EventRow; result: RefuteResult }[] = [];
+  for (const event of candidates) ranked.push({ event, result: await refuteCause(db, role, plan, event, trace) });
+  const checksPassed = (r: RefuteResult) => Number(r.dataQuality) + Number(r.placebo) + Number(r.comparison);
+  ranked.sort((a, b) => Number(b.result.passed) - Number(a.result.passed) || checksPassed(b.result) - checksPassed(a.result) || Number(!!b.event.country) - Number(!!a.event.country));
+  const winner = ranked.find((r) => r.result.passed && r.event.country);
+  if (!winner) {
+    const near = ranked[0];
+    return {
+      status: "answered",
+      label: "normal variation",
+      value: now,
+      text: near
+        ? `${node?.label ?? plan.node} moved ${moved(period.label)}, and ${near.event.name} lines up in time, but the refutation checks did not pass. No cause is named.`
+        : `${node?.label ?? plan.node} moved ${moved(period.label)}. No calendar event explains it, so no cause is named.`,
+      evidence: { grade: near ? "Associated" : "Observed", cause: null, checks: near ? { dataQuality: near.result.dataQuality, placebo: near.result.placebo, comparison: near.result.comparison } : { dataQuality: true, placebo: false, comparison: false } },
+    };
+  }
+  let grade: Grade = "Supported";
+  let holdout = "";
+  if (await exposuresExist(db, role, winner.event.id, trace)) {
+    const test = await holdoutTest(db, role, winner.event.id, period.from, period.to, trace);
+    if (test?.tested) {
+      grade = "Tested";
+      holdout = ` Treated customers placed ${test.treated.toFixed(2)} repeat orders each, holdout ${test.holdout.toFixed(2)}. The 95% interval on the difference starts at ${test.low.toFixed(2)}.`;
+    }
+  }
+  let share = "";
+  if (!plan.country && winner.event.country) {
+    const c = COUNTRY[winner.event.country];
+    const cNow = await nodeAt(db, role, plan.node!, period.from, period.to, c, trace);
+    const cWas = await nodeAt(db, role, plan.node!, gaps.prev.from, gaps.prev.to, c, trace);
+    const word = now >= was ? "rise" : "fall";
+    share = ` The ${word} is mostly in ${c} (${(cNow - cWas).toFixed(0)} of ${(now - was).toFixed(0)}).`;
+  }
+  return {
+    status: "answered",
+    label: winner.event.name,
+    value: now,
+    text: `${winner.event.name} (${winner.event.id}) is the cause of the ${node?.label ?? plan.node} move ${moved(period.label)}. Evidence: ${grade}.${share}${holdout}`,
+    evidence: { grade, cause: winner.event.id, checks: { dataQuality: winner.result.dataQuality, placebo: winner.result.placebo, comparison: winner.result.comparison } },
+  };
+}
+
+export async function runRefute(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[]): Promise<Pick<AgentAnswer, "status" | "text" | "label" | "evidence">> {
+  const calendar = await events(db, role, trace);
+  const event = calendar.find((e) => e.id === plan.cause);
+  if (!event) return { status: "abstained", text: "That cause is not on the event calendar.", label: undefined, evidence: undefined };
+  if (plan.country && event.country && COUNTRY[event.country] !== plan.country) {
+    return { status: "answered", label: "does not apply", text: `${event.name} (${event.id}) does not apply to ${plan.country}.`, evidence: { grade: "Observed", cause: null, checks: { dataQuality: false, placebo: false, comparison: false } } };
+  }
+  const result = await refuteCause(db, role, plan, event, trace);
+  const label = result.passed ? "passed" : "failed";
+  return {
+    status: "answered",
+    label,
+    text: `Refute ${event.name} (${event.id}): ${label}. Data quality ${result.dataQuality ? "passed" : "failed"}, placebo ${result.placebo ? "passed" : "failed"}, comparison ${result.comparison ? "passed" : "failed"}.`,
+    evidence: { grade: result.passed ? "Supported" : "Associated", cause: event.id, checks: { dataQuality: result.dataQuality, placebo: result.placebo, comparison: result.comparison } },
+  };
+}
