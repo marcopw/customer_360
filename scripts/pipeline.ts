@@ -15,6 +15,7 @@ import { answerDeterministic } from "../src/lib/agent/planner";
 import { DEFAULT_ONTOLOGY } from "../src/lib/ontology/versions";
 import { DEFAULT_STRATEGY } from "../src/lib/strategy/versions";
 import { buildTreeArtifact, leverEvidenceQuestion } from "../src/lib/strategy/tree";
+import { buildWeeklyBrief } from "../src/lib/strategy/brief";
 import { AS_OF } from "../src/lib/data/random";
 
 const out = path.resolve("data/artifacts");
@@ -30,6 +31,7 @@ for (const o of SHIPPED_VERSIONS) evalRuns.push(await runEvals(golden, o, agentD
 
 // Driver tree (issue #20, slice 5). Lever evidence is the why playbook's own answer for the lever's last use.
 const asOf = AS_OF.toISOString().slice(0, 10);
+const brief = buildWeeklyBrief(r.weeklyFacts, DEFAULT_STRATEGY, asOf, r.sourceDailyVolume);
 const tree = buildTreeArtifact(r.weeklyFacts, r.orderFacts, DEFAULT_STRATEGY, r.eventCalendar, asOf);
 for (const view of tree.levers) {
   const lever = DEFAULT_STRATEGY.levers.find((l) => l.id === view.id)!;
@@ -57,6 +59,7 @@ const files = [
   write("samples", r.samples),
   write("golden", golden),
   write("evals", evalRuns),
+  write("weekly-brief", JSON.parse(JSON.stringify(brief, (_k, v) => (typeof v === "number" && !Number.isInteger(v) ? Math.round(v * 1000) / 1000 : v)))),
   write("strategy-tree", JSON.parse(JSON.stringify(tree, (_k, v) => (typeof v === "number" && !Number.isInteger(v) ? Math.round(v * 1000) / 1000 : v)))),
 ];
 

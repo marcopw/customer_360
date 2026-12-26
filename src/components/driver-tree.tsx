@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { AgentAnswer } from "@/lib/agent/types";
 import { eur, num, pct } from "@/lib/money";
 import type { CountrySplit, LeverView, NodeSeries, TreeArtifact, TreeBox, TreeCompare, TreeScope, TreeSnapshot } from "@/lib/strategy/tree";
@@ -12,6 +12,7 @@ const BOX_H = 158;
 const COL_GAP = 32;
 const ROW_GAP = 18;
 const LEVER_W = 190;
+const LEVER_H = 196;
 const SCOPES: { id: TreeScope; label: string }[] = [
   { id: "All", label: "All" },
   { id: "NL", label: "NL" },
@@ -150,14 +151,17 @@ function LeverCard({ lever, scope }: { lever: LeverView; scope: TreeScope }) {
   );
 }
 
-function Trend({ series, events, label }: { series: NodeSeries; events: TreeArtifact["events"]; label: string }) {
+function Trend({ series, events, label, unit }: { series: NodeSeries; events: TreeArtifact["events"]; label: string; unit: TreeBox["unit"] }) {
   const W = 400;
   const H = 200;
   const vals = [...series.values, ...series.lastYear.filter((v): v is number => v != null), ...series.bandLow.filter((v): v is number => v != null), ...series.bandHigh.filter((v): v is number => v != null)];
-  const lo = Math.min(...vals, 0);
-  const hi = Math.max(...vals) || 1;
+  // Counts start at zero; ratios and euros zoom to their own range so a small move stays visible.
+  const zero = unit === "count";
+  const pad = (Math.max(...vals) - Math.min(...vals)) * 0.08;
+  const lo = zero ? Math.min(...vals, 0) : Math.min(...vals) - pad;
+  const hi = Math.max(...vals) + (zero ? 0 : pad) || 1;
   const x = (i: number) => 36 + (i / (series.weeks.length - 1)) * (W - 44);
-  const y = (v: number) => 168 - ((v - lo) / (hi - lo)) * 140;
+  const y = (v: number) => 168 - ((v - lo) / (hi - lo)) * 106;
   const line = (vs: (number | null)[]) => vs.map((v, i) => (v == null ? null : `${x(i).toFixed(1)},${y(v).toFixed(1)}`)).filter(Boolean).join(" ");
   const bandPts = series.bandHigh
     .map((v, i) => (v == null ? null : `${x(i)},${y(v)}`))
@@ -171,7 +175,7 @@ function Trend({ series, events, label }: { series: NodeSeries; events: TreeArti
     <svg width="100%" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${label} by week over the last year, with last year dashed and the normal range shaded`}>
       <polygon points={bandPts} fill="#bfe6e8" opacity={0.7} />
       <line x1={36} y1={168} x2={W - 8} y2={168} stroke="#1d1b4b" strokeWidth={1.5} />
-      <text x={0} y={32} fontSize={10.5} fill="#47447a" fontFamily="var(--font-jbmono)">{num(hi, hi < 10 ? 2 : 0)}</text>
+      <text x={0} y={66} fontSize={10.5} fill="#47447a" fontFamily="var(--font-jbmono)">{num(hi, hi < 10 ? 2 : 0)}</text>
       <text x={0} y={168} fontSize={10.5} fill="#47447a" fontFamily="var(--font-jbmono)">{num(lo, lo < 10 ? 2 : 0)}</text>
       <polyline points={line(series.lastYear)} fill="none" stroke="#6f6b93" strokeWidth={1.8} strokeDasharray="4 4" />
       <polyline points={line(series.values)} fill="none" stroke="#d0157f" strokeWidth={2.6} />
@@ -180,8 +184,8 @@ function Trend({ series, events, label }: { series: NodeSeries; events: TreeArti
         const xi = x(Math.max(0, i === -1 ? series.weeks.length - 1 : i));
         return (
           <g key={e.id}>
-            <line x1={xi} y1={24 + k * 11} x2={xi} y2={168} stroke="#1d1b4b" strokeWidth={1.2} strokeDasharray="2 3" />
-            <text x={Math.min(xi + 3, W - 90)} y={22 + k * 11} fontSize={10} fontWeight={700} fill="#1d1b4b">{e.name.length > 20 ? `${e.name.slice(0, 19)}…` : e.name}</text>
+            <line x1={xi} y1={14 + k * 11} x2={xi} y2={168} stroke="#1d1b4b" strokeWidth={1.2} strokeDasharray="2 3" />
+            <text x={xi > W - 100 ? xi - 3 : xi + 3} y={12 + k * 11} textAnchor={xi > W - 100 ? "end" : "start"} fontSize={10} fontWeight={700} fill="#1d1b4b">{e.name.length > 20 ? `${e.name.slice(0, 19)}…` : e.name}</text>
           </g>
         );
       })}
@@ -256,7 +260,7 @@ function Detail({ artifact, snapshot, box }: { artifact: TreeArtifact; snapshot:
         <div className="flex flex-col gap-2 rounded-[16px] border-2 border-fg bg-panel p-5">
           <span className="text-[15px] font-bold">52-week trend</span>
           <span className="text-[12.5px] text-muted">This year in pink, last year dashed. The shaded band is the normal range from the trailing 8 weeks. Lines mark the country events on the calendar.</span>
-          {series ? <Trend series={series} events={events} label={box.label} /> : <p className="text-[13px] text-muted">No weekly series for a planned box.</p>}
+          {series ? <Trend series={series} events={events} label={box.label} unit={box.unit} /> : <p className="text-[13px] text-muted">No weekly series for a planned box.</p>}
         </div>
         <div className="flex flex-col gap-2 rounded-[16px] border-2 border-fg bg-panel p-5">
           <span className="text-[15px] font-bold">Where it moved</span>
@@ -298,11 +302,15 @@ function Detail({ artifact, snapshot, box }: { artifact: TreeArtifact; snapshot:
   );
 }
 
-export function DriverTree({ artifact }: { artifact: TreeArtifact }) {
-  const [weeks, setWeeks] = useState(8);
+export function DriverTree({ artifact, initial }: { artifact: TreeArtifact; initial?: { scope?: TreeScope; node?: string; weeks?: number } }) {
+  const [weeks, setWeeks] = useState(initial?.weeks ?? 8);
   const [compare, setCompare] = useState<TreeCompare>("last_year");
-  const [scope, setScope] = useState<TreeScope>("All");
-  const [selected, setSelected] = useState<string>(artifact.snapshots[0]?.boxes[0]?.id ?? "");
+  const [scope, setScope] = useState<TreeScope>(initial?.scope ?? "All");
+  const [selected, setSelected] = useState<string>(initial?.node ?? artifact.snapshots[0]?.boxes[0]?.id ?? "");
+  // A link from the weekly brief names a box: open its panel in view.
+  useEffect(() => {
+    if (initial?.node) document.getElementById("box-detail")?.scrollIntoView({ block: "start" });
+  }, [initial?.node]);
   const snapshot = artifact.snapshots.find((s) => s.scope === scope && s.weeks === weeks && s.compare === compare) ?? artifact.snapshots[0];
   const { pos, height, leverX, children } = useMemo(() => layout(snapshot.boxes), [snapshot]);
   const box = snapshot.boxes.find((b) => b.id === selected) ?? snapshot.boxes[0];
@@ -310,6 +318,15 @@ export function DriverTree({ artifact }: { artifact: TreeArtifact }) {
   const leversByNode = new Map<string, LeverView[]>();
   for (const l of artifact.levers) leversByNode.set(l.nodeId, [...(leversByNode.get(l.nodeId) ?? []), l]);
   const width = leverX + LEVER_W;
+  // Lever cards stack in their own column, each as close to its box as the card above allows.
+  const leverSlots: { lever: LeverView; nodeId: string; top: number }[] = [];
+  for (const b of [...snapshot.boxes].sort((a, c) => (pos.get(a.id)?.y ?? 0) - (pos.get(c.id)?.y ?? 0))) {
+    for (const l of leversByNode.get(b.id) ?? []) {
+      const prev = leverSlots.at(-1);
+      leverSlots.push({ lever: l, nodeId: b.id, top: Math.max(pos.get(b.id)?.y ?? 0, prev ? prev.top + LEVER_H + ROW_GAP : 0) });
+    }
+  }
+  const treeHeight = Math.max(height, ...leverSlots.map((s) => s.top + LEVER_H));
   const goal = snapshot.goal;
   const compareLabel = COMPARE_LABEL[compare].toLowerCase();
   const progress = goal.progress == null ? 0 : Math.max(0, Math.min(1.25, goal.progress));
@@ -393,8 +410,8 @@ export function DriverTree({ artifact }: { artifact: TreeArtifact }) {
           </div>
         </div>
         <div className="overflow-x-auto pb-2">
-          <div className="relative" style={{ width, height: height + 8 }}>
-            <svg className="pointer-events-none absolute inset-0" width={width} height={height + 8} aria-hidden>
+          <div className="relative" style={{ width, height: treeHeight + 8 }}>
+            <svg className="pointer-events-none absolute inset-0" width={width} height={treeHeight + 8} aria-hidden>
               {snapshot.boxes
                 .filter((b) => b.parent)
                 .map((b) => {
@@ -407,13 +424,13 @@ export function DriverTree({ artifact }: { artifact: TreeArtifact }) {
                   const mx = x1 + (b.kind === "driver" ? COL_GAP * 0.78 : COL_GAP / 2);
                   return <path key={b.id} d={`M${x1},${y1} H${mx} V${y2} H${x2}`} fill="none" stroke="#1d1b4b" strokeWidth={2.5} strokeDasharray={b.kind === "driver" ? "6 5" : undefined} />;
                 })}
-              {snapshot.boxes.flatMap((b) =>
-                (leversByNode.get(b.id) ?? []).map((l, k) => {
-                  const p = pos.get(b.id)!;
-                  const y = p.y + BOX_H / 2 + k * 10;
-                  return <line key={l.id} x1={p.x + BOX_W} y1={y} x2={leverX} y2={y} stroke="#ff48b0" strokeWidth={3} />;
-                }),
-              )}
+              {leverSlots.map(({ lever, nodeId, top }, k) => {
+                const p = pos.get(nodeId)!;
+                const y1 = p.y + BOX_H / 2;
+                const y2 = top + 28;
+                const mx = leverX - 14 - (k % 3) * 6;
+                return <path key={lever.id} d={`M${p.x + BOX_W},${y1} H${mx} V${y2} H${leverX}`} fill="none" stroke="#ff48b0" strokeWidth={3} />;
+              })}
             </svg>
             {snapshot.boxes
               .filter((b) => (children.get(b.id) ?? []).some((c) => c.kind === "part"))
@@ -438,16 +455,11 @@ export function DriverTree({ artifact }: { artifact: TreeArtifact }) {
                 </div>
               );
             })}
-            {snapshot.boxes.flatMap((b) =>
-              (leversByNode.get(b.id) ?? []).map((l, k) => {
-                const p = pos.get(b.id)!;
-                return (
-                  <div key={l.id} className="absolute" style={{ left: leverX, top: p.y + k * (BOX_H / 2), width: LEVER_W, minHeight: BOX_H }}>
-                    <LeverCard lever={l} scope={scope} />
-                  </div>
-                );
-              }),
-            )}
+            {leverSlots.map(({ lever, top }) => (
+              <div key={lever.id} className="absolute" style={{ left: leverX, top, width: LEVER_W, height: LEVER_H }}>
+                <LeverCard lever={lever} scope={scope} />
+              </div>
+            ))}
           </div>
         </div>
         <p className="border-t border-line pt-3 text-[13px] text-muted">
@@ -455,7 +467,11 @@ export function DriverTree({ artifact }: { artifact: TreeArtifact }) {
         </p>
       </section>
 
-      {box && <Detail artifact={artifact} snapshot={snapshot} box={box} />}
+      {box && (
+        <div id="box-detail" className="scroll-mt-6">
+          <Detail artifact={artifact} snapshot={snapshot} box={box} />
+        </div>
+      )}
     </div>
   );
 }
