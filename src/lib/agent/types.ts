@@ -1,7 +1,7 @@
 import type { Condition, ElementRef, Role } from "../ontology/types";
 
 export interface Plan {
-  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose" | "diagnose" | "refute" | "headroom";
+  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose" | "diagnose" | "refute" | "headroom" | "simulate";
   metric?: string;
   segments: string[];
   filters: Condition[];
@@ -31,6 +31,9 @@ export interface Plan {
   cause?: string;
   /** Headroom: the second country of a named pair, compared both ways. */
   benchmarkCountry?: string;
+  /** Simulate: strategy lever id and its size, in the lever's unit (percent, or contacts per customer per month). */
+  lever?: string;
+  size?: number;
 }
 
 /** The grouping properties of a plan, as a list (empty when it has none). */

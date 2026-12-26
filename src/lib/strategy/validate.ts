@@ -65,6 +65,14 @@ export function validateStrategy(model: StrategyModel, dataset: DatasetConfig = 
     for (const role of [...lever.scope.roles.propose, ...lever.scope.roles.approve]) {
       if (!ROLES.includes(role)) issues.push(`lever ${lever.id} names unknown role ${role}`);
     }
+    if (lever.sizing) {
+      if (!(lever.sizing.testedSize > 0)) issues.push(`lever ${lever.id} needs a positive tested size`);
+      for (const country of lever.scope.countries) {
+        const c = lever.scope.constraintsByCountry[country];
+        if (c && lever.sizing.unit === "pct" && c.priceChangeCapPct <= 0) issues.push(`lever ${lever.id} is sized in percent but ${country} allows no price change`);
+        if (c && lever.sizing.unit === "contacts_per_month" && c.maxContactsPerMonth <= 0) issues.push(`lever ${lever.id} is sized in contacts but ${country} allows none`);
+      }
+    }
     if (lever.scope.roles.propose.length === 0 || lever.scope.roles.approve.length === 0) issues.push(`lever ${lever.id} needs propose and approve roles`);
   }
   return issues;
