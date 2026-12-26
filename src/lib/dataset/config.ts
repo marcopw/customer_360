@@ -11,6 +11,8 @@ export interface DatasetCountry {
   name: string;
   /** How a sentence names it, when that differs from the name, e.g. "the Netherlands". */
   inSentence?: string;
+  /** Other words a question may use for it, e.g. "dutch". */
+  words?: string[];
 }
 
 export interface EventKind {
@@ -36,9 +38,9 @@ export const KESTREL_DATASET: DatasetConfig = {
   currency: "EUR",
   weekStart: "monday",
   countries: [
-    { code: "NL", name: "Netherlands", inSentence: "the Netherlands" },
-    { code: "BE", name: "Belgium" },
-    { code: "DE", name: "Germany" },
+    { code: "NL", name: "Netherlands", inSentence: "the Netherlands", words: ["dutch"] },
+    { code: "BE", name: "Belgium", words: ["belgian"] },
+    { code: "DE", name: "Germany", words: ["german"] },
   ],
   eventKinds: [
     { kind: "campaign", label: "Campaign", nodes: ["repeat_orders", "placed_orders", "net_revenue", "ordering_customers"] },
@@ -47,12 +49,28 @@ export const KESTREL_DATASET: DatasetConfig = {
   ],
 };
 
-/** The active dataset. One place to switch when another company's data is imported. */
+let active: DatasetConfig = KESTREL_DATASET;
+
+/** The dataset the app was built from. Kestrel unless an import (scripts/import.ts) switched it for its own run. */
+export const activeDataset = (): DatasetConfig => active;
+
+/** Runs fn with another dataset active, then restores the previous one. Used by the importer. */
+export async function withDataset<T>(d: DatasetConfig, fn: () => Promise<T> | T): Promise<T> {
+  const prev = active;
+  active = d;
+  try {
+    return await fn();
+  } finally {
+    active = prev;
+  }
+}
+
+/** The default dataset (Kestrel). Prefer activeDataset() in code that may run on imported data. */
 export const DATASET: DatasetConfig = KESTREL_DATASET;
 
-export const countryCodes = (d: DatasetConfig = DATASET) => d.countries.map((c) => c.code);
-export const countryName = (code: string, d: DatasetConfig = DATASET) => d.countries.find((c) => c.code === code)?.name ?? code;
+export const countryCodes = (d: DatasetConfig = active) => d.countries.map((c) => c.code);
+export const countryName = (code: string, d: DatasetConfig = active) => d.countries.find((c) => c.code === code)?.name ?? code;
 /** The country as a sentence names it ("the Netherlands"). */
 export const countrySentence = (c: DatasetCountry) => c.inSentence ?? c.name;
-export const countryCode = (name: string, d: DatasetConfig = DATASET) => d.countries.find((c) => c.name === name)?.code ?? null;
-export const kindNodes = (kind: string, d: DatasetConfig = DATASET) => d.eventKinds.find((k) => k.kind === kind)?.nodes ?? [];
+export const countryCode = (name: string, d: DatasetConfig = active) => d.countries.find((c) => c.name === name)?.code ?? null;
+export const kindNodes = (kind: string, d: DatasetConfig = active) => d.eventKinds.find((k) => k.kind === kind)?.nodes ?? [];

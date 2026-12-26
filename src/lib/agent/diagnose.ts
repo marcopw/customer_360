@@ -7,14 +7,14 @@ import { previousPeriod } from "./calendar";
 import { compileHoldout, compileCalendar, compileFeedGaps, compilePeriodNode } from "./refute-sql";
 import type { AgentAnswer, AgentDb, Plan, TraceStep } from "./types";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
-import { DATASET, kindNodes } from "../dataset/config";
+import { activeDataset, kindNodes } from "../dataset/config";
 import { isAdditive } from "../strategy/measure";
 
 export type Grade = "Observed" | "Associated" | "Supported" | "Tested";
 
 /** Country codes, names, and which nodes each event kind can move come from the dataset config. */
-const COUNTRY: Record<string, string> = Object.fromEntries(DATASET.countries.map((c) => [c.code, c.name]));
-const COUNTRIES = DATASET.countries.map((c) => c.name);
+const countryOf = (code: string) => activeDataset().countries.find((c) => c.code === code)?.name;
+const countries = () => activeDataset().countries.map((c) => c.name);
 /** Volume nodes (counts and sums) can lose rows to a feed gap; ratios mostly cannot. */
 const isVolume = (nodeId: string) => isAdditive(nodeId, DEFAULT_STRATEGY);
 /** A period move smaller than this is normal variation. */
@@ -105,10 +105,10 @@ export async function refuteCause(db: AgentDb, role: Role, plan: Plan, event: Ev
   const dir = Math.sign(asked) || 1;
   const placebo = Math.sign(placeboMove) !== dir || Math.abs(placeboMove) < Math.abs(asked) / 2;
   let comparison = false;
-  const eventCountry = event.country ? COUNTRY[event.country] : undefined;
+  const eventCountry = event.country ? countryOf(event.country) : undefined;
   if (eventCountry && (!plan.country || plan.country === eventCountry)) {
     const moves = [];
-    for (const c of COUNTRIES) {
+    for (const c of countries()) {
       const a = await nodeAt(db, role, plan.node!, period.from, period.to, c, trace);
       const b = await nodeAt(db, role, plan.node!, prev.from, prev.to, c, trace);
       moves.push({ c, change: a - b, move: rel(a, b) * dir });
@@ -183,7 +183,7 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
     };
   }
   const calendar = await events(db, role, trace);
-  const candidates = calendar.filter((e) => isChange(e, period.from, period.to) && kindNodes(e.kind).includes(plan.node!) && (!plan.country || !e.country || COUNTRY[e.country] === plan.country));
+  const candidates = calendar.filter((e) => isChange(e, period.from, period.to) && kindNodes(e.kind).includes(plan.node!) && (!plan.country || !e.country || countryOf(e.country) === plan.country));
   const ranked: { event: EventRow; result: RefuteResult }[] = [];
   for (const event of candidates) ranked.push({ event, result: await refuteCause(db, role, plan, event, trace) });
   const checksPassed = (r: RefuteResult) => Number(r.dataQuality) + Number(r.placebo) + Number(r.comparison);
@@ -212,7 +212,7 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
   }
   let share = "";
   if (!plan.country && winner.event.country) {
-    const c = COUNTRY[winner.event.country];
+    const c = countryOf(winner.event.country);
     const cNow = await nodeAt(db, role, plan.node!, period.from, period.to, c, trace);
     const cWas = await nodeAt(db, role, plan.node!, gaps.prev.from, gaps.prev.to, c, trace);
     const word = now >= was ? "rise" : "fall";
@@ -231,7 +231,7 @@ export async function runRefute(db: AgentDb, role: Role, plan: Plan, trace: Trac
   const calendar = await events(db, role, trace);
   const event = calendar.find((e) => e.id === plan.cause);
   if (!event) return { status: "abstained", text: "That cause is not on the event calendar.", label: undefined, evidence: undefined };
-  if (plan.country && event.country && COUNTRY[event.country] !== plan.country) {
+  if (plan.country && event.country && countryOf(event.country) !== plan.country) {
     return { status: "answered", label: "does not apply", text: `${event.name} (${event.id}) does not apply to ${plan.country}.`, evidence: { grade: "Observed", cause: null, checks: { dataQuality: false, placebo: false, comparison: false } } };
   }
   const result = await refuteCause(db, role, plan, event, trace);

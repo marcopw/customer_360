@@ -64,6 +64,7 @@ export const SCREENS: Screen[] = [
   { href: "/ontology", label: "Ontology studio", group: "ai", answers: ["Q6"], business: "Agree what words like 'active customer' mean, and version it.", technical: "Three ontology maturity levels (raw schema, glossary, governed), custom versions in localStorage." },
   { href: "/graph", label: "Knowledge graph", group: "ai", answers: ["Q6"], business: "See a customer and their relations the way the ontology describes them.", technical: "Graph built from ontology classes and relations, d3-force." },
   { href: "/strategy", label: "Driver tree", group: "ai", answers: ["Q5", "Q6"], business: "Where the revenue change comes from, which levers can move it, and why a number moved.", technical: "Strategy model over weekly facts: decompose shares, normal-range flags, lever scope and the why playbook." },
+  { href: "/import", label: "Your own data", group: "ai", answers: ["Q6", "Q7"], business: "Run the driver tree, brief and why playbook on another company's order export, with checks first.", technical: "Data contract, CSV import with column mapping (npm run import), consistency checks, dataset config." },
   { href: "/ask", label: "Ask the agent", group: "ai", answers: ["Q6"], business: "Ask in plain language; get an answer with its working shown.", technical: "/api/ask: planner, validator, policy check, executor on DuckDB rows." },
   { href: "/evals", label: "Evals", group: "ai", answers: ["Q6"], business: "Proof that the agent answers correctly, measured on 43 questions.", technical: "Golden set computed independently, CI gate at 90%." },
   { href: "/governance", label: "Governance", group: "trust", answers: ["Q4", "Q7"], business: "Who may see and do what, and how personal data is protected.", technical: "Role matrix from ontology policies, PII catalogue, data and model cards." },
@@ -142,6 +143,7 @@ const SCREEN_DEPENDS: Record<string, string[]> = {
   "/graph": ["svc_ontology", "svc_profiles"],
   "/ask": ["svc_agent"],
   "/strategy": ["wh_marts", "svc_agent"],
+  "/import": ["wh_marts", "svc_agent"],
   "/evals": ["svc_evals"],
   "/governance": ["svc_policies", "wh_roles"],
 };

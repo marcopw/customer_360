@@ -14,7 +14,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "evals": "tsx scripts/eval-gate.ts"
+    "evals": "tsx scripts/eval-gate.ts",
+    "import": "tsx scripts/import.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

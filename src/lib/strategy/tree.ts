@@ -13,7 +13,7 @@
  *   mean ± 2 standard errors of the 26 weeks before the period.
  */
 import type { OrderFact } from "../profile/order-facts";
-import { countryCodes, countryName, DATASET, type DatasetConfig, type DatasetCountry } from "../dataset/config";
+import { activeDataset, countryCodes, countryName, DATASET, type DatasetConfig, type DatasetCountry } from "../dataset/config";
 import type { MeasureFact } from "./measures";
 import { isAdditive, nodeValue, periodCounts, sumFacts } from "./measure";
 import type { Lever, LeverConstraint, StrategyCountry, StrategyModel, TreeNode } from "./types";
@@ -140,6 +140,8 @@ export interface TreeArtifact {
   levers: LeverView[];
   /** Countries of the dataset the tree was built from: the screen's country buttons. */
   countries: DatasetCountry[];
+  /** The dataset the tree was built from. The live why check runs only on the app's own dataset. */
+  dataset: { id: string; label: string };
 }
 
 const addDays = (d: string, n: number) => {
@@ -174,11 +176,11 @@ function factsOfWeek(facts: MeasureFact[], week: string): MeasureFact[] {
   return index.get(week) ?? [];
 }
 
-function weekValue(facts: MeasureFact[], nodeId: string, week: string, scope: TreeScope, model: StrategyModel, ds: DatasetConfig = DATASET) {
+function weekValue(facts: MeasureFact[], nodeId: string, week: string, scope: TreeScope, model: StrategyModel, ds: DatasetConfig = activeDataset()) {
   return nodeValue(nodeId, sumFacts(factsOfWeek(facts, week), scopeFilter(scope, ds)), model);
 }
 
-function periodValue(facts: MeasureFact[], orders: OrderFact[], nodeId: string, from: string, to: string, scope: TreeScope, model: StrategyModel, ds: DatasetConfig = DATASET) {
+function periodValue(facts: MeasureFact[], orders: OrderFact[], nodeId: string, from: string, to: string, scope: TreeScope, model: StrategyModel, ds: DatasetConfig = activeDataset()) {
   const country = scope === "All" ? undefined : countryName(scope, ds);
   return nodeValue(nodeId, periodCounts(facts, orders, from, to, country, undefined, model), model);
 }
@@ -235,7 +237,7 @@ export function whyQuestion(node: TreeNode, scope: TreeScope, from: string, to: 
 }
 
 export function buildSnapshot(facts: MeasureFact[], orders: OrderFact[], model: StrategyModel, opts: { scope: TreeScope; weeks: number; compare: TreeCompare; asOf: string; dataset?: DatasetConfig }, lastYearBoxes?: TreeBox[]): TreeSnapshot {
-  const ds = opts.dataset ?? DATASET;
+  const ds = opts.dataset ?? activeDataset();
   const all = completeWeeks(facts, opts.asOf);
   const periodWeeks = all.slice(-opts.weeks);
   const from = periodWeeks[0];
@@ -336,7 +338,7 @@ export function buildSnapshot(facts: MeasureFact[], orders: OrderFact[], model: 
   };
 }
 
-export function buildSeries(facts: MeasureFact[], model: StrategyModel, nodeId: string, scope: TreeScope, asOf: string, ds: DatasetConfig = DATASET): NodeSeries {
+export function buildSeries(facts: MeasureFact[], model: StrategyModel, nodeId: string, scope: TreeScope, asOf: string, ds: DatasetConfig = activeDataset()): NodeSeries {
   const all = completeWeeks(facts, asOf);
   const weeks = all.slice(-SERIES_WEEKS);
   const known = new Set(all);
@@ -360,7 +362,7 @@ export function buildSeries(facts: MeasureFact[], model: StrategyModel, nodeId: 
 }
 
 /** Country split of one box, read from the per-country snapshots. */
-export function buildSplit(snapshots: TreeSnapshot[], model: StrategyModel, nodeId: string, weeks: number, compare: TreeCompare, ds: DatasetConfig = DATASET): CountrySplit {
+export function buildSplit(snapshots: TreeSnapshot[], model: StrategyModel, nodeId: string, weeks: number, compare: TreeCompare, ds: DatasetConfig = activeDataset()): CountrySplit {
   const node = model.nodes.find((n) => n.id === nodeId)!;
   // Counts add up across countries; ratios and averages do not, so they get no share.
   const additive = isAdditive(node.id, model);
@@ -373,7 +375,7 @@ export function buildSplit(snapshots: TreeSnapshot[], model: StrategyModel, node
   return { nodeId, weeks, compare, rows };
 }
 
-export function leverViews(model: StrategyModel, events: TreeEvent[], asOf: string, ds: DatasetConfig = DATASET): LeverView[] {
+export function leverViews(model: StrategyModel, events: TreeEvent[], asOf: string, ds: DatasetConfig = activeDataset()): LeverView[] {
   return model.levers.map((l) => ({
     id: l.id,
     label: l.label,
@@ -392,7 +394,7 @@ export function leverViews(model: StrategyModel, events: TreeEvent[], asOf: stri
   }));
 }
 
-export function buildTreeArtifact(facts: MeasureFact[], orders: OrderFact[], model: StrategyModel, calendar: { event_id: string; name: string; kind: string; country: string | null; start_date: string; end_date: string }[], asOf: string, dataset: DatasetConfig = DATASET): TreeArtifact {
+export function buildTreeArtifact(facts: MeasureFact[], orders: OrderFact[], model: StrategyModel, calendar: { event_id: string; name: string; kind: string; country: string | null; start_date: string; end_date: string }[], asOf: string, dataset: DatasetConfig = activeDataset()): TreeArtifact {
   const events: TreeEvent[] = calendar.map((e) => ({ id: e.event_id, name: e.name, kind: e.kind, country: (e.country as StrategyCountry | null) ?? null, start: e.start_date.slice(0, 10), end: e.end_date.slice(0, 10) }));
   const snapshots: TreeSnapshot[] = [];
   const scopes: TreeScope[] = ["All", ...countryCodes(dataset)];
@@ -419,6 +421,7 @@ export function buildTreeArtifact(facts: MeasureFact[], orders: OrderFact[], mod
     events,
     levers: leverViews(model, events, asOf, dataset),
     countries: dataset.countries,
+    dataset: { id: dataset.id, label: dataset.label },
   };
 }
 

@@ -1,5 +1,5 @@
 import "server-only";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { DataRow } from "../agent/types";
 import type { EvalRun } from "../evals/runner";
@@ -9,6 +9,7 @@ import type { Profile, ProfileLite } from "../profile/types";
 import type { MonitorResult } from "../quality/monitor";
 import type { WeeklyBrief } from "@/lib/strategy/brief";
 import type { TreeArtifact } from "../strategy/tree";
+import type { ImportReport } from "../dataset/run-import";
 
 const cache = new Map<string, unknown>();
 
@@ -47,3 +48,14 @@ export function getProfileMap(): Map<string, Profile> {
   getProfile("");
   return profileIndex!;
 }
+
+/** Imported datasets (issue #30, slice 2.0b), written by the pipeline or `npm run import` to data/artifacts/imports/<id>/. */
+const importsDir = () => path.join(process.cwd(), "data", "artifacts", "imports");
+export const listImports = (): string[] => (existsSync(importsDir()) ? readdirSync(importsDir()).filter((d) => existsSync(path.join(importsDir(), d, "report.json"))).sort() : []);
+const importFile = <T,>(id: string, name: string): T | null => {
+  if (!/^[a-z0-9_-]+$/i.test(id)) return null;
+  const file = path.join(importsDir(), id, `${name}.json`);
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as T) : null;
+};
+export const getImportReport = (id: string) => importFile<ImportReport>(id, "report");
+export const getImportTree = (id: string) => importFile<TreeArtifact>(id, "strategy-tree");
