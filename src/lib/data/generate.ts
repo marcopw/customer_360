@@ -667,7 +667,7 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
     })),
     recordToPerson,
     plantedDefects: defects,
-    causal: { stories: [], holdout: [], withheldOrders: [] },
+    causal: { stories: [], holdout: [], withheldOrders: [], withheldRepeats: [] },
   };
 
   const tables: SourceTables = {
