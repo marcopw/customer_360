@@ -313,6 +313,7 @@ function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer
     <div className={`rounded-2xl rounded-tl-md border px-4 py-3 ${a.status === "refused" ? "border-warn/40 bg-warn/5" : a.status === "abstained" ? "border-line-2 bg-panel-2/50" : "border-line bg-panel-2/40"}`}>
       <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
         {a.status === "answered" && <Badge tone="good">✓ Answered</Badge>}
+        {a.evidence && <Badge tone="neutral">{a.evidence.grade}</Badge>}
         {a.status === "abstained" && <Badge>? Abstained</Badge>}
         {a.status === "refused" && (
           <Badge tone="warn">

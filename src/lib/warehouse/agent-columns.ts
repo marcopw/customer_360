@@ -28,6 +28,15 @@ export const WEEKLY_FACT_COLUMNS: Record<string, string> = {
   ordersPerCustomer: "DOUBLE",
 };
 
+/** Event calendar, daily feed volume and campaign exposures. No personal data. */
+export const EVENT_CALENDAR_COLUMNS: Record<string, string> = {
+  event_id: "VARCHAR", name: "VARCHAR", kind: "VARCHAR", country: "VARCHAR", start_date: "DATE", end_date: "DATE", detail: "VARCHAR",
+};
+export const SOURCE_DAILY_VOLUME_COLUMNS: Record<string, string> = { sourceTable: "VARCHAR", loadDate: "DATE", rows: "BIGINT" };
+export const CAMPAIGN_EXPOSURE_COLUMNS: Record<string, string> = {
+  campaignId: "VARCHAR", profileId: "VARCHAR", country: "VARCHAR", holdout: "BOOLEAN", treated: "BOOLEAN",
+};
+
 /** Column types of marts.order_facts. */
 export const ORDER_FACT_COLUMNS: Record<keyof OrderFact, string> = {
   orderId: "VARCHAR", profileId: "VARCHAR", orderDate: "DATE", orderMonth: "VARCHAR", channel: "VARCHAR", storeId: "VARCHAR", storeName: "VARCHAR", category: "VARCHAR", items: "BIGINT",

@@ -10,7 +10,14 @@ import { DuckDBInstance, type DuckDBConnection } from "@duckdb/node-api";
 import type { Role } from "../ontology/types";
 import type { OrderFact } from "../profile/order-facts";
 import { toSnake } from "./layers";
-import { ORDER_FACT_COLUMNS, PROFILE_COLUMNS, WEEKLY_FACT_COLUMNS } from "./agent-columns";
+import { CAMPAIGN_EXPOSURE_COLUMNS, EVENT_CALENDAR_COLUMNS, ORDER_FACT_COLUMNS, PROFILE_COLUMNS, SOURCE_DAILY_VOLUME_COLUMNS, WEEKLY_FACT_COLUMNS } from "./agent-columns";
+
+/** Marts refute reads, besides weekly facts and order facts. */
+export interface AgentMarts {
+  calendar?: object[];
+  volume?: object[];
+  exposures?: object[];
+}
 
 export { ORDER_FACT_COLUMNS, PROFILE_COLUMNS };
 
@@ -43,7 +50,7 @@ async function load(con: DuckDBConnection, dir: string, table: string, columns: 
 }
 
 /** Creates marts.profile_summary, marts.order_facts and the agent's role views. */
-export async function createAgentLayer(con: DuckDBConnection, lite: object[], orderFacts: OrderFact[], weeklyFacts: object[] = []) {
+export async function createAgentLayer(con: DuckDBConnection, lite: object[], orderFacts: OrderFact[], weeklyFacts: object[] = [], marts: AgentMarts = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "kestrel-agent-"));
   try {
     for (const s of ["marts", ...AGENT_ROLES]) await con.run(`CREATE SCHEMA IF NOT EXISTS ${s}`);
@@ -61,16 +68,26 @@ export async function createAgentLayer(con: DuckDBConnection, lite: object[], or
     await load(con, dir, "marts.weekly_facts", WEEKLY_FACT_COLUMNS, weeklyFacts);
     await con.run(`COMMENT ON TABLE marts.weekly_facts IS 'One row per Monday-start week, country and segment. Detect and decompose read this table.'`);
     for (const role of AGENT_ROLES) await con.run(`CREATE VIEW ${role}.weekly_facts AS SELECT * FROM marts.weekly_facts`);
+    if (marts.calendar) {
+      await load(con, dir, "marts.event_calendar", EVENT_CALENDAR_COLUMNS, marts.calendar);
+      await load(con, dir, "marts.source_daily_volume", SOURCE_DAILY_VOLUME_COLUMNS, marts.volume ?? []);
+      await load(con, dir, "marts.campaign_exposures", CAMPAIGN_EXPOSURE_COLUMNS, marts.exposures ?? []);
+      for (const role of AGENT_ROLES) {
+        await con.run(`CREATE VIEW ${role}.event_calendar AS SELECT * FROM marts.event_calendar`);
+        await con.run(`CREATE VIEW ${role}.source_daily_volume AS SELECT * FROM marts.source_daily_volume`);
+        await con.run(`CREATE VIEW ${role}.campaign_exposures AS SELECT * FROM marts.campaign_exposures`);
+      }
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 /** An in-memory database with only the agent layer, for evals and tests. */
-export async function openAgentDb(lite: object[], orderFacts: OrderFact[], weeklyFacts: object[] = []): Promise<{ con: DuckDBConnection; close: () => void }> {
+export async function openAgentDb(lite: object[], orderFacts: OrderFact[], weeklyFacts: object[] = [], marts: AgentMarts = {}): Promise<{ con: DuckDBConnection; close: () => void }> {
   const db = await DuckDBInstance.create(":memory:", { threads: "2" });
   const con = await db.connect();
-  await createAgentLayer(con, lite, orderFacts, weeklyFacts);
+  await createAgentLayer(con, lite, orderFacts, weeklyFacts, marts);
   return {
     con,
     close: () => {

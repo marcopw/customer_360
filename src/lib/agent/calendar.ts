@@ -48,6 +48,22 @@ export function periodWindows(asOf: Date = AS_OF): Record<string, Period> {
     "year to date": { from: iso(utc(y, 0, 1)), to: today, label: "year to date" },
   };
   for (const n of ROLLING_DAYS) out[`last ${n} days`] = { from: addDays(today, -(n - 1)), to: today, label: `last ${n} days` };
+  // A named month uses the as-of year once that month has started, otherwise the year before.
+  const names = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+  const windows = names.map((name, month) => {
+    const year = month <= m ? y : y - 1;
+    if (year === y && month === m && today !== iso(utc(y, month + 1, 0))) return { from: iso(utc(year, month, 1)), to: today, label: name };
+    return monthWindow(year, month, name);
+  });
+  for (const w of windows) out[w.label] = w;
+  for (let i = 0; i < windows.length; i++) {
+    for (let j = i + 1; j < windows.length; j++) {
+      if (windows[j].from < windows[i].from) continue;
+      const span = { from: windows[i].from, to: windows[j].to };
+      out[`${names[i]} and ${names[j]}`] = { ...span, label: `${names[i]} and ${names[j]}` };
+      out[`${names[i]} to ${names[j]}`] = { ...span, label: `${names[i]} to ${names[j]}` };
+    }
+  }
   return out;
 }
 
@@ -65,7 +81,10 @@ const ALIASES: Record<string, string> = {
 
 /** Resolves a period phrase ("last month", "past 90 days") to its window, or null if it is not defined. */
 export function resolvePeriod(phrase: string, asOf: Date = AS_OF): Period | null {
-  const p = phrase.toLowerCase().replace(/\s+/g, " ").trim().replace(/^(?:the|in the|during the|over the|in|during|over)\s+/, "").replace(/^past (\d+) days$/, "last $1 days");
+  const raw = phrase.toLowerCase().replace(/\s+/g, " ").trim();
+  const p = raw.replace(/^(?:the|in the|during the|over the|in|during|over)\s+/, "").replace(/^past (\d+) days$/, "last $1 days");
+  // bare "may" is a modal verb; it is a month only after "in", "during" or "over"
+  if (p === "may" && !/^(?:in|during|over) may$/.test(raw) && !/^(?:in the|during the|over the) may$/.test(raw)) return null;
   const key = ALIASES[p] ?? p;
   return periodWindows(asOf)[key] ?? null;
 }

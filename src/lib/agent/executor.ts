@@ -161,6 +161,19 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     return { ...base, status: "abstained", text, citations: [...cites.values()], confidence };
   };
 
+  if (plan.intent === "diagnose" || plan.intent === "refute") {
+    const node = DEFAULT_STRATEGY.nodes.find((n) => n.id === plan.node);
+    if (!node || !plan.period) return abstain("That strategy node or period is not defined.");
+    const db = await dbFor(ctx);
+    applied.add("node");
+    applied.add("period");
+    if (plan.country) applied.add("country");
+    if (plan.cause) applied.add("cause");
+    const { runDiagnose, runRefute } = await import("./diagnose");
+    const result = plan.intent === "diagnose" ? await runDiagnose(db, ctx.role, plan, trace) : await runRefute(db, ctx.role, plan, trace);
+    return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.8 : 0.2 };
+  }
+
   if (plan.intent === "detect" || plan.intent === "decompose") {
     const node = DEFAULT_STRATEGY.nodes.find((n) => n.id === plan.node);
     if (!node || !plan.period) return abstain("That strategy node or period is not defined.");

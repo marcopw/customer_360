@@ -1,7 +1,7 @@
 import type { Condition, ElementRef, Role } from "../ontology/types";
 
 export interface Plan {
-  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose";
+  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose" | "diagnose" | "refute";
   metric?: string;
   segments: string[];
   filters: Condition[];
@@ -27,6 +27,8 @@ export interface Plan {
   country?: string;
   /** Decompose into tree children, or into mix versus rate by segment. */
   decomposeBy?: "children" | "segment";
+  /** Event-calendar id a refute plan tests. */
+  cause?: string;
 }
 
 /** The grouping properties of a plan, as a list (empty when it has none). */
@@ -97,6 +99,8 @@ export interface AgentAnswer {
   latencyMs?: number;
   /** The chart chosen from the executed plan (see chart-spec.ts). Absent means no chart; the trace says why. */
   chart?: ChartSpec;
+  /** Evidence grade on a why or refute answer. Absent on descriptive answers. */
+  evidence?: { grade: "Observed" | "Associated" | "Supported" | "Tested"; cause: string | null; checks: { dataQuality: boolean; placebo: boolean; comparison: boolean } };
 }
 
 /** Chart kinds the Ask page can draw. Each serves one kind of analysis; see docs/adr/0011. */
