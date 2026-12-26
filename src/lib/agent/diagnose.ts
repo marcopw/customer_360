@@ -7,17 +7,16 @@ import { previousPeriod } from "./calendar";
 import { compileHoldout, compileCalendar, compileFeedGaps, compilePeriodNode } from "./refute-sql";
 import type { AgentAnswer, AgentDb, Plan, TraceStep } from "./types";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
+import { DATASET, kindNodes } from "../dataset/config";
+import { isAdditive } from "../strategy/measure";
 
 export type Grade = "Observed" | "Associated" | "Supported" | "Tested";
 
-const COUNTRY: Record<string, string> = { NL: "Netherlands", BE: "Belgium", DE: "Germany" };
-const COUNTRIES = ["Netherlands", "Belgium", "Germany"];
-const VOLUME = new Set(["placed_orders", "net_revenue", "repeat_orders", "ordering_customers", "reactivated_customers"]);
-const KIND_NODES: Record<string, string[]> = {
-  campaign: ["repeat_orders", "placed_orders", "net_revenue", "ordering_customers"],
-  programme_pause: ["reactivated_customers"],
-  price_change: ["average_order_value", "revenue_per_order", "orders_per_customer", "placed_orders", "net_revenue"],
-};
+/** Country codes, names, and which nodes each event kind can move come from the dataset config. */
+const COUNTRY: Record<string, string> = Object.fromEntries(DATASET.countries.map((c) => [c.code, c.name]));
+const COUNTRIES = DATASET.countries.map((c) => c.name);
+/** Volume nodes (counts and sums) can lose rows to a feed gap; ratios mostly cannot. */
+const isVolume = (nodeId: string) => isAdditive(nodeId, DEFAULT_STRATEGY);
 /** A period move smaller than this is normal variation. */
 export const MOVE_SHARE = 0.1;
 
@@ -121,7 +120,7 @@ export async function refuteCause(db: AgentDb, role: Role, plan: Plan, event: Ev
     comparison = !!mine && mine.move > 0 && largest && carries;
   }
   // A one-month volume baseline that contains a feed gap is not usable. A longer window still runs.
-  const baselineGap = VOLUME.has(plan.node!) && prior.length > 0 && monthEnd(prev.from) === prev.to;
+  const baselineGap = isVolume(plan.node!) && prior.length > 0 && monthEnd(prev.from) === prev.to;
   const dataQuality = askedGaps.length === 0 && placeboGaps.length === 0 && !baselineGap;
   return { passed: dataQuality && placebo && comparison, dataQuality, placebo, comparison, gaps, asked, placeboMove };
 }
@@ -162,7 +161,7 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
       evidence: { grade: "Observed", cause: null, checks: { dataQuality: false, placebo: false, comparison: false } },
     };
   }
-  const volumeBaselineGap = VOLUME.has(plan.node!) && gaps.prior.length > 0 && monthEnd(gaps.prev.from) === gaps.prev.to;
+  const volumeBaselineGap = isVolume(plan.node!) && gaps.prior.length > 0 && monthEnd(gaps.prev.from) === gaps.prev.to;
   if (volumeBaselineGap) {
     return {
       status: "answered",
@@ -184,7 +183,7 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
     };
   }
   const calendar = await events(db, role, trace);
-  const candidates = calendar.filter((e) => isChange(e, period.from, period.to) && (KIND_NODES[e.kind] ?? []).includes(plan.node!) && (!plan.country || !e.country || COUNTRY[e.country] === plan.country));
+  const candidates = calendar.filter((e) => isChange(e, period.from, period.to) && kindNodes(e.kind).includes(plan.node!) && (!plan.country || !e.country || COUNTRY[e.country] === plan.country));
   const ranked: { event: EventRow; result: RefuteResult }[] = [];
   for (const event of candidates) ranked.push({ event, result: await refuteCause(db, role, plan, event, trace) });
   const checksPassed = (r: RefuteResult) => Number(r.dataQuality) + Number(r.placebo) + Number(r.comparison);

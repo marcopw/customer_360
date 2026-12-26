@@ -7,6 +7,8 @@ import type { ChartKind } from "../agent/types";
 import type { OrderFact } from "../profile/order-facts";
 import type { ProfileLite } from "../profile/types";
 import type { WeeklyFact } from "../profile/weekly-facts";
+import { buildMeasureFacts } from "../strategy/measures";
+import { DEFAULT_STRATEGY } from "../strategy/versions";
 import { decomposeChildren, decomposeMixRate, detectNode } from "../strategy/measure";
 
 export type Category = "Metrics" | "Segments and synonyms" | "Filters and breakdowns" | "Relationships" | "Ranking" | "Customer lookup" | "Governance" | "Knowing what it doesn't know";
@@ -90,7 +92,9 @@ const count = (ps: ProfileLite[], f: (p: ProfileLite) => boolean) => ps.filter(f
 const sum = <T,>(ps: T[], f: (p: T) => number) => ps.reduce((s, p) => s + f(p), 0);
 const r4 = (x: number) => Math.round(x * 10000) / 10000;
 
-export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = [], weekly: WeeklyFact[] = []): GoldenQuestion[] {
+export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = [], weeklyFacts: WeeklyFact[] = []): GoldenQuestion[] {
+  // Strategy answers are scored on the model's measures, the same rows the tree and brief read.
+  const weekly = weeklyFacts.length ? buildMeasureFacts(orders, DEFAULT_STRATEGY.measures) : [];
   const active = (p: ProfileLite) => p.orders > 0 && p.recencyDays !== null && p.recencyDays <= 365;
   const bySeg = (s: string) => (p: ProfileLite) => p.segment === s;
   const groupSum = (key: (p: ProfileLite) => string | null, val: (p: ProfileLite) => number) => {

@@ -2,6 +2,7 @@
  * Shipped strategy model. One governed default for phase 1; later versions and browser
  * edits use the same StrategyModel shape.
  */
+import { DEFAULT_MEASURES } from "./measures";
 import type { Goal, Lever, LeverConstraint, StrategyModel, TreeNode } from "./types";
 
 const RANGE = { method: "trailing_weeks" as const, weeks: 8 };
@@ -156,6 +157,7 @@ export const S1: StrategyModel = {
   createdAt: "2026-12-21",
   parent: null,
   goal,
+  measures: DEFAULT_MEASURES,
   nodes,
   levers,
 };

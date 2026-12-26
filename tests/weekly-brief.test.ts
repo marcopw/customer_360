@@ -9,7 +9,7 @@ import { DEFAULT_STRATEGY } from "@/lib/strategy/versions";
 
 const r = runPipeline();
 const asOf = AS_OF.toISOString().slice(0, 10);
-const brief = buildWeeklyBrief(r.weeklyFacts, DEFAULT_STRATEGY, asOf, r.sourceDailyVolume);
+const brief = buildWeeklyBrief(r.measureFacts, DEFAULT_STRATEGY, asOf, r.sourceDailyVolume);
 
 describe("weekly brief", () => {
   it("covers the last complete week and every computable box in every scope", () => {
@@ -27,7 +27,7 @@ describe("weekly brief", () => {
 
   it("only lists boxes that detect puts outside their range, one item per box", () => {
     for (const i of brief.items) {
-      const d = detectNode(r.weeklyFacts, i.nodeId!, brief.week, brief.weekEnd, i.scope === "All" ? undefined : COUNTRY_NAME[i.scope])!;
+      const d = detectNode(r.measureFacts, i.nodeId!, brief.week, brief.weekEnd, i.scope === "All" ? undefined : COUNTRY_NAME[i.scope])!;
       expect(d.outside).toBe(true);
       expect(i.value).toBeCloseTo(d.value, 6);
     }
@@ -41,7 +41,7 @@ describe("weekly brief", () => {
   });
 
   it("puts a feed gap first in the outage week", () => {
-    const b = buildWeeklyBrief(r.weeklyFacts, DEFAULT_STRATEGY, "2026-06-15", r.sourceDailyVolume);
+    const b = buildWeeklyBrief(r.measureFacts, DEFAULT_STRATEGY, "2026-06-15", r.sourceDailyVolume);
     expect(b.week).toBe("2026-06-08");
     expect(b.items[0].kind).toBe("data_quality");
     expect(b.items[0].gapDays).toEqual(["2026-06-08", "2026-06-09", "2026-06-10"].filter((d) => d >= OUTAGE_FROM && d <= OUTAGE_TO));
@@ -50,7 +50,7 @@ describe("weekly brief", () => {
 
   it("is empty when nothing is outside its range", () => {
     const model = { ...DEFAULT_STRATEGY, nodes: DEFAULT_STRATEGY.nodes.filter((n) => n.id === "net_revenue"), levers: [] };
-    const quiet = buildWeeklyBrief(r.weeklyFacts, model, asOf, []);
+    const quiet = buildWeeklyBrief(r.measureFacts, model, asOf, []);
     expect(quiet.checks).toBe(4);
     expect(quiet.items).toEqual([]);
   });

@@ -137,7 +137,7 @@ describe("executing order plans in DuckDB", () => {
 
 describe("minimum group size on order breakdowns", () => {
   it("hides a store whose orders come from fewer than 5 customers, for analysts only", async () => {
-    const base = { orderDate: "2026-10-03", orderMonth: "2026-10", channel: "store" as const, storeId: "ST01", category: "tents", items: 1, totalEur: 100, discountEur: 0, status: "fulfilled" as const, netEur: 100, isFulfilled: 1, isReturned: 0, isPlaced: 1, country: "Netherlands", region: "Utrecht", city: "Utrecht", segment: "Loyal", loyaltyTier: null, emailConsent: true };
+    const base = { orderDate: "2026-10-03", orderMonth: "2026-10", channel: "store" as const, storeId: "ST01", category: "tents", items: 1, totalEur: 100, discountEur: 0, status: "fulfilled" as const, netEur: 100, isFulfilled: 1, isReturned: 0, isPlaced: 1, isRepeat: 0, isReactivation: 0, country: "Netherlands", region: "Utrecht", city: "Utrecht", segment: "Loyal", loyaltyTier: null, emailConsent: true };
     const facts: OrderFact[] = [
       ...Array.from({ length: 6 }, (_, i) => ({ ...base, orderId: `O${i}`, profileId: `K-0000${i}`, storeName: "Kestrel Utrecht" })),
       ...Array.from({ length: 6 }, (_, i) => ({ ...base, orderId: `P${i}`, profileId: "K-00009", storeName: "Kestrel Gent" })),

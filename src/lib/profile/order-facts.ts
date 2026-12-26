@@ -33,6 +33,10 @@ export interface OrderFact {
   isReturned: number;
   /** 1 unless cancelled: the orders placed. */
   isPlaced: number;
+  /** 1 when a placed order follows an earlier placed order of the same customer. */
+  isRepeat: number;
+  /** 1 when a placed order comes 180 days or more after the customer's previous placed order. */
+  isReactivation: number;
   country: string | null;
   region: string | null;
   city: string | null;
@@ -73,6 +77,8 @@ export function buildOrderFacts(orders: ShopOrder[], profiles: Profile[], lite: 
       isFulfilled: o.status === "fulfilled" ? 1 : 0,
       isReturned: o.status === "returned" ? 1 : 0,
       isPlaced: o.status === "cancelled" ? 0 : 1,
+      isRepeat: 0,
+      isReactivation: 0,
       country: c.country,
       region: c.region,
       city: c.city,
@@ -81,5 +87,22 @@ export function buildOrderFacts(orders: ShopOrder[], profiles: Profile[], lite: 
       emailConsent: c.emailConsent,
     });
   }
+  markHistory(out);
   return out.sort((a, b) => a.orderId.localeCompare(b.orderId));
+}
+
+const DAY_MS = 86_400_000;
+/** Same gap as REACTIVATION_GAP_DAYS in weekly-facts. */
+const REACTIVATION_DAYS = 180;
+
+/** Sets isRepeat and isReactivation from each customer's placed-order history (date, then order id). */
+export function markHistory(facts: OrderFact[]): void {
+  const placed = facts.filter((o) => o.isPlaced === 1).sort((a, b) => a.orderDate.localeCompare(b.orderDate) || a.orderId.localeCompare(b.orderId));
+  const last = new Map<string, string>();
+  for (const o of placed) {
+    const prev = last.get(o.profileId);
+    o.isRepeat = prev ? 1 : 0;
+    o.isReactivation = prev && (Date.parse(`${o.orderDate}T00:00:00Z`) - Date.parse(`${prev}T00:00:00Z`)) / DAY_MS >= REACTIVATION_DAYS ? 1 : 0;
+    last.set(o.profileId, o.orderDate);
+  }
 }

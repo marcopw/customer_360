@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { DriverTree } from "@/components/driver-tree";
 import { Badge, PageHeader } from "@/components/ui";
 import { getStrategyTree } from "@/lib/server/artifacts";
-import { TREE_PERIODS, TREE_SCOPES, type TreeScope } from "@/lib/strategy/tree";
+import { TREE_PERIODS, type TreeScope } from "@/lib/strategy/tree";
 
 export const metadata: Metadata = { title: "Driver tree" };
 
@@ -11,7 +11,7 @@ export default async function StrategyPage({ searchParams }: { searchParams: Pro
   const tree = getStrategyTree();
   const q = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
-  const scope = TREE_SCOPES.find((s) => s === one(q.scope)) as TreeScope | undefined;
+  const scope = ["All", ...tree.countries.map((c) => c.code)].find((s) => s === one(q.scope)) as TreeScope | undefined;
   const weeks = TREE_PERIODS.find((w) => String(w) === one(q.weeks));
   const node = tree.snapshots[0]?.boxes.some((b) => b.id === one(q.node)) ? one(q.node) : undefined;
   return (

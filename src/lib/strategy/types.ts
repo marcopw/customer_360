@@ -3,10 +3,13 @@
  * levers may move it. Defaults live in code; the types are plain data so phase 2 can keep
  * edits in browser storage, the same way ontology versions are kept today.
  */
+import { countryCodes } from "../dataset/config";
 import type { Role } from "../ontology/types";
+import type { MeasureDef } from "./measures";
 
-export const STRATEGY_COUNTRIES = ["NL", "BE", "DE"] as const;
-export type StrategyCountry = (typeof STRATEGY_COUNTRIES)[number];
+/** Country codes of the active dataset (src/lib/dataset/config.ts). */
+export const STRATEGY_COUNTRIES: readonly string[] = countryCodes();
+export type StrategyCountry = string;
 
 export type TreeOp = "product" | "sum" | "ratio";
 
@@ -16,7 +19,7 @@ export interface TreeNode {
   description: string;
   unit: "eur" | "count" | "ratio";
   grain: "week_country_segment";
-  /** Column on marts.weekly_facts, or null when the node is computed from its children. */
+  /** Id of a measure in the model's measure list, or null when the node is computed from its children. */
   binding: string | null;
   formula: { op: TreeOp; children: string[] } | null;
   /** Ratio nodes are derived after counts are aggregated. Children are [numerator, denominator]. */
@@ -77,6 +80,8 @@ export interface StrategyModel {
   createdAt: string;
   parent: string | null;
   goal: Goal;
+  /** What each binding means on the order grain. Evaluated in TypeScript and compiled to SQL. */
+  measures: MeasureDef[];
   nodes: TreeNode[];
   levers: Lever[];
 }
