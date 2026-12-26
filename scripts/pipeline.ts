@@ -11,6 +11,11 @@ import { SHIPPED_VERSIONS } from "../src/lib/ontology/versions";
 import { buildWarehouse } from "../src/lib/warehouse/build";
 import { openAgentDb } from "../src/lib/warehouse/agent-layer";
 import { agentDbFor } from "../src/lib/warehouse/agent-db";
+import { answerDeterministic } from "../src/lib/agent/planner";
+import { DEFAULT_ONTOLOGY } from "../src/lib/ontology/versions";
+import { DEFAULT_STRATEGY } from "../src/lib/strategy/versions";
+import { buildTreeArtifact, leverEvidenceQuestion } from "../src/lib/strategy/tree";
+import { AS_OF } from "../src/lib/data/random";
 
 const out = path.resolve("data/artifacts");
 mkdirSync(out, { recursive: true });
@@ -22,6 +27,17 @@ const agent = await openAgentDb(r.lite, r.orderFacts, r.weeklyFacts, { calendar:
 const agentDb = agentDbFor(agent.con);
 const evalRuns: Awaited<ReturnType<typeof runEvals>>[] = [];
 for (const o of SHIPPED_VERSIONS) evalRuns.push(await runEvals(golden, o, agentDb, "analyst"));
+
+// Driver tree (issue #20, slice 5). Lever evidence is the why playbook's own answer for the lever's last use.
+const asOf = AS_OF.toISOString().slice(0, 10);
+const tree = buildTreeArtifact(r.weeklyFacts, r.orderFacts, DEFAULT_STRATEGY, r.eventCalendar, asOf);
+for (const view of tree.levers) {
+  const lever = DEFAULT_STRATEGY.levers.find((l) => l.id === view.id)!;
+  const question = leverEvidenceQuestion(DEFAULT_STRATEGY, lever, tree.events, asOf);
+  if (!question) continue;
+  const a = await answerDeterministic(question, DEFAULT_ONTOLOGY, agentDb, "analyst");
+  if (a.status === "answered" && a.evidence) view.evidence = { grade: a.evidence.grade, question, text: a.text };
+}
 agent.close();
 
 const write = (name: string, data: unknown) => {
@@ -41,6 +57,7 @@ const files = [
   write("samples", r.samples),
   write("golden", golden),
   write("evals", evalRuns),
+  write("strategy-tree", JSON.parse(JSON.stringify(tree, (_k, v) => (typeof v === "number" && !Number.isInteger(v) ? Math.round(v * 1000) / 1000 : v)))),
 ];
 
 const t1 = Date.now();

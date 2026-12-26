@@ -42,6 +42,8 @@ export interface Lever {
   sideEffects: { nodeId: string; direction: "up" | "down" }[];
   costModel: string;
   owner: string;
+  /** Event-calendar ids of past uses of this lever: they set its status per country and its last evidence. */
+  eventIds?: string[];
   scope: {
     countries: StrategyCountry[];
     constraintsByCountry: Partial<Record<StrategyCountry, LeverConstraint>>;

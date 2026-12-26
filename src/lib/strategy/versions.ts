@@ -108,6 +108,7 @@ const levers: Lever[] = [
     sideEffects: [],
     costModel: "Cost per send, consent required",
     owner: "CRM Marketing",
+    eventIds: ["EVT-BE-WINBACK", "EVT-BE-WINBACK-PAUSE"],
     scope: {
       countries: ["NL", "BE", "DE"],
       constraintsByCountry: { NL: email(2), BE: email(2), DE: email(1) },
@@ -122,6 +123,7 @@ const levers: Lever[] = [
     sideEffects: [],
     costModel: "Cost per send, consent required",
     owner: "CRM Marketing",
+    eventIds: ["CMP-NL-SPRING-26"],
     scope: {
       countries: ["NL", "BE", "DE"],
       constraintsByCountry: { NL: email(2), BE: email(2), DE: email(1) },
@@ -136,6 +138,7 @@ const levers: Lever[] = [
     sideEffects: [{ nodeId: "orders_per_customer", direction: "down" }],
     costModel: "Margin effect of the price change",
     owner: "Commercial lead",
+    eventIds: ["EVT-DE-PRICE"],
     scope: {
       countries: ["NL", "BE", "DE"],
       constraintsByCountry: { NL: price(10), BE: price(10), DE: price(5) },
