@@ -9,7 +9,7 @@
 import type { ElementRef, Ontology, Role } from "../ontology/types";
 import { execute } from "./executor";
 import { type AgentAnswer, type AgentSource, groupKeys, type Plan, sourceCtx, type TraceStep } from "./types";
-import { findPeriod, periodWindows, type Period } from "./calendar";
+import { findPeriod, periodWindows, resolvePeriod, type Period } from "./calendar";
 import { eventCalendarRows } from "../data/causal";
 import { activeDataset } from "../dataset/config";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
@@ -138,8 +138,61 @@ const countryWords = (): [string, string][] =>
 const hasWord = (q: string, w: string) => new RegExp(`(?<![\\p{L}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "u").test(q);
 const STRATEGY_WORDS = new Set(["outside", "normal", "range", "detect", "decompose", "mix", "rate", "versus", "vs", "or", "change", "changed", "why", "did", "rise", "rose", "fall", "fell", "refute", "cause"]);
 
+const HEADROOM = /\b(growth opportunit(y|ies)|headroom|room to grow)\b/;
+const HEADROOM_WORDS = new Set(["compare", "growth", "opportunity", "opportunities", "headroom", "room", "grow", "terms", "biggest", "largest", "where", "is", "are", "what", "versus", "vs", "against", "with", "between"]);
+
+/** Headroom: "Compare Germany and the Netherlands in terms of growth opportunities in january to june". */
+function planHeadroom(question: string): PlannerResult | null {
+  const q = question.toLowerCase();
+  if (!HEADROOM.test(q)) return null;
+  const trace: TraceStep[] = [{ step: "Strategy operator", detail: "headroom" }];
+  const words = countryWords()
+    .map(([w, name]) => ({ w, name, at: q.search(new RegExp(`(?<![\\p{L}])${w}(?![\\p{L}])`, "u")) }))
+    .filter((x) => x.at >= 0)
+    .sort((a, b) => a.at - b.at);
+  const countries = [...new Set(words.map((x) => x.name))];
+  if (countries.length === 0) return { plan: null, links: [], unknown: [], trace, reason: "Headroom needs a country, such as Germany, or two to compare." };
+  if (countries.length > 2) return { plan: null, links: [], unknown: [], trace, reason: "Headroom compares at most two countries at a time." };
+  const tokens = tokenize(question);
+  const named = findPeriod(tokens);
+  if (named && "unknown" in named) return { plan: null, links: [], unknown: [], trace, reason: "This strategy question needs an agreed period, such as last month." };
+  // No period named: size the last 90 days, and say so in the trace and the answer.
+  const found = named ?? { start: 0, end: 0, period: resolvePeriod("last 90 days")! };
+  if (!named) trace.push({ step: "Period", detail: "No period named: the last 90 days" });
+  const nodeWord = nodeWords().find(([w]) => q.includes(w));
+  const covered = tokens.map(() => false);
+  const mark = (phrase: string) => {
+    const ws = phrase.split(" ");
+    for (let i = 0; i <= tokens.length - ws.length; i++) if (ws.every((w, k) => tokens[i + k] === w)) for (let k = 0; k < ws.length; k++) covered[i + k] = true;
+  };
+  for (const x of words) mark(x.w);
+  if (nodeWord) mark(nodeWord[0]);
+  for (let i = found.start; i < found.end; i++) covered[i] = true;
+  const unknown = tokens.filter((t, i) => !covered[i] && !STRUCTURAL.has(t) && !STRATEGY_WORDS.has(t) && !HEADROOM_WORDS.has(t));
+  if (unknown.length) {
+    trace.push({ step: "Check coverage", detail: `Unrecognised: ${unknown.join(", ")}` });
+    return { plan: null, links: [], unknown, trace, reason: `I can't apply ${unknown.map((u) => `"${u}"`).join(", ")} to this headroom question, so I won't widen it.` };
+  }
+  trace.push({ step: "Check coverage", detail: "Every strategy word is represented in the plan" });
+  const plan: Plan = {
+    intent: "headroom",
+    segments: [],
+    filters: [],
+    fields: [],
+    purpose: "analysis",
+    country: countries[0],
+    ...(countries[1] ? { benchmarkCountry: countries[1] } : {}),
+    ...(nodeWord ? { node: nodeWord[1] } : {}),
+    period: { from: found.period.from, to: found.period.to, label: found.period.label },
+  };
+  trace.push({ step: "Plan", detail: `headroom ${countries.join(" and ")} ${found.period.label}${plan.node ? ` on ${plan.node}` : ""}` });
+  return { plan, links: [], unknown: [], trace };
+}
+
 /** Detect, decompose, why and refute run only when the question names a strategy node. Other questions fall through. */
 function planStrategy(question: string): PlannerResult | null {
+  const headroom = planHeadroom(question);
+  if (headroom) return headroom;
   const q = question.toLowerCase();
   const detect = /\b(outside|normal range|detect)\b/.test(q);
   const decompose = /\b(decompose|mix or rate|mix versus rate)\b/.test(q);

@@ -5,17 +5,15 @@
       "id": "best-country",
       "kind": "internal_best",
       "label": "Best country in the same period",
-      "nodes": ["orders_per_customer", "revenue_per_order", "average_order_value"],
-      "source": { "name": "Computed from Kestrel's own orders for the period asked", "date": "live" }
-    },
-    {
-      "id": "plan-2026-orders-per-customer",
-      "kind": "target",
-      "label": "2026 commercial plan: orders per customer per half year",
-      "nodeId": "orders_per_customer",
-      "value": 1.9,
-      "countries": ["NL", "BE", "DE"],
-      "source": { "name": "Kestrel 2026 commercial plan (fictional company)", "date": "2026-01-15" }
+      "nodes": [
+        "orders_per_customer",
+        "revenue_per_order",
+        "average_order_value"
+      ],
+      "source": {
+        "name": "Computed from Kestrel's own orders for the period asked",
+        "date": "live"
+      }
     },
     {
       "id": "plan-2026-average-order-value",
@@ -23,8 +21,15 @@
       "label": "2026 commercial plan: average order value",
       "nodeId": "average_order_value",
       "value": 215,
-      "countries": ["NL", "BE", "DE"],
-      "source": { "name": "Kestrel 2026 commercial plan (fictional company)", "date": "2026-01-15" }
+      "countries": [
+        "NL",
+        "BE",
+        "DE"
+      ],
+      "source": {
+        "name": "Kestrel 2026 commercial plan (fictional company)",
+        "date": "2026-01-15"
+      }
     }
   ]
 }

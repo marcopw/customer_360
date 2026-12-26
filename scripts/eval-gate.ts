@@ -12,6 +12,7 @@ import { DEFAULT_STRATEGY } from "../src/lib/strategy/versions";
 import { decomposeChildren, decomposeMixRate, identityGaps } from "../src/lib/strategy/measure";
 import { validateBenchmarks, type BenchmarkFile } from "../src/lib/strategy/benchmarks";
 import { headroomAnswerKey } from "../src/lib/strategy/headroom-key";
+import { answerDeterministic } from "../src/lib/agent/planner";
 import { countryCodes } from "../src/lib/dataset/config";
 import KESTREL_BENCHMARKS from "../benchmarks/kestrel.json";
 import { runPipeline } from "../src/lib/pipeline";
@@ -91,5 +92,16 @@ const whyFailed = whyRun.cases.filter((c) => !c.passed);
 console.log(`${whyFailed.length || why.length !== 8 ? "✗" : "✓"} why and refute  ${whyRun.passed}/${why.length}`);
 for (const c of whyFailed) console.log(`    ${c.id} ${c.failure ?? c.got}`);
 if (whyFailed.length || why.length !== 8) failed = true;
+
+// Headroom against the planted answer key: the right driver first, and a euro figure in the same range as what the gap cost.
+const headroomAgent = await openAgentDb(lite, orderFacts, weeklyFacts, { calendar: pipeline.eventCalendar, volume: pipeline.sourceDailyVolume, exposures: pipeline.campaignExposures });
+const h = await answerDeterministic(key.question, DEFAULT_ONTOLOGY, agentDbFor(headroomAgent.con), "analyst");
+headroomAgent.close();
+const topLabel = DEFAULT_STRATEGY.nodes.find((n) => n.id === key.topNode)!.label;
+const euro = h.value ?? 0;
+const inBand = euro >= 0.5 * key.withheldRevenue && euro <= 1.5 * key.withheldRevenue;
+const headroomOk = h.status === "answered" && h.label === topLabel && inBand;
+console.log(`${headroomOk ? "✓" : "✗"} headroom vs answer key  ${h.label ?? h.status} first (expected ${topLabel}); € ${euro.toFixed(0)} against € ${key.withheldRevenue.toFixed(0)} planted (band 50% to 150%)`);
+if (!headroomOk) failed = true;
 
 process.exit(failed ? 1 : 0);

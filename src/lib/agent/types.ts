@@ -1,7 +1,7 @@
 import type { Condition, ElementRef, Role } from "../ontology/types";
 
 export interface Plan {
-  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose" | "diagnose" | "refute";
+  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose" | "diagnose" | "refute" | "headroom";
   metric?: string;
   segments: string[];
   filters: Condition[];
@@ -29,6 +29,8 @@ export interface Plan {
   decomposeBy?: "children" | "segment";
   /** Event-calendar id a refute plan tests. */
   cause?: string;
+  /** Headroom: the second country of a named pair, compared both ways. */
+  benchmarkCountry?: string;
 }
 
 /** The grouping properties of a plan, as a list (empty when it has none). */

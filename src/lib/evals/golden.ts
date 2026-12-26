@@ -8,6 +8,10 @@ import type { OrderFact } from "../profile/order-facts";
 import type { ProfileLite } from "../profile/types";
 import type { WeeklyFact } from "../profile/weekly-facts";
 import { buildMeasureFacts } from "../strategy/measures";
+import { expectedHeadroomTop } from "../strategy/headroom-expect";
+import type { BenchmarkFile } from "../strategy/benchmarks";
+import { KESTREL_DATASET } from "../dataset/config";
+import KESTREL_BENCHMARKS from "../../../benchmarks/kestrel.json";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
 import { decomposeChildren, decomposeMixRate, detectNode } from "../strategy/measure";
 
@@ -44,6 +48,8 @@ export interface PlanExpect {
   country?: string;
   /** event-calendar id on a refute plan */
   cause?: string;
+  /** second country on a headroom plan, full name */
+  benchmarkCountry?: string;
   /** Named groups, joined with commas. */
   only?: string;
 }
@@ -275,6 +281,15 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = [], week
           a("W11", "Metrics", "Refute the NL spring email campaign for Dutch repeat orders in April and May", { type: "label", value: "passed" }, "Refute runs the placebo, comparison and data-quality checks.", { intent: "refute", period: "april and may", node: "repeat_orders", country: "Netherlands", cause: "CMP-NL-SPRING-26" }, "Supported"),
           a("W12", "Metrics", "Why did placed orders rise in July?", { type: "label", value: "data quality" }, "July is compared with June, whose feed gap can look like a July rise. The Belgian win-back is not named.", { intent: "diagnose", period: "july", node: "placed_orders" }, "Observed"),
           a("W13", "Metrics", "Why did repeat orders rise in April and May?", { type: "label", value: "normal variation" }, "An unscoped question measures every country. The Netherlands carries most of the rise, but the all-country placebo move is not under half the asked move, so the Dutch campaign is not named.", { intent: "diagnose", period: "april and may", node: "repeat_orders" }, "Associated"),
+          ...(() => {
+            const file = KESTREL_BENCHMARKS as BenchmarkFile;
+            const top = (o: Parameters<typeof expectedHeadroomTop>[5]) => expectedHeadroomTop(weekly, orders, DEFAULT_STRATEGY, file, KESTREL_DATASET.countries, o);
+            return [
+              a("H1", "Metrics", "Compare Germany and the Netherlands in terms of growth opportunities in january to june", { type: "label", value: top({ country: "Germany", peer: "Netherlands", from: "2026-01-01", to: "2026-06-30" }) }, "Headroom both ways between the two countries. The planted German repeat gap makes German orders per customer the biggest opportunity.", { intent: "headroom", period: "january to june", country: "Germany", benchmarkCountry: "Netherlands" }),
+              a("H2", "Metrics", "What is the growth opportunity for Belgium in january to june?", { type: "label", value: top({ country: "Belgium", from: "2026-01-01", to: "2026-06-30" }) }, "One country against the best other country and the plan targets.", { intent: "headroom", period: "january to june", country: "Belgium" }),
+              a("H3", "Metrics", "What is the headroom for German average order value last month?", { type: "label", value: top({ country: "Germany", from: "2026-10-01", to: "2026-10-31", node: "average_order_value" }) }, "A driver asked on its own. After the price change German order value leads, so there is no headroom to size.", { intent: "headroom", period: "last month", country: "Germany", node: "average_order_value" }),
+            ];
+          })(),
         ]
       : []),
   ];

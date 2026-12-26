@@ -174,6 +174,18 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.8 : 0.2 };
   }
 
+  if (plan.intent === "headroom") {
+    if (!plan.country || !plan.period) return abstain("Headroom needs a country and a period.");
+    const db = await dbFor(ctx);
+    applied.add("country");
+    applied.add("period");
+    if (plan.benchmarkCountry) applied.add("benchmarkCountry");
+    if (plan.node) applied.add("node");
+    const { runHeadroom } = await import("./headroom");
+    const result = await runHeadroom(db, ctx.role, plan, trace);
+    return { ...base, ...result, citations: [...cites.values()], confidence: 0.7 };
+  }
+
   if (plan.intent === "detect" || plan.intent === "decompose") {
     const node = DEFAULT_STRATEGY.nodes.find((n) => n.id === plan.node);
     if (!node || !plan.period) return abstain("That strategy node or period is not defined.");
