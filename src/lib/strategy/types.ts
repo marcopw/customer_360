@@ -36,6 +36,14 @@ export interface LeverConstraint {
   priceChangeCapPct: number;
 }
 
+/** How a lever is sized, and the size of the past use its evidence comes from. */
+export interface LeverSizing {
+  /** "pct": a price change in percent, capped by priceChangeCapPct. "contacts_per_month": contacts per customer per month, capped by maxContactsPerMonth. */
+  unit: "pct" | "contacts_per_month";
+  /** Size of the past use in the event calendar (the company knows what it did, for example a 15% price change). Effects scale linearly from it. */
+  testedSize: number;
+}
+
 export interface Lever {
   id: string;
   label: string;
@@ -47,6 +55,8 @@ export interface Lever {
   owner: string;
   /** Event-calendar ids of past uses of this lever: they set its status per country and its last evidence. */
   eventIds?: string[];
+  /** Needed to simulate the lever. Without it the lever can be shown but not simulated. */
+  sizing?: LeverSizing;
   scope: {
     countries: StrategyCountry[];
     constraintsByCountry: Partial<Record<StrategyCountry, LeverConstraint>>;

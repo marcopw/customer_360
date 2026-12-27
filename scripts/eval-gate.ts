@@ -13,6 +13,8 @@ import { decomposeChildren, decomposeMixRate, identityGaps } from "../src/lib/st
 import { validateBenchmarks, type BenchmarkFile } from "../src/lib/strategy/benchmarks";
 import { headroomAnswerKey } from "../src/lib/strategy/headroom-key";
 import { answerDeterministic } from "../src/lib/agent/planner";
+import { simulateLever } from "../src/lib/agent/simulate";
+import { DE_PRICE_FACTOR } from "../src/lib/data/causal";
 import { countryCodes } from "../src/lib/dataset/config";
 import KESTREL_BENCHMARKS from "../benchmarks/kestrel.json";
 import { runPipeline } from "../src/lib/pipeline";
@@ -103,5 +105,23 @@ const inBand = euro >= 0.5 * key.withheldRevenue && euro <= 1.5 * key.withheldRe
 const headroomOk = h.status === "answered" && h.label === topLabel && inBand;
 console.log(`${headroomOk ? "✓" : "✗"} headroom vs answer key  ${h.label ?? h.status} first (expected ${topLabel}); € ${euro.toFixed(0)} against € ${key.withheldRevenue.toFixed(0)} planted (band 50% to 150%)`);
 if (!headroomOk) failed = true;
+
+// Simulate against the planted German price rise: per percent of price, order value moves about one percent and frequency falls.
+// A 5% rise must have a range for average order value that holds +5%, and a range for orders per customer below zero.
+// Beyond the German limit, or proposed by a role that may not, it must be refused.
+const simAgent = await openAgentDb(lite, orderFacts, weeklyFacts, { calendar: pipeline.eventCalendar, volume: pipeline.sourceDailyVolume, exposures: pipeline.campaignExposures });
+const simDb = agentDbFor(simAgent.con);
+const planted = (DE_PRICE_FACTOR - 1) * 100;
+const priceLever = DEFAULT_STRATEGY.levers.find((l) => l.id === "price_change")!;
+const sim = await simulateLever(simDb, "steward", { intent: "simulate", segments: [], filters: [], fields: [], purpose: "analysis", lever: "price_change", size: 5, country: "Germany", period: { from: "2026-09-01", to: "2026-11-30", label: "last 90 days" } }, []);
+const overCap = await answerDeterministic("What if we raise prices in Germany by 15%?", DEFAULT_ONTOLOGY, simDb, "steward");
+const wrongRole = await answerDeterministic("What if we raise prices in Germany by 5%?", DEFAULT_ONTOLOGY, simDb, "marketer");
+simAgent.close();
+const node = (id: string) => ("nodes" in sim ? sim.nodes.find((n) => n.leverNode === id) : undefined);
+const aov = node("average_order_value");
+const opc = node("orders_per_customer");
+const simOk = priceLever.sizing?.testedSize === Math.round(planted) && !!aov && aov.low <= 0.05 && aov.high >= 0.05 && !!opc && opc.high < 0 && overCap.status === "refused" && wrongRole.status === "refused";
+console.log(`${simOk ? "✓" : "✗"} simulate vs answer key  5% German price rise: order value ${aov ? `${(aov.low * 100).toFixed(1)}% to ${(aov.high * 100).toFixed(1)}%` : "missing"} (planted +5.0%), orders per customer ${opc ? `${(opc.low * 100).toFixed(1)}% to ${(opc.high * 100).toFixed(1)}%` : "missing"} (planted below 0); 15% ${overCap.status}, marketer ${wrongRole.status}`);
+if (!simOk) failed = true;
 
 process.exit(failed ? 1 : 0);

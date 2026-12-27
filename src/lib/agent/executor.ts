@@ -174,6 +174,17 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.8 : 0.2 };
   }
 
+  if (plan.intent === "simulate") {
+    if (!plan.lever || plan.size === undefined || !plan.country || !plan.period) return abstain("Simulate needs a lever, a size, a country and a period.");
+    const db = await dbFor(ctx);
+    for (const s of ["lever", "size", "country", "period"] as const) applied.add(s);
+    const { runSimulate } = await import("./simulate");
+    const result = await runSimulate(db, ctx.role, plan, trace);
+    // A lever beyond its limits or outside the role's rights is a governance refusal, like a masking policy.
+    if (result.status === "refused") policies.push("lever-scope");
+    return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 };
+  }
+
   if (plan.intent === "headroom") {
     if (!plan.country || !plan.period) return abstain("Headroom needs a country and a period.");
     const db = await dbFor(ctx);

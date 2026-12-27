@@ -189,8 +189,60 @@ function planHeadroom(question: string): PlannerResult | null {
   return { plan, links: [], unknown: [], trace };
 }
 
+const SIMULATE = /\b(simulate|what if|what happens if|what would happen if)\b/;
+const SIMULATE_WORDS = new Set(["simulate", "if", "happen", "happens", "would", "raise", "raised", "increase", "increased", "lift", "lower", "lowered", "cut", "reduce", "reduced", "decrease", "run", "ran", "use", "used", "send", "sent", "%", "percent", "contacts", "contact", "emails", "email", "mails", "month", "times", "time", "a", "had", "over", "prices", "price"]);
+const SIZE_UP = /\b(raise|raised|increase|increased|lift|up)\b/;
+const SIZE_DOWN = /\b(lower|lowered|cut|reduce|reduced|decrease|down)\b/;
+
+/** Words that name a lever: its full label, and each word of its label that no other lever uses (stems compared). */
+function leverWords(model = DEFAULT_STRATEGY): [string, string][] {
+  const words = (l: string) => l.toLowerCase().split(/[\s-]+/).filter((w) => w.length > 3);
+  const out: [string, string][] = model.levers.map((l) => [l.label.toLowerCase(), l.id]);
+  for (const l of model.levers) for (const w of words(l.label)) if (model.levers.filter((x) => words(x.label).map(stem).includes(stem(w))).length === 1) out.push([w, l.id]);
+  return out.sort((a, b) => b[0].length - a[0].length);
+}
+
+function planSimulate(question: string): PlannerResult | null {
+  const q = question.toLowerCase();
+  if (!SIMULATE.test(q)) return null;
+  const trace: TraceStep[] = [{ step: "Strategy operator", detail: "simulate" }];
+  const tokens = tokenize(question.replace(/(\d)\s*%/g, "$1 %"));
+  const hits = leverWords().filter(([w]) => w.split(" ").every((x) => tokens.some((t) => stem(t) === stem(x))));
+  const levers = [...new Set(hits.map(([, id]) => id))];
+  if (levers.length !== 1) return { plan: null, links: [], unknown: [], trace, reason: levers.length ? "Simulate one lever at a time." : `Name a lever to simulate: ${DEFAULT_STRATEGY.levers.map((l) => l.label.toLowerCase()).join(", ")}.` };
+  const lever = DEFAULT_STRATEGY.levers.find((l) => l.id === levers[0])!;
+  const country = countryWords().find(([w]) => hasWord(q, w));
+  if (!country) return { plan: null, links: [], unknown: [], trace, reason: "Simulate needs a country: limits are set per country." };
+  const num = tokens.findIndex((t) => /^\d+(\.\d+)?$/.test(t));
+  const pctLever = lever.sizing?.unit === "pct";
+  let size = num >= 0 ? Number(tokens[num]) : NaN;
+  if (Number.isNaN(size) && !pctLever && /\b(an|one)\b/.test(q)) size = 1;
+  if (Number.isNaN(size)) return { plan: null, links: [], unknown: [], trace, reason: pctLever ? "Say how big the change is, such as 5%." : "Say how many contacts per customer per month, such as 1." };
+  if (pctLever && SIZE_DOWN.test(q) && !SIZE_UP.test(q)) size = -size;
+  const named = findPeriod(tokens);
+  if (named && "unknown" in named) return { plan: null, links: [], unknown: [], trace, reason: "This strategy question needs an agreed period, such as last month." };
+  const found = named ?? { start: 0, end: 0, period: resolvePeriod("last 90 days")! };
+  if (!named) trace.push({ step: "Period", detail: "No period named: the last 90 days" });
+  const covered = tokens.map((t, i) => i === num || SIMULATE_WORDS.has(t) || STRUCTURAL.has(t) || STRATEGY_WORDS.has(t) || (i >= found.start && i < found.end));
+  for (const [w] of [...hits, country]) {
+    const ws = w.split(" ");
+    for (let i = 0; i <= tokens.length - ws.length; i++) if (ws.every((x, k) => stem(tokens[i + k]) === stem(x))) for (let k = 0; k < ws.length; k++) covered[i + k] = true;
+  }
+  const unknown = tokens.filter((_, i) => !covered[i]);
+  if (unknown.length) {
+    trace.push({ step: "Check coverage", detail: `Unrecognised: ${unknown.join(", ")}` });
+    return { plan: null, links: [], unknown, trace, reason: `I can't apply ${unknown.map((u) => `"${u}"`).join(", ")} to this simulation, so I won't guess.` };
+  }
+  trace.push({ step: "Check coverage", detail: "Every strategy word is represented in the plan" });
+  const plan: Plan = { intent: "simulate", segments: [], filters: [], fields: [], purpose: "analysis", lever: lever.id, size, country: country[1], period: { from: found.period.from, to: found.period.to, label: found.period.label } };
+  trace.push({ step: "Plan", detail: `simulate ${lever.id} ${size} in ${country[1]} over ${found.period.label}` });
+  return { plan, links: [], unknown: [], trace };
+}
+
 /** Detect, decompose, why and refute run only when the question names a strategy node. Other questions fall through. */
 function planStrategy(question: string): PlannerResult | null {
+  const simulate = planSimulate(question);
+  if (simulate) return simulate;
   const headroom = planHeadroom(question);
   if (headroom) return headroom;
   const q = question.toLowerCase();

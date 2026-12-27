@@ -110,6 +110,7 @@ const levers: Lever[] = [
     costModel: "Cost per send, consent required",
     owner: "CRM Marketing",
     eventIds: ["EVT-BE-WINBACK", "EVT-BE-WINBACK-PAUSE"],
+    sizing: { unit: "contacts_per_month", testedSize: 1 },
     scope: {
       countries: ["NL", "BE", "DE"],
       constraintsByCountry: { NL: email(2), BE: email(2), DE: email(1) },
@@ -125,6 +126,7 @@ const levers: Lever[] = [
     costModel: "Cost per send, consent required",
     owner: "CRM Marketing",
     eventIds: ["CMP-NL-SPRING-26"],
+    sizing: { unit: "contacts_per_month", testedSize: 1 },
     scope: {
       countries: ["NL", "BE", "DE"],
       constraintsByCountry: { NL: email(2), BE: email(2), DE: email(1) },
@@ -140,6 +142,7 @@ const levers: Lever[] = [
     costModel: "Margin effect of the price change",
     owner: "Commercial lead",
     eventIds: ["EVT-DE-PRICE"],
+    sizing: { unit: "pct", testedSize: 15 },
     scope: {
       countries: ["NL", "BE", "DE"],
       constraintsByCountry: { NL: price(10), BE: price(10), DE: price(5) },
