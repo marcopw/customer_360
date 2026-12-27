@@ -7,6 +7,7 @@ import type { GoldenQuestion } from "../evals/golden";
 import type { LinkageArtifact, Impact, PipelineOutput } from "../pipeline";
 import type { Profile, ProfileLite } from "../profile/types";
 import type { MonitorResult } from "../quality/monitor";
+import type { TreeArtifact } from "../strategy/tree";
 
 const cache = new Map<string, unknown>();
 
@@ -33,6 +34,7 @@ export const getImpact = () => load<Impact>("impact");
 export const getSamples = () => load<PipelineOutput["samples"]>("samples");
 export const getGolden = () => load<GoldenQuestion[]>("golden");
 export const getEvalRuns = () => load<EvalRun[]>("evals");
+export const getStrategyTree = () => load<TreeArtifact>("strategy-tree");
 
 let profileIndex: Map<string, Profile> | null = null;
 export function getProfile(id: string): Profile | undefined {
