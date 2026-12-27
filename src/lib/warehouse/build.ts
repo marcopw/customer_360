@@ -111,6 +111,10 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
     await con.run(`COMMENT ON TABLE answer_key.campaign_holdout IS 'NL spring campaign holdout assignment per true person.'`);
     await loadRows(con, tmp, "answer_key.withheld_orders", w.causal.withheldOrders as unknown as Record<string, unknown>[]);
     await con.run(`COMMENT ON TABLE answer_key.withheld_orders IS 'Shop orders that happened during the feed outage and never arrived in the extract.'`);
+    if (w.causal.withheldRepeats.length) {
+      await loadRows(con, tmp, "answer_key.withheld_repeats", w.causal.withheldRepeats as unknown as Record<string, unknown>[]);
+      await con.run(`COMMENT ON TABLE answer_key.withheld_repeats IS 'Headroom story: German repeat orders that were never placed. Used to score headroom answers, never by the agent.'`);
+    }
 
     // role views
     for (const role of ["analyst", "marketer", "steward"] as const) {

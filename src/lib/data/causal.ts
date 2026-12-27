@@ -24,6 +24,11 @@ export const DE_PRICE_FROM = "2026-07-01";
 export const DE_PRICE_FACTOR = 1.15;
 export const DE_DROP_SHARE = 0.18;
 
+/** Headroom story (issue #30, slice 2.1): German customers come back less often than Dutch ones. */
+export const DE_REPEAT_GAP = 0.3;
+export const HEADROOM_FROM = "2026-01-01";
+export const HEADROOM_TO = "2026-06-30";
+
 export const OUTAGE_FROM = "2026-06-08";
 export const OUTAGE_TO = "2026-06-10";
 
@@ -54,6 +59,8 @@ export interface CausalTruth {
   stories: CausalStory[];
   holdout: HoldoutRow[];
   withheldOrders: ShopOrder[];
+  /** Headroom answer key: German repeat orders that were never placed (DE_REPEAT_GAP of them, over the whole history). */
+  withheldRepeats: ShopOrder[];
 }
 
 export interface SourceDailyVolume {
@@ -177,6 +184,22 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
     beReactivated += 1;
   }
 
+  // Headroom story: a fixed share of German repeat orders (not the customer's first) is never placed, over the
+  // whole history. A separate random stream keeps the other stories' draws unchanged.
+  const gapRng = new Rng(seed ^ 0x4ead);
+  const firstOf = new Map<string, string>();
+  for (const o of [...tables.shop_orders].sort((a, b) => a.order_date.localeCompare(b.order_date) || a.order_id.localeCompare(b.order_id))) {
+    const pid = personOfShop.get(o.shop_customer_id);
+    if (pid && !firstOf.has(pid)) firstOf.set(pid, o.order_id);
+  }
+  const withheldRepeats: ShopOrder[] = [];
+  tables.shop_orders = tables.shop_orders.filter((o) => {
+    const pid = personOfShop.get(o.shop_customer_id);
+    if (!pid || countryOf.get(pid) !== "DE" || firstOf.get(pid) === o.order_id || !gapRng.chance(DE_REPEAT_GAP)) return true;
+    withheldRepeats.push(o);
+    return false;
+  });
+
   // DE price rise: higher totals, fewer orders from July.
   const kept: ShopOrder[] = [];
   for (const o of tables.shop_orders) {
@@ -214,6 +237,11 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
       "price_factor",
     ),
     story(
+      { id: "de-repeat-gap", cause: null, country: "DE", metric: "orders_per_customer", from: HEADROOM_FROM, to: HEADROOM_TO, expected: "German customers order again less often than Dutch ones: the biggest growth opportunity in Germany against the Netherlands is orders per customer." },
+      DE_REPEAT_GAP,
+      "share_of_repeat_orders_never_placed",
+    ),
+    story(
       { id: "shop-feed-outage", cause: "Shop feed outage", country: null, metric: "orders", from: OUTAGE_FROM, to: OUTAGE_TO, expected: "Order volume drops on the outage days because rows never arrived, not because demand fell." },
       withheldOrders.length,
       "withheld_orders",
@@ -225,7 +253,7 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
     ),
   ];
 
-  return { stories, holdout, withheldOrders };
+  return { stories, holdout, withheldOrders, withheldRepeats };
 }
 
 export function eventCalendarRows() {

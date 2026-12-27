@@ -10,6 +10,10 @@ import { DEFAULT_ONTOLOGY, SHIPPED_VERSIONS } from "../src/lib/ontology/versions
 import { validateStrategy } from "../src/lib/strategy/validate";
 import { DEFAULT_STRATEGY } from "../src/lib/strategy/versions";
 import { decomposeChildren, decomposeMixRate, identityGaps } from "../src/lib/strategy/measure";
+import { validateBenchmarks, type BenchmarkFile } from "../src/lib/strategy/benchmarks";
+import { headroomAnswerKey } from "../src/lib/strategy/headroom-key";
+import { countryCodes } from "../src/lib/dataset/config";
+import KESTREL_BENCHMARKS from "../benchmarks/kestrel.json";
 import { runPipeline } from "../src/lib/pipeline";
 import { openAgentDb } from "../src/lib/warehouse/agent-layer";
 import { agentDbFor } from "../src/lib/warehouse/agent-db";
@@ -64,6 +68,13 @@ if (causalFailed.length) failed = true;
 const strategyIssues = validateStrategy(DEFAULT_STRATEGY);
 console.log(`${strategyIssues.length ? "✗" : "✓"} strategy model  ${strategyIssues.length ? strategyIssues.join("; ") : DEFAULT_STRATEGY.label}`);
 if (strategyIssues.length) failed = true;
+
+const benchmarkIssues = validateBenchmarks(KESTREL_BENCHMARKS as BenchmarkFile, DEFAULT_STRATEGY, countryCodes());
+console.log(`${benchmarkIssues.length ? "✗" : "✓"} benchmarks  ${benchmarkIssues.length ? benchmarkIssues.join("; ") : `${KESTREL_BENCHMARKS.benchmarks.length} with source and date`}`);
+if (benchmarkIssues.length) failed = true;
+const key = headroomAnswerKey(pipeline.causal);
+console.log(`${key.withheldOrders > 0 ? "✓" : "✗"} headroom answer key  ${key.country} vs ${key.benchmarkCountry}: ${key.topNode} first; gap took ${key.withheldOrders} orders, € ${key.withheldRevenue.toFixed(0)} in ${key.from} to ${key.to}`);
+if (key.withheldOrders === 0) failed = true;
 
 const gaps = identityGaps(measureFacts);
 const split = decomposeChildren(measureFacts, orderFacts, "net_revenue", "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");

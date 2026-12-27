@@ -2,7 +2,7 @@
  * Answer-key checks for the planted causal stories. The eval gate fails if a story is
  * missing from the data or if the noise-only period overlaps a planted cause.
  */
-import { BE_PAUSE_FROM, DE_DROP_SHARE, DE_PRICE_FROM, NL_CAMPAIGN_ID, NL_LIFT_FROM, NL_LIFT_TO, NOISE_FROM, NOISE_TO } from "../data/causal";
+import { BE_PAUSE_FROM, DE_DROP_SHARE, DE_PRICE_FROM, NL_CAMPAIGN_ID, NL_LIFT_FROM, NL_LIFT_TO, NOISE_FROM, NOISE_TO, HEADROOM_FROM, HEADROOM_TO } from "../data/causal";
 import { COUNTRY_NAMES } from "../data/reference";
 import type { CausalTruth, SourceDailyVolume } from "../data/causal";
 import type { EmailEvent } from "../data/types";
@@ -32,7 +32,7 @@ export function checkCausalAnswerKey(opts: {
   const { causal, orders, profiles, recordToPerson } = opts;
   const checks: CausalCheck[] = [];
   const ids = new Set(causal.stories.map((s) => s.id));
-  for (const id of ["nl-spring-campaign", "be-winback-pause", "de-price-rise", "shop-feed-outage", "noise-control"]) {
+  for (const id of ["nl-spring-campaign", "be-winback-pause", "de-price-rise", "de-repeat-gap", "shop-feed-outage", "noise-control"]) {
     checks.push({ id: `story:${id}`, ok: ids.has(id) && causal.stories.find((s) => s.id === id)!.effectUnit.length > 0, detail: ids.has(id) ? `effect ${causal.stories.find((s) => s.id === id)!.effectSize} ${causal.stories.find((s) => s.id === id)!.effectUnit}` : "missing from the answer key" });
   }
 
@@ -116,6 +116,19 @@ export function checkCausalAnswerKey(opts: {
     id: "shop-feed-outage",
     ok: causal.withheldOrders.length > 0 && outageMean < nearby * 0.5 && zeroDaysPresent && !(opts.calendarIds ?? []).includes("EVT-FEED-OUTAGE"),
     detail: `outage days mean ${outageMean.toFixed(1)} vs nearby ${nearby.toFixed(1)}, withheld ${causal.withheldOrders.length}`,
+  });
+
+  // Headroom story: in the scoring window German orders per customer sit well below Dutch ones.
+  const opc = (country: string) => {
+    const rows = placed(orders).filter((o) => o.country === country && inRange(o.orderDate, HEADROOM_FROM, HEADROOM_TO));
+    return rows.length / Math.max(1, new Set(rows.map((o) => o.profileId)).size);
+  };
+  const deOpc = opc(COUNTRY_NAMES.DE);
+  const nlOpc = opc(COUNTRY_NAMES.NL);
+  checks.push({
+    id: "de-repeat-gap",
+    ok: causal.withheldRepeats.length > 0 && deOpc < nlOpc * 0.85,
+    detail: `Jan-Jun orders per customer DE ${deOpc.toFixed(2)} vs NL ${nlOpc.toFixed(2)}; ${causal.withheldRepeats.length} German repeat orders withheld`,
   });
 
   const noiseOverlap = causal.stories.filter((s) => s.cause && s.from <= NOISE_TO && s.to >= NOISE_FROM);
