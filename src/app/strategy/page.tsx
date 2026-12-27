@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { DriverTree } from "@/components/driver-tree";
+import { StrategyWorkspace } from "@/components/strategy-studio";
+import { DEFAULT_STRATEGY } from "@/lib/strategy/versions";
 import { Badge, PageHeader } from "@/components/ui";
 import Link from "next/link";
 import { getImportTree, getStrategyTree, listImports } from "@/lib/server/artifacts";
@@ -37,7 +39,7 @@ export default async function StrategyPage({ searchParams }: { searchParams: Pro
           <Link href="/strategy" className="font-bold text-fg underline">Back to Kestrel</Link> · <Link href="/import" className="font-bold text-fg underline">Import checks</Link>
         </p>
       )}
-      <DriverTree key={tree.dataset.id} artifact={tree} initial={{ scope, node, weeks }} />
+      {imported ? <DriverTree key={tree.dataset.id} artifact={tree} initial={{ scope, node, weeks }} /> : <StrategyWorkspace shipped={tree} shippedModel={DEFAULT_STRATEGY} initial={{ scope, node, weeks }} />}
     </div>
   );
 }

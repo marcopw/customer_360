@@ -6,6 +6,7 @@ import type { AgentDb, DataRow } from "../agent/types";
 import { agentDb } from "../warehouse/agent-db";
 import type { Role } from "../ontology/types";
 import type { Profile, ProfileLite } from "../profile/types";
+import type { OrderFact } from "../profile/order-facts";
 import { checkQuery, plain, QueryRejected } from "../warehouse/guard";
 import { LAYERS, ROLE_SCHEMAS, toCamel, type CatalogTable } from "../warehouse/layers";
 
@@ -199,3 +200,30 @@ export async function getCheckFailures(checkId: string, mask: (field: string, v:
 }
 
 export { QueryRejected };
+
+let orderFactsCache: OrderFact[] | null = null;
+/** The order-fact mart with app field names. The studio preview rebuilds measure facts from it for a draft model. */
+export async function getOrderFactsFromDb(): Promise<OrderFact[]> {
+  if (!orderFactsCache) {
+    orderFactsCache = await withConnection(async (c) => {
+      const r = await c.runAndReadAll("SELECT * FROM marts.order_facts ORDER BY order_date, order_id");
+      return r.getRowObjectsJS().map((x) => {
+        const row = camelRow(x) as Record<string, unknown>;
+        row.orderDate = String(row.orderDate).slice(0, 10);
+        return row as unknown as OrderFact;
+      });
+    });
+  }
+  return orderFactsCache;
+}
+
+/** The event calendar mart, dates as YYYY-MM-DD. */
+export async function getCalendarFromDb(): Promise<{ event_id: string; name: string; kind: string; country: string | null; start_date: string; end_date: string }[]> {
+  return withConnection(async (c) => {
+    const r = await c.runAndReadAll("SELECT event_id, name, kind, country, start_date, end_date FROM marts.event_calendar ORDER BY start_date, event_id");
+    return r.getRowObjectsJS().map((x) => {
+      const e = Object.fromEntries(Object.entries(x).map(([k, v]) => [k, plain(v)]));
+      return { event_id: String(e.event_id), name: String(e.name), kind: String(e.kind), country: e.country ? String(e.country) : null, start_date: String(e.start_date).slice(0, 10), end_date: String(e.end_date).slice(0, 10) };
+    });
+  });
+}
