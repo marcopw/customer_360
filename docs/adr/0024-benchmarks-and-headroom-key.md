@@ -19,7 +19,7 @@ Slice 2.1 of #30. Headroom ("how much could Germany gain?") needs a benchmark fo
   * an internal best-country comparison on a count or a sum, because those grow with country size, so only rates are compared
 
   The eval gate fails on any issue in the shipped file.
-* Kestrel ships the best-country benchmark for orders per customer, revenue per order and average order value, plus two plan targets from a fictional 2026 commercial plan. No external figure ships, because none could be sourced honestly for a fictional company.
+* Kestrel ships the best-country benchmark for orders per customer, revenue per order and average order value, plus one plan target (average order value €215) from a fictional 2026 commercial plan. An orders-per-customer target was dropped in slice 2.2: a yearly rate is not comparable to the same rate over a shorter window (see ADR 0025). No external figure ships, because none could be sourced honestly for a fictional company.
 * **Planted headroom story:** 30% of German repeat orders (not a customer's first) are never placed, over the whole history. A separate random stream draws them, so the other stories' draws don't change. In January to June 2026, German orders per customer is 1.55 against 1.92 in the Netherlands. The withheld orders go to `answer_key.withheld_repeats`.
 * **Answer key** (`headroomAnswerKey`): for "Compare Germany and the Netherlands in terms of growth opportunities in January to June", a correct answer ranks orders per customer first. The gap cost €11,555 (66 orders) in that window.
 

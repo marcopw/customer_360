@@ -29,7 +29,8 @@ describe("benchmarks", () => {
   });
 
   it("finds the benchmarks for a node and country", () => {
-    expect(benchmarksFor(file, "orders_per_customer", "DE").map((b) => b.id)).toEqual(["best-country", "plan-2026-orders-per-customer"]);
+    expect(benchmarksFor(file, "orders_per_customer", "DE").map((b) => b.id)).toEqual(["best-country"]);
+    expect(benchmarksFor(file, "average_order_value", "DE").map((b) => b.id)).toEqual(["best-country", "plan-2026-average-order-value"]);
     expect(benchmarksFor(file, "placed_orders", "DE")).toEqual([]);
   });
 });
