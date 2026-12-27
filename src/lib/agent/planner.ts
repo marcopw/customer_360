@@ -11,6 +11,8 @@ import { execute } from "./executor";
 import { type AgentAnswer, type AgentSource, groupKeys, type Plan, sourceCtx, type TraceStep } from "./types";
 import { findPeriod, periodWindows, type Period } from "./calendar";
 import { eventCalendarRows } from "../data/causal";
+import { activeDataset } from "../dataset/config";
+import { DEFAULT_STRATEGY } from "../strategy/versions";
 import { type Link, type LinkRef, unrepresentedLinks } from "./coverage";
 import { ORDER_INTENTS, metricGrain, propertyGrain } from "./validate";
 
@@ -127,24 +129,13 @@ export interface PlannerResult {
   reason?: string;
 }
 
-const NODE_WORDS: [string, string][] = [
-  ["average order value", "average_order_value"],
-  ["orders per customer", "orders_per_customer"],
-  ["revenue per order", "revenue_per_order"],
-  ["reactivated customers", "reactivated_customers"],
-  ["ordering customers", "ordering_customers"],
-  ["repeat orders", "repeat_orders"],
-  ["placed orders", "placed_orders"],
-  ["net revenue", "net_revenue"],
-];
-const COUNTRY_WORDS: [string, string][] = [
-  ["netherlands", "Netherlands"],
-  ["belgium", "Belgium"],
-  ["germany", "Germany"],
-  ["dutch", "Netherlands"],
-  ["belgian", "Belgium"],
-  ["german", "Germany"],
-];
+/** Strategy node words come from the model's labels, longest first ("orders per customer" before "orders"). */
+const nodeWords = (): [string, string][] =>
+  DEFAULT_STRATEGY.nodes.map((n): [string, string] => [n.label.toLowerCase(), n.id]).sort((x, y) => y[0].length - x[0].length);
+/** Country words come from the active dataset: the name in the data, the name in a sentence and any extra words. */
+const countryWords = (): [string, string][] =>
+  activeDataset().countries.flatMap((c) => [c.name, (c.inSentence ?? "").replace(/^the /i, ""), ...(c.words ?? [])].filter(Boolean).map((w): [string, string] => [w.toLowerCase(), c.name]));
+const hasWord = (q: string, w: string) => new RegExp(`(?<![\\p{L}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "u").test(q);
 const STRATEGY_WORDS = new Set(["outside", "normal", "range", "detect", "decompose", "mix", "rate", "versus", "vs", "or", "change", "changed", "why", "did", "rise", "rose", "fall", "fell", "refute", "cause"]);
 
 /** Detect, decompose, why and refute run only when the question names a strategy node. Other questions fall through. */
@@ -155,9 +146,9 @@ function planStrategy(question: string): PlannerResult | null {
   const refute = /\brefute\b/.test(q);
   const why = /\bwhy\b/.test(q);
   if (!detect && !decompose && !refute && !why) return null;
-  const nodeWord = NODE_WORDS.find(([w]) => q.includes(w));
+  const nodeWord = nodeWords().find(([w]) => q.includes(w));
   if (!nodeWord) return null;
-  const countryWord = COUNTRY_WORDS.find(([w]) => new RegExp(`\\b${w}\\b`).test(q));
+  const countryWord = countryWords().find(([w]) => hasWord(q, w));
   const tokens = tokenize(question);
   const found = findPeriod(tokens);
   const cause = refute ? eventCalendarRows().find((e) => q.includes(e.name.toLowerCase()) || q.includes(e.event_id.toLowerCase())) : undefined;

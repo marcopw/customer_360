@@ -1,11 +1,12 @@
 /** Structural checks for a strategy model. The eval gate fails if the shipped default is invalid. */
 import type { Role } from "../ontology/types";
 import { validateMeasures } from "./measures";
-import { STRATEGY_COUNTRIES, type StrategyModel } from "./types";
+import { activeDataset, countryCodes, type DatasetConfig } from "../dataset/config";
+import type { StrategyModel } from "./types";
 
 const ROLES: Role[] = ["analyst", "marketer", "steward"];
 
-export function validateStrategy(model: StrategyModel): string[] {
+export function validateStrategy(model: StrategyModel, dataset: DatasetConfig = activeDataset()): string[] {
   const issues: string[] = [];
   const ids = new Set(model.nodes.map((n) => n.id));
   if (ids.size !== model.nodes.length) issues.push("duplicate tree node id");
@@ -58,7 +59,7 @@ export function validateStrategy(model: StrategyModel): string[] {
     for (const side of lever.sideEffects ?? []) if (!ids.has(side.nodeId)) issues.push(`lever ${lever.id} side effect names missing node ${side.nodeId}`);
     if (lever.scope.countries.length === 0) issues.push(`lever ${lever.id} has no country in scope`);
     for (const country of lever.scope.countries) {
-      if (!STRATEGY_COUNTRIES.includes(country)) issues.push(`lever ${lever.id} names unknown country ${country}`);
+      if (!countryCodes(dataset).includes(country)) issues.push(`lever ${lever.id} names unknown country ${country}`);
       if (!lever.scope.constraintsByCountry[country]) issues.push(`lever ${lever.id} has no constraints for ${country}`);
     }
     for (const role of [...lever.scope.roles.propose, ...lever.scope.roles.approve]) {

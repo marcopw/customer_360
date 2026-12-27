@@ -1,0 +1,11 @@
+id,customer,date,country,amount,status
+1001,C1,2026-03-02,Netherlands,54.20,shipped
+1002,C2,2026-03-02,Netherlands,31.00,shipped
+1002,C3,2026-03-03,Netherlands,12.50,shipped
+1003,C4,03/03/2026,Netherlands,80.00,shipped
+1004,C5,2026-03-04,Nederland,19.99,shipped
+1005,,2026-03-04,Netherlands,25.00,shipped
+1006,C6,2026-03-05,Netherlands,,shipped
+1007,C7,2026-03-05,Netherlands,-40.00,refunded
+1008,C8,2027-01-01,Netherlands,60.00,shipped
+1009,C9,2026-03-09,Netherlands,44.00,shipped

@@ -1,0 +1,4 @@
+Id;Title;Type;MarketCode;From;Until
+EV-AT-PRICE;Austria price rise;price_change;AT;01/06/2026;01/06/2026
+EV-SPRING-25;Spring newsletter;campaign;;14/04/2025;14/04/2025
+EV-FI-WINTER;Finland winter sale;campaign;FI;02/12/2024;15/12/2024

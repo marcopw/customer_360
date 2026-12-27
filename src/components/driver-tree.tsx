@@ -1,6 +1,7 @@
 "use client";
 
 import clsx from "clsx";
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { AgentAnswer } from "@/lib/agent/types";
 import { eur, num, pct } from "@/lib/money";
@@ -295,7 +296,17 @@ function Detail({ artifact, snapshot, box }: { artifact: TreeArtifact; snapshot:
             </p>
           )}
         </div>
-        {snapshot.why[box.id] ? <Why question={snapshot.why[box.id]} label={box.label} /> : <div />}
+        {artifact.dataset.id !== "kestrel" ? (
+          <div className="rounded-[18px] border-2 border-fg bg-panel p-5 text-[13px] leading-snug text-muted">
+            <h3 className="mb-2 text-[16px] font-bold text-fg">Why did this move?</h3>
+            The live why check runs on the app&apos;s own data. For an imported dataset, the import runs the why playbook for each calendar event; the answers are on the{" "}
+            <Link href="/import" className="font-bold text-fg underline">import screen</Link>.
+          </div>
+        ) : snapshot.why[box.id] ? (
+          <Why question={snapshot.why[box.id]} label={box.label} />
+        ) : (
+          <div />
+        )}
       </div>
     </section>
   );

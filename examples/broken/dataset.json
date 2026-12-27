@@ -1,0 +1,14 @@
+{
+  "id": "broken",
+  "label": "A broken export (shows what the checks catch)",
+  "asOf": "2026-11-30",
+  "csv": { "delimiter": ",", "decimal": ".", "dateFormat": "YYYY-MM-DD" },
+  "countries": [{ "code": "NL", "name": "Netherlands" }],
+  "tables": {
+    "orders": {
+      "file": "orders.csv",
+      "columns": { "order_id": "id", "customer_id": "customer", "order_date": "date", "country": "country", "net_amount": "amount", "status": "status" },
+      "status": { "fulfilled": ["shipped"], "cancelled": ["cancelled"], "returned": ["returned"] }
+    }
+  }
+}

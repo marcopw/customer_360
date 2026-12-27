@@ -1,16 +1,22 @@
 import type { Metadata } from "next";
 import { DriverTree } from "@/components/driver-tree";
 import { Badge, PageHeader } from "@/components/ui";
-import { getStrategyTree } from "@/lib/server/artifacts";
+import Link from "next/link";
+import { getImportTree, getStrategyTree, listImports } from "@/lib/server/artifacts";
 import { TREE_PERIODS, type TreeScope } from "@/lib/strategy/tree";
 
 export const metadata: Metadata = { title: "Driver tree" };
 
-/** Links from the weekly brief open a box: /strategy?node=…&scope=DE&weeks=4. Unknown values are ignored. */
+/**
+ * Links from the weekly brief open a box: /strategy?node=…&scope=DE&weeks=4. ?dataset=<id> shows an
+ * imported dataset's tree (slice 2.0b). Unknown values are ignored.
+ */
 export default async function StrategyPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const tree = getStrategyTree();
   const q = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+  const datasetId = one(q.dataset);
+  const imported = datasetId && listImports().includes(datasetId) ? getImportTree(datasetId) : null;
+  const tree = imported ?? getStrategyTree();
   const scope = ["All", ...tree.countries.map((c) => c.code)].find((s) => s === one(q.scope)) as TreeScope | undefined;
   const weeks = TREE_PERIODS.find((w) => String(w) === one(q.weeks));
   const node = tree.snapshots[0]?.boxes.some((b) => b.id === one(q.node)) ? one(q.node) : undefined;
@@ -23,8 +29,15 @@ export default async function StrategyPage({ searchParams }: { searchParams: Pro
       >
         <Badge tone="brand">Model {tree.modelVersion}</Badge>
         <Badge>Data up to {tree.asOf}</Badge>
+        <Badge tone={imported ? "warn" : "neutral"}>{tree.dataset.label}</Badge>
       </PageHeader>
-      <DriverTree artifact={tree} initial={{ scope, node, weeks }} />
+      {imported && (
+        <p className="mb-6 text-[14px] text-muted">
+          Imported from CSV through a column mapping, with the same model and code as the Kestrel tree.{" "}
+          <Link href="/strategy" className="font-bold text-fg underline">Back to Kestrel</Link> · <Link href="/import" className="font-bold text-fg underline">Import checks</Link>
+        </p>
+      )}
+      <DriverTree key={tree.dataset.id} artifact={tree} initial={{ scope, node, weeks }} />
     </div>
   );
 }

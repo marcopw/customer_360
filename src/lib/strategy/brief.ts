@@ -7,7 +7,7 @@
 import type { SourceDailyVolume } from "../data/causal";
 import type { MeasureFact } from "./measures";
 import { detectNode } from "./measure";
-import { countryCodes, countryName, DATASET, type DatasetConfig } from "../dataset/config";
+import { activeDataset, countryCodes, countryName, type DatasetConfig } from "../dataset/config";
 import { completeWeeks, computable, treeOrder, type TreeScope } from "./tree";
 import type { StrategyCountry, StrategyModel, TreeNode } from "./types";
 
@@ -45,7 +45,7 @@ const addDays = (d: string, n: number) => {
   return t.toISOString().slice(0, 10);
 };
 
-export function buildWeeklyBrief(facts: MeasureFact[], model: StrategyModel, asOf: string, volume: SourceDailyVolume[] = [], dataset: DatasetConfig = DATASET): WeeklyBrief {
+export function buildWeeklyBrief(facts: MeasureFact[], model: StrategyModel, asOf: string, volume: SourceDailyVolume[] = [], dataset: DatasetConfig = activeDataset()): WeeklyBrief {
   const week = completeWeeks(facts, asOf).at(-1)!;
   const weekEnd = addDays(week, 6);
   const items: BriefItem[] = [];

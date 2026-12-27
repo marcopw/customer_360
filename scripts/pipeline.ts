@@ -2,7 +2,7 @@
  * Build-time pipeline. Writes versioned JSON artifacts to data/artifacts, which the app
  * reads server-side. Runs in a few seconds and is fully deterministic for a given seed.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { runPipeline } from "../src/lib/pipeline";
 import { buildGoldenSet } from "../src/lib/evals/golden";
@@ -17,6 +17,7 @@ import { DEFAULT_STRATEGY } from "../src/lib/strategy/versions";
 import { buildTreeArtifact, leverEvidenceQuestion } from "../src/lib/strategy/tree";
 import { buildWeeklyBrief } from "../src/lib/strategy/brief";
 import { AS_OF } from "../src/lib/data/random";
+import { runImport, writeImport } from "../src/lib/dataset/run-import";
 
 const out = path.resolve("data/artifacts");
 mkdirSync(out, { recursive: true });
@@ -66,6 +67,16 @@ const files = [
 const t1 = Date.now();
 const dbTables = await buildWarehouse(r, path.join(out, "kestrel.duckdb"));
 files.push(`kestrel.duckdb ${dbTables.length} tables, ${dbTables.reduce((s, t) => s + t.rows, 0)} rows (${Date.now() - t1} ms)`);
+
+// Shipped import examples (issue #30, slice 2.0b): a second company's CSV files through a column mapping, and a broken file.
+const examples = path.resolve("examples");
+for (const dir of existsSync(examples) ? readdirSync(examples) : []) {
+  const config = path.join(examples, dir, "dataset.json");
+  if (!existsSync(config)) continue;
+  const run = await runImport(config);
+  writeImport(path.join(out, "imports"), run);
+  console.log(`Import ${run.report.id}: ${run.report.rows.used}/${run.report.rows.read} rows, ${run.report.ok ? "checks passed" : "checks failed"}, ${run.report.why.length} why answers`);
+}
 
 console.log(`Pipeline finished in ${Date.now() - t0} ms`);
 for (const f of files) console.log("  " + f);

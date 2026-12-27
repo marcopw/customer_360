@@ -1,0 +1,95 @@
+{
+  "id": "alder",
+  "label": "Alder Bikes (synthetic second dataset)",
+  "asOf": "2026-11-30",
+  "csv": {
+    "delimiter": ";",
+    "decimal": ",",
+    "dateFormat": "DD/MM/YYYY"
+  },
+  "countries": [
+    {
+      "code": "FI",
+      "name": "Suomi",
+      "inSentence": "Finland",
+      "words": [
+        "finnish"
+      ]
+    },
+    {
+      "code": "IE",
+      "name": "Ireland",
+      "words": [
+        "irish"
+      ]
+    },
+    {
+      "code": "AT",
+      "name": "Österreich",
+      "inSentence": "Austria",
+      "words": [
+        "austrian"
+      ]
+    }
+  ],
+  "eventKinds": [
+    {
+      "kind": "campaign",
+      "label": "Campaign",
+      "nodes": [
+        "repeat_orders",
+        "placed_orders",
+        "net_revenue",
+        "ordering_customers"
+      ]
+    },
+    {
+      "kind": "price_change",
+      "label": "Price change",
+      "nodes": [
+        "average_order_value",
+        "revenue_per_order",
+        "orders_per_customer",
+        "placed_orders",
+        "net_revenue"
+      ]
+    }
+  ],
+  "tables": {
+    "orders": {
+      "file": "orders.csv",
+      "columns": {
+        "order_id": "OrderNo",
+        "customer_id": "ClientRef",
+        "order_date": "Placed",
+        "country": "Market",
+        "net_amount": "AmountExVat",
+        "status": "State",
+        "segment": "Tier",
+        "channel": "Channel"
+      },
+      "status": {
+        "fulfilled": [
+          "Toimitettu"
+        ],
+        "cancelled": [
+          "Peruttu"
+        ],
+        "returned": [
+          "Palautettu"
+        ]
+      }
+    },
+    "events": {
+      "file": "events.csv",
+      "columns": {
+        "event_id": "Id",
+        "name": "Title",
+        "kind": "Type",
+        "country": "MarketCode",
+        "start_date": "From",
+        "end_date": "Until"
+      }
+    }
+  }
+}
