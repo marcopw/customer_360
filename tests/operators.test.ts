@@ -11,20 +11,20 @@ const r = runPipeline();
 
 describe("detect and decompose", () => {
   it("keeps product identities after counts are aggregated", () => {
-    expect(identityGaps(r.weeklyFacts)).toEqual([]);
+    expect(identityGaps(r.measureFacts)).toEqual([]);
   });
 
   it("adds decompose contributions back to the parent change", () => {
-    const split = decomposeChildren(r.weeklyFacts, r.orderFacts, "net_revenue", "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
+    const split = decomposeChildren(r.measureFacts, r.orderFacts, "net_revenue", "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
     expect(split).not.toBeNull();
     expect(split!.parts.reduce((s, p) => s + p.value, 0)).toBeCloseTo(split!.change, 5);
-    const mix = decomposeMixRate(r.weeklyFacts, r.orderFacts, "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
+    const mix = decomposeMixRate(r.measureFacts, r.orderFacts, "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
     expect(mix.mix + mix.rate).toBeCloseTo(mix.change, 5);
   });
 
   it("counts distinct ordering customers across the weeks of a month", () => {
-    const weeks = new Set(r.weeklyFacts.filter((f) => f.weekStart >= "2026-10-01" && f.weekStart <= "2026-10-31").map((f) => f.weekStart));
-    const summed = r.weeklyFacts.filter((f) => weeks.has(f.weekStart)).reduce((s, f) => s + f.customers, 0);
+    const weeks = new Set(r.measureFacts.filter((f) => f.weekStart >= "2026-10-01" && f.weekStart <= "2026-10-31").map((f) => f.weekStart));
+    const summed = r.measureFacts.filter((f) => weeks.has(f.weekStart)).reduce((s, f) => s + f.values.customers, 0);
     const distinct = new Set(r.orderFacts.filter((o) => o.isPlaced && weeks.has(weekStart(o.orderDate))).map((o) => o.profileId)).size;
     expect(summed).toBeGreaterThan(distinct);
   });
@@ -40,12 +40,12 @@ describe("detect and decompose", () => {
   it("answers detect and decompose through compiled SQL", async () => {
     const agent = await openAgentDb(r.lite, r.orderFacts, r.weeklyFacts, { calendar: r.eventCalendar, volume: r.sourceDailyVolume, exposures: r.campaignExposures });
     const db = agentDbFor(agent.con);
-    const detected = detectNode(r.weeklyFacts, "net_revenue", "2026-10-01", "2026-10-31");
+    const detected = detectNode(r.measureFacts, "net_revenue", "2026-10-01", "2026-10-31");
     const a = await answerDeterministic("Is net revenue outside its normal range last month?", DEFAULT_ONTOLOGY, db, "analyst");
     expect(a.status).toBe("answered");
     expect(a.plan?.intent).toBe("detect");
     expect(a.label).toBe(detected?.outside ? "outside" : "inside");
-    const split = decomposeChildren(r.weeklyFacts, r.orderFacts, "net_revenue", "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
+    const split = decomposeChildren(r.measureFacts, r.orderFacts, "net_revenue", "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
     const b = await answerDeterministic("Decompose the change in net revenue last month", DEFAULT_ONTOLOGY, db, "analyst");
     expect(b.status).toBe("answered");
     expect(b.plan?.intent).toBe("decompose");

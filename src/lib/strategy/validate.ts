@@ -1,9 +1,9 @@
 /** Structural checks for a strategy model. The eval gate fails if the shipped default is invalid. */
 import type { Role } from "../ontology/types";
+import { validateMeasures } from "./measures";
 import { STRATEGY_COUNTRIES, type StrategyModel } from "./types";
 
 const ROLES: Role[] = ["analyst", "marketer", "steward"];
-const WEEKLY_BINDINGS = new Set(["orders", "revenue_eur", "customers", "repeat_orders", "fulfilled_orders", "aov_eur", "reactivated_customers", "orders_per_customer"]);
 
 export function validateStrategy(model: StrategyModel): string[] {
   const issues: string[] = [];
@@ -12,9 +12,11 @@ export function validateStrategy(model: StrategyModel): string[] {
   if (!ids.has(model.goal.nodeId)) issues.push(`goal ${model.goal.id} points at missing node ${model.goal.nodeId}`);
   if (model.goal.target.kind !== "relative" || !(model.goal.target.value > 0) || model.goal.target.baseline !== "same_weeks_prior_year") issues.push(`goal ${model.goal.id} target is not structured`);
 
+  issues.push(...validateMeasures(model.measures ?? []));
+  const measureIds = new Set((model.measures ?? []).map((m) => m.id));
   const childOf = new Map<string, string>();
   for (const node of model.nodes) {
-    if (node.binding && !WEEKLY_BINDINGS.has(node.binding)) issues.push(`${node.id} binds unknown weekly fact ${node.binding}`);
+    if (node.binding && !measureIds.has(node.binding)) issues.push(`${node.id} binds unknown measure ${node.binding}`);
     if (node.driverOf && !ids.has(node.driverOf)) issues.push(`${node.id} drives missing node ${node.driverOf}`);
     if (node.driverOf && node.formula) issues.push(`${node.id} cannot be both a formula node and a driver`);
     if (!node.formula) continue;

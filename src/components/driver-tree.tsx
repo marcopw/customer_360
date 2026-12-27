@@ -13,14 +13,13 @@ const COL_GAP = 32;
 const ROW_GAP = 18;
 const LEVER_W = 190;
 const LEVER_H = 196;
-const SCOPES: { id: TreeScope; label: string }[] = [
-  { id: "All", label: "All" },
-  { id: "NL", label: "NL" },
-  { id: "BE", label: "BE" },
-  { id: "DE", label: "DE" },
-];
 const COMPARE_LABEL: Record<TreeCompare, string> = { last_year: "Same weeks last year", previous: "Previous period" };
-const SCOPE_NAME: Record<TreeScope, string> = { All: "all countries", NL: "the Netherlands", BE: "Belgium", DE: "Germany" };
+/** Scope buttons and sentence names come from the dataset the tree was built from. */
+const scopeName = (artifact: TreeArtifact, scope: TreeScope) => {
+  if (scope === "All") return "all countries";
+  const c = artifact.countries.find((x) => x.code === scope);
+  return c ? (c.inSentence ?? c.name) : scope;
+};
 const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
 function fmt(unit: TreeBox["unit"], v: number) {
@@ -254,7 +253,7 @@ function Detail({ artifact, snapshot, box }: { artifact: TreeArtifact; snapshot:
     <section className="flex flex-col gap-3" aria-label={`${box.label} detail`}>
       <div className="flex flex-wrap items-baseline gap-3">
         <h2 className="font-display text-[28px] leading-none">{box.label}</h2>
-        <span className="text-[14px] text-muted">{SCOPE_NAME[snapshot.scope]} · {day(snapshot.from)} to {day(snapshot.to)} against {compareLabel}</span>
+        <span className="text-[14px] text-muted">{scopeName(artifact, snapshot.scope)} · {day(snapshot.from)} to {day(snapshot.to)} against {compareLabel}</span>
       </div>
       <div className="grid gap-5 lg:grid-cols-3">
         <div className="flex flex-col gap-2 rounded-[16px] border-2 border-fg bg-panel p-5">
@@ -358,7 +357,7 @@ export function DriverTree({ artifact, initial }: { artifact: TreeArtifact; init
           </label>
         </div>
         <div role="group" aria-label="Country" className="flex overflow-hidden rounded-[10px] border-2 border-fg text-[14px] font-bold">
-          {SCOPES.map((s, i) => (
+          {[{ id: "All" as TreeScope, label: "All" }, ...artifact.countries.map((c) => ({ id: c.code as TreeScope, label: c.code }))].map((s, i) => (
             <button key={s.id} type="button" aria-pressed={scope === s.id} onClick={() => setScope(s.id)} className={clsx("h-10 px-4", i > 0 && "border-l-2 border-fg", scope === s.id ? "bg-fg text-paper" : "bg-panel text-fg")}>
               {s.label}
             </button>
@@ -368,7 +367,7 @@ export function DriverTree({ artifact, initial }: { artifact: TreeArtifact; init
 
       <section aria-label="Goal" className="grid items-center gap-6 rounded-[18px] border-2 border-fg bg-panel p-6 shadow-[5px_5px_0_#1d1b4b] lg:grid-cols-[280px_minmax(0,1fr)_250px]">
         <div className="flex flex-col gap-1">
-          <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-muted">Goal · {SCOPE_NAME[scope]}</span>
+          <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-muted">Goal · {scopeName(artifact, scope)}</span>
           <span className="font-display text-[22px] leading-tight">{goal.label} +{Math.round(goal.targetPct * 100)}% on the same weeks last year</span>
         </div>
         <div className="flex flex-col gap-2">
@@ -399,7 +398,7 @@ export function DriverTree({ artifact, initial }: { artifact: TreeArtifact; init
       <section aria-label="Driver tree" className="flex flex-col gap-3 rounded-[18px] border-2 border-fg bg-panel p-6 shadow-[5px_5px_0_#1d1b4b]">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-[18px] font-bold">Revenue tree · version {artifact.modelVersion} · {SCOPE_NAME[scope]}</h2>
+            <h2 className="text-[18px] font-bold">Revenue tree · version {artifact.modelVersion} · {scopeName(artifact, scope)}</h2>
             <p className="text-[13px] text-muted">Last {weeks} complete weeks against {compareLabel}. Click a box for its trend, its split by country and a why check.</p>
           </div>
           <div className="flex flex-wrap items-center gap-4 text-[12px]">

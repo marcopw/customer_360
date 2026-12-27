@@ -5,11 +5,11 @@
  * when both are outside, and the country with the largest deviation is named.
  */
 import type { SourceDailyVolume } from "../data/causal";
-import type { WeeklyFact } from "../profile/weekly-facts";
+import type { MeasureFact } from "./measures";
 import { detectNode } from "./measure";
-import { completeWeeks, computable, COUNTRY_NAME, treeOrder, type TreeScope } from "./tree";
+import { countryCodes, countryName, DATASET, type DatasetConfig } from "../dataset/config";
+import { completeWeeks, computable, treeOrder, type TreeScope } from "./tree";
 import type { StrategyCountry, StrategyModel, TreeNode } from "./types";
-import { STRATEGY_COUNTRIES } from "./types";
 
 export const BRIEF_MAX = 3;
 
@@ -45,7 +45,7 @@ const addDays = (d: string, n: number) => {
   return t.toISOString().slice(0, 10);
 };
 
-export function buildWeeklyBrief(facts: WeeklyFact[], model: StrategyModel, asOf: string, volume: SourceDailyVolume[] = []): WeeklyBrief {
+export function buildWeeklyBrief(facts: MeasureFact[], model: StrategyModel, asOf: string, volume: SourceDailyVolume[] = [], dataset: DatasetConfig = DATASET): WeeklyBrief {
   const week = completeWeeks(facts, asOf).at(-1)!;
   const weekEnd = addDays(week, 6);
   const items: BriefItem[] = [];
@@ -57,9 +57,9 @@ export function buildWeeklyBrief(facts: WeeklyFact[], model: StrategyModel, asOf
   const metric: BriefItem[] = [];
   for (const id of ids) {
     const node = model.nodes.find((n) => n.id === id)!;
-    const results = (["All", ...STRATEGY_COUNTRIES] as TreeScope[]).map((scope) => {
+    const results = (["All", ...countryCodes(dataset)] as TreeScope[]).map((scope) => {
       checks++;
-      const d = detectNode(facts, id, week, weekEnd, scope === "All" ? undefined : COUNTRY_NAME[scope]);
+      const d = detectNode(facts, id, week, weekEnd, scope === "All" ? undefined : countryName(scope, dataset), 2, model);
       return { scope, d, z: d && d.sd > 0 ? (d.value - d.mean) / d.sd : 0 };
     });
     const out = results.filter((r) => r.d?.outside);

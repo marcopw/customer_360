@@ -2,11 +2,14 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { eur, fixed, num } from "@/lib/money";
 import type { BriefItem, WeeklyBrief } from "@/lib/strategy/brief";
-import { COUNTRY_NAME } from "@/lib/strategy/tree";
+import { DATASET, countrySentence } from "@/lib/dataset/config";
 
 const fmt = (unit: BriefItem["unit"], v: number) => (unit === "eur" ? (Math.abs(v) >= 10000 ? eur(v) : eur(v, 2)) : unit === "ratio" ? fixed(v, 2) : num(v, 0));
 const dateLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-const country = (c: keyof typeof COUNTRY_NAME) => (c === "NL" ? "the Netherlands" : COUNTRY_NAME[c]);
+const country = (code: string) => {
+  const c = DATASET.countries.find((x) => x.code === code);
+  return c ? countrySentence(c) : code;
+};
 const where = (i: BriefItem) => (i.scope === "All" ? "all countries" : country(i.scope));
 const INK = ["bg-pink", "bg-teal", "bg-yellow"];
 

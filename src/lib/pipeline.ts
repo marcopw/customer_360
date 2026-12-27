@@ -17,6 +17,8 @@ import { SURVIVORSHIP_RULES } from "./resolution/survivorship";
 import { buildProfiles, groupBy, toLite } from "./profile/build";
 import type { CausalTruth, SourceDailyVolume } from "./data/causal";
 import { eventCalendarRows, shopOrderDailyVolume } from "./data/causal";
+import { buildMeasureFacts, type MeasureFact } from "./strategy/measures";
+import { DEFAULT_STRATEGY } from "./strategy/versions";
 import { buildOrderFacts, type OrderFact } from "./profile/order-facts";
 import { personToProfile } from "./profile/person-map";
 import type { Profile, ProfileLite } from "./profile/types";
@@ -78,6 +80,8 @@ export interface PipelineOutput {
   /** One row per linked, non-quarantined order: the agent's order grain. */
   orderFacts: OrderFact[];
   weeklyFacts: WeeklyFact[];
+  /** Weekly base measures of the default strategy model: the strategy layer's fact rows. */
+  measureFacts: MeasureFact[];
   eventCalendar: ReturnType<typeof eventCalendarRows>;
   campaignExposures: CampaignExposure[];
   sourceDailyVolume: SourceDailyVolume[];
@@ -133,6 +137,7 @@ export function runPipeline(seed = 20261214): PipelineOutput {
   const lite = profiles.map(toLite);
   const orderFacts = buildOrderFacts(clean.shop_orders, profiles, lite);
   const weeklyFacts = buildWeeklyFacts(orderFacts);
+  const measureFacts = buildMeasureFacts(orderFacts, DEFAULT_STRATEGY.measures);
   const eventCalendar = eventCalendarRows();
   const sourceDailyVolume = shopOrderDailyVolume(tables.shop_orders);
   const profileOfPerson = personToProfile(profiles, truth.recordToPerson);
@@ -204,6 +209,7 @@ export function runPipeline(seed = 20261214): PipelineOutput {
     lite,
     orderFacts,
     weeklyFacts,
+    measureFacts,
     eventCalendar,
     campaignExposures,
     sourceDailyVolume,

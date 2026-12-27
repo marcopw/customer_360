@@ -13,8 +13,9 @@
  *   mean ± 2 standard errors of the 26 weeks before the period.
  */
 import type { OrderFact } from "../profile/order-facts";
-import type { WeeklyFact } from "../profile/weekly-facts";
-import { nodeValue, periodCounts, sumFacts } from "./measure";
+import { countryCodes, countryName, DATASET, type DatasetConfig, type DatasetCountry } from "../dataset/config";
+import type { MeasureFact } from "./measures";
+import { isAdditive, nodeValue, periodCounts, sumFacts } from "./measure";
 import type { Lever, LeverConstraint, StrategyCountry, StrategyModel, TreeNode } from "./types";
 import { STRATEGY_COUNTRIES } from "./types";
 
@@ -23,7 +24,8 @@ export type TreeCompare = "last_year" | "previous";
 export const TREE_SCOPES: TreeScope[] = ["All", ...STRATEGY_COUNTRIES];
 export const TREE_PERIODS = [4, 8, 13] as const;
 export const TREE_COMPARES: TreeCompare[] = ["last_year", "previous"];
-export const COUNTRY_NAME: Record<StrategyCountry, string> = { NL: "Netherlands", BE: "Belgium", DE: "Germany" };
+/** Country code to the name in the data, from the dataset config. */
+export const COUNTRY_NAME: Record<StrategyCountry, string> = Object.fromEntries(DATASET.countries.map((c) => [c.code, c.name]));
 const ADJECTIVE: Record<StrategyCountry, string> = { NL: "Dutch", BE: "Belgian", DE: "German" };
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
@@ -136,6 +138,8 @@ export interface TreeArtifact {
   splits: CountrySplit[];
   events: TreeEvent[];
   levers: LeverView[];
+  /** Countries of the dataset the tree was built from: the screen's country buttons. */
+  countries: DatasetCountry[];
 }
 
 const addDays = (d: string, n: number) => {
@@ -146,21 +150,21 @@ const addDays = (d: string, n: number) => {
 const weekEnd = (w: string) => addDays(w, 6);
 
 /** Monday weeks in the facts whose Sunday is on or before as-of: complete weeks only. */
-export function completeWeeks(facts: WeeklyFact[], asOf: string): string[] {
+export function completeWeeks(facts: MeasureFact[], asOf: string): string[] {
   return [...new Set(facts.map((f) => f.weekStart))].filter((w) => weekEnd(w) <= asOf).sort();
 }
 
 const pct = (now: number, was: number) => (was === 0 ? null : (now - was) / Math.abs(was));
 
-function scopeFilter(scope: TreeScope) {
-  const name = scope === "All" ? null : COUNTRY_NAME[scope];
-  return (f: WeeklyFact) => !name || f.country === name;
+function scopeFilter(scope: TreeScope, ds: DatasetConfig) {
+  const name = scope === "All" ? null : countryName(scope, ds);
+  return (f: MeasureFact) => !name || f.country === name;
 }
 
-const weekIndex = new WeakMap<WeeklyFact[], Map<string, WeeklyFact[]>>();
+const weekIndex = new WeakMap<MeasureFact[], Map<string, MeasureFact[]>>();
 
 /** Facts grouped by week, built once per facts array. */
-function factsOfWeek(facts: WeeklyFact[], week: string): WeeklyFact[] {
+function factsOfWeek(facts: MeasureFact[], week: string): MeasureFact[] {
   let index = weekIndex.get(facts);
   if (!index) {
     index = new Map();
@@ -170,13 +174,13 @@ function factsOfWeek(facts: WeeklyFact[], week: string): WeeklyFact[] {
   return index.get(week) ?? [];
 }
 
-function weekValue(facts: WeeklyFact[], nodeId: string, week: string, scope: TreeScope, model: StrategyModel) {
-  return nodeValue(nodeId, sumFacts(factsOfWeek(facts, week), scopeFilter(scope)), model);
+function weekValue(facts: MeasureFact[], nodeId: string, week: string, scope: TreeScope, model: StrategyModel, ds: DatasetConfig = DATASET) {
+  return nodeValue(nodeId, sumFacts(factsOfWeek(facts, week), scopeFilter(scope, ds)), model);
 }
 
-function periodValue(facts: WeeklyFact[], orders: OrderFact[], nodeId: string, from: string, to: string, scope: TreeScope, model: StrategyModel) {
-  const country = scope === "All" ? undefined : COUNTRY_NAME[scope];
-  return nodeValue(nodeId, periodCounts(facts, orders, from, to, country), model);
+function periodValue(facts: MeasureFact[], orders: OrderFact[], nodeId: string, from: string, to: string, scope: TreeScope, model: StrategyModel, ds: DatasetConfig = DATASET) {
+  const country = scope === "All" ? undefined : countryName(scope, ds);
+  return nodeValue(nodeId, periodCounts(facts, orders, from, to, country, undefined, model), model);
 }
 
 /** True when the node has data: a binding, or a ratio of computable nodes. */
@@ -206,9 +210,9 @@ export function treeOrder(model: StrategyModel): { id: string; parent: string | 
   return out;
 }
 
-function band(facts: WeeklyFact[], nodeId: string, periodWeeks: string[], before: string[], scope: TreeScope, model: StrategyModel) {
-  const base = before.map((w) => weekValue(facts, nodeId, w, scope, model));
-  const now = periodWeeks.map((w) => weekValue(facts, nodeId, w, scope, model));
+function band(facts: MeasureFact[], nodeId: string, periodWeeks: string[], before: string[], scope: TreeScope, model: StrategyModel, ds: DatasetConfig) {
+  const base = before.map((w) => weekValue(facts, nodeId, w, scope, model, ds));
+  const now = periodWeeks.map((w) => weekValue(facts, nodeId, w, scope, model, ds));
   if (base.length < 8 || now.length === 0) return null;
   const mean = base.reduce((s, v) => s + v, 0) / base.length;
   const sd = Math.sqrt(base.reduce((s, v) => s + (v - mean) ** 2, 0) / (base.length - 1));
@@ -230,7 +234,8 @@ export function whyQuestion(node: TreeNode, scope: TreeScope, from: string, to: 
   return `Why did ${who}${node.label.toLowerCase()} change in ${monthPhrase(from, to)}?`;
 }
 
-export function buildSnapshot(facts: WeeklyFact[], orders: OrderFact[], model: StrategyModel, opts: { scope: TreeScope; weeks: number; compare: TreeCompare; asOf: string }, lastYearBoxes?: TreeBox[]): TreeSnapshot {
+export function buildSnapshot(facts: MeasureFact[], orders: OrderFact[], model: StrategyModel, opts: { scope: TreeScope; weeks: number; compare: TreeCompare; asOf: string; dataset?: DatasetConfig }, lastYearBoxes?: TreeBox[]): TreeSnapshot {
+  const ds = opts.dataset ?? DATASET;
   const all = completeWeeks(facts, opts.asOf);
   const periodWeeks = all.slice(-opts.weeks);
   const from = periodWeeks[0];
@@ -247,9 +252,9 @@ export function buildSnapshot(facts: WeeklyFact[], orders: OrderFact[], model: S
   const boxes: TreeBox[] = order.map(({ id, parent, kind, depth }) => {
     const node = model.nodes.find((n) => n.id === id)!;
     const planned = !computable(node, model);
-    const value = planned ? 0 : periodValue(facts, orders, id, from, to, opts.scope, model);
-    const compare = planned ? 0 : periodValue(facts, orders, id, compareFrom, compareTo, opts.scope, model);
-    const b = planned ? null : band(facts, id, periodWeeks, before, opts.scope, model);
+    const value = planned ? 0 : periodValue(facts, orders, id, from, to, opts.scope, model, ds);
+    const compare = planned ? 0 : periodValue(facts, orders, id, compareFrom, compareTo, opts.scope, model, ds);
+    const b = planned ? null : band(facts, id, periodWeeks, before, opts.scope, model, ds);
     return {
       id,
       label: node.label,
@@ -266,8 +271,8 @@ export function buildSnapshot(facts: WeeklyFact[], orders: OrderFact[], model: S
       euroEffect: null,
       flag: b ? (b.periodMean > b.high ? "high" : b.periodMean < b.low ? "low" : null) : null,
       band: b,
-      spark: planned ? [] : sparkWeeks.map((w) => weekValue(facts, id, w, opts.scope, model)),
-      sparkCompare: planned ? [] : sparkWeeks.map((w) => weekValue(facts, id, addDays(w, -364), opts.scope, model)),
+      spark: planned ? [] : sparkWeeks.map((w) => weekValue(facts, id, w, opts.scope, model, ds)),
+      sparkCompare: planned ? [] : sparkWeeks.map((w) => weekValue(facts, id, addDays(w, -364), opts.scope, model, ds)),
       planned,
       sideEffectOf: sideEffects.get(id) ?? [],
     };
@@ -296,7 +301,7 @@ export function buildSnapshot(facts: WeeklyFact[], orders: OrderFact[], model: S
   let lastYear = rootBox.compare;
   if (opts.compare !== "last_year") {
     const ly = periodWeeks.map((w) => addDays(w, -364));
-    lastYear = periodValue(facts, orders, rootBox.id, ly[0], weekEnd(ly[ly.length - 1]), opts.scope, model);
+    lastYear = periodValue(facts, orders, rootBox.id, ly[0], weekEnd(ly[ly.length - 1]), opts.scope, model, ds);
   }
   const target = lastYear * (1 + targetPct);
   const growthPct = pct(rootBox.value, lastYear);
@@ -331,16 +336,16 @@ export function buildSnapshot(facts: WeeklyFact[], orders: OrderFact[], model: S
   };
 }
 
-export function buildSeries(facts: WeeklyFact[], model: StrategyModel, nodeId: string, scope: TreeScope, asOf: string): NodeSeries {
+export function buildSeries(facts: MeasureFact[], model: StrategyModel, nodeId: string, scope: TreeScope, asOf: string, ds: DatasetConfig = DATASET): NodeSeries {
   const all = completeWeeks(facts, asOf);
   const weeks = all.slice(-SERIES_WEEKS);
   const known = new Set(all);
-  const values = weeks.map((w) => weekValue(facts, nodeId, w, scope, model));
-  const lastYear = weeks.map((w) => (known.has(addDays(w, -364)) ? weekValue(facts, nodeId, addDays(w, -364), scope, model) : null));
+  const values = weeks.map((w) => weekValue(facts, nodeId, w, scope, model, ds));
+  const lastYear = weeks.map((w) => (known.has(addDays(w, -364)) ? weekValue(facts, nodeId, addDays(w, -364), scope, model, ds) : null));
   const bandLow: (number | null)[] = [];
   const bandHigh: (number | null)[] = [];
   for (const w of weeks) {
-    const trail = all.filter((x) => x < w).slice(-8).map((x) => weekValue(facts, nodeId, x, scope, model));
+    const trail = all.filter((x) => x < w).slice(-8).map((x) => weekValue(facts, nodeId, x, scope, model, ds));
     if (trail.length < 4) {
       bandLow.push(null);
       bandHigh.push(null);
@@ -355,11 +360,11 @@ export function buildSeries(facts: WeeklyFact[], model: StrategyModel, nodeId: s
 }
 
 /** Country split of one box, read from the per-country snapshots. */
-export function buildSplit(snapshots: TreeSnapshot[], model: StrategyModel, nodeId: string, weeks: number, compare: TreeCompare): CountrySplit {
+export function buildSplit(snapshots: TreeSnapshot[], model: StrategyModel, nodeId: string, weeks: number, compare: TreeCompare, ds: DatasetConfig = DATASET): CountrySplit {
   const node = model.nodes.find((n) => n.id === nodeId)!;
   // Counts add up across countries; ratios and averages do not, so they get no share.
-  const additive = !!node.binding && node.unit === "count" || node.binding === "revenue_eur";
-  const rows = STRATEGY_COUNTRIES.map((country) => {
+  const additive = isAdditive(node.id, model);
+  const rows = countryCodes(ds).map((country) => {
     const box = snapshots.find((s) => s.scope === country && s.weeks === weeks && s.compare === compare)?.boxes.find((b) => b.id === nodeId);
     return { country, value: box?.value ?? 0, compare: box?.compare ?? 0, change: box?.change ?? 0, share: null as number | null };
   });
@@ -368,7 +373,7 @@ export function buildSplit(snapshots: TreeSnapshot[], model: StrategyModel, node
   return { nodeId, weeks, compare, rows };
 }
 
-export function leverViews(model: StrategyModel, events: TreeEvent[], asOf: string): LeverView[] {
+export function leverViews(model: StrategyModel, events: TreeEvent[], asOf: string, ds: DatasetConfig = DATASET): LeverView[] {
   return model.levers.map((l) => ({
     id: l.id,
     label: l.label,
@@ -378,7 +383,7 @@ export function leverViews(model: StrategyModel, events: TreeEvent[], asOf: stri
     costModel: l.costModel,
     owner: l.owner,
     roles: l.scope.roles,
-    countries: STRATEGY_COUNTRIES.map((country) => {
+    countries: countryCodes(ds).map((country) => {
       if (!l.scope.countries.includes(country)) return { country, status: "not available" as const, constraint: null };
       const paused = events.some((e) => (l.eventIds ?? []).includes(e.id) && e.kind === "programme_pause" && e.country === country && e.start <= asOf && e.end >= asOf);
       return { country, status: paused ? ("paused" as const) : ("live" as const), constraint: l.scope.constraintsByCountry[country] ?? null };
@@ -387,19 +392,20 @@ export function leverViews(model: StrategyModel, events: TreeEvent[], asOf: stri
   }));
 }
 
-export function buildTreeArtifact(facts: WeeklyFact[], orders: OrderFact[], model: StrategyModel, calendar: { event_id: string; name: string; kind: string; country: string | null; start_date: string; end_date: string }[], asOf: string): TreeArtifact {
+export function buildTreeArtifact(facts: MeasureFact[], orders: OrderFact[], model: StrategyModel, calendar: { event_id: string; name: string; kind: string; country: string | null; start_date: string; end_date: string }[], asOf: string, dataset: DatasetConfig = DATASET): TreeArtifact {
   const events: TreeEvent[] = calendar.map((e) => ({ id: e.event_id, name: e.name, kind: e.kind, country: (e.country as StrategyCountry | null) ?? null, start: e.start_date.slice(0, 10), end: e.end_date.slice(0, 10) }));
   const snapshots: TreeSnapshot[] = [];
-  for (const scope of TREE_SCOPES)
+  const scopes: TreeScope[] = ["All", ...countryCodes(dataset)];
+  for (const scope of scopes)
     for (const weeks of TREE_PERIODS) {
-      const ly = buildSnapshot(facts, orders, model, { scope, weeks, compare: "last_year", asOf });
-      snapshots.push(ly, buildSnapshot(facts, orders, model, { scope, weeks, compare: "previous", asOf }, ly.boxes));
+      const ly = buildSnapshot(facts, orders, model, { scope, weeks, compare: "last_year", asOf, dataset });
+      snapshots.push(ly, buildSnapshot(facts, orders, model, { scope, weeks, compare: "previous", asOf, dataset }, ly.boxes));
     }
   const ids = treeOrder(model).map((o) => o.id).filter((id) => computable(model.nodes.find((n) => n.id === id)!, model));
   const series: NodeSeries[] = [];
-  for (const scope of TREE_SCOPES) for (const id of ids) series.push(buildSeries(facts, model, id, scope, asOf));
+  for (const scope of scopes) for (const id of ids) series.push(buildSeries(facts, model, id, scope, asOf, dataset));
   const splits: CountrySplit[] = [];
-  for (const weeks of TREE_PERIODS) for (const compare of TREE_COMPARES) for (const id of ids) splits.push(buildSplit(snapshots, model, id, weeks, compare));
+  for (const weeks of TREE_PERIODS) for (const compare of TREE_COMPARES) for (const id of ids) splits.push(buildSplit(snapshots, model, id, weeks, compare, dataset));
   const all = completeWeeks(facts, asOf);
   return {
     modelId: model.id,
@@ -411,7 +417,8 @@ export function buildTreeArtifact(facts: WeeklyFact[], orders: OrderFact[], mode
     series,
     splits,
     events,
-    levers: leverViews(model, events, asOf),
+    levers: leverViews(model, events, asOf, dataset),
+    countries: dataset.countries,
   };
 }
 

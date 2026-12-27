@@ -143,7 +143,7 @@ describe("executing comparisons and statistics", () => {
     expect(a.chart!.rows.map((x) => x.key)).toEqual(a.groups!.map((g) => g.key));
   });
   it("months without orders show 0 and are not hidden as small groups", async () => {
-    const base = { orderDate: "2026-03-03", orderMonth: "2026-03", channel: "web" as const, storeId: null, storeName: "Online", category: "tents", items: 1, totalEur: 50, discountEur: 0, status: "fulfilled" as const, netEur: 50, isFulfilled: 1, isReturned: 0, isPlaced: 1, country: "Netherlands", region: "Utrecht", city: "Utrecht", segment: "Loyal", loyaltyTier: null, emailConsent: true };
+    const base = { orderDate: "2026-03-03", orderMonth: "2026-03", channel: "web" as const, storeId: null, storeName: "Online", category: "tents", items: 1, totalEur: 50, discountEur: 0, status: "fulfilled" as const, netEur: 50, isFulfilled: 1, isReturned: 0, isPlaced: 1, isRepeat: 0, isReactivation: 0, country: "Netherlands", region: "Utrecht", city: "Utrecht", segment: "Loyal", loyaltyTier: null, emailConsent: true };
     const facts: OrderFact[] = Array.from({ length: 5 }, (_, i) => ({ ...base, orderId: `O${i}`, profileId: `K-0000${i}` }));
     const agent = await openAgentDb([], facts);
     try {

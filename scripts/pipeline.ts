@@ -31,8 +31,8 @@ for (const o of SHIPPED_VERSIONS) evalRuns.push(await runEvals(golden, o, agentD
 
 // Driver tree (issue #20, slice 5). Lever evidence is the why playbook's own answer for the lever's last use.
 const asOf = AS_OF.toISOString().slice(0, 10);
-const brief = buildWeeklyBrief(r.weeklyFacts, DEFAULT_STRATEGY, asOf, r.sourceDailyVolume);
-const tree = buildTreeArtifact(r.weeklyFacts, r.orderFacts, DEFAULT_STRATEGY, r.eventCalendar, asOf);
+const brief = buildWeeklyBrief(r.measureFacts, DEFAULT_STRATEGY, asOf, r.sourceDailyVolume);
+const tree = buildTreeArtifact(r.measureFacts, r.orderFacts, DEFAULT_STRATEGY, r.eventCalendar, asOf);
 for (const view of tree.levers) {
   const lever = DEFAULT_STRATEGY.levers.find((l) => l.id === view.id)!;
   const question = leverEvidenceQuestion(DEFAULT_STRATEGY, lever, tree.events, asOf);

@@ -17,7 +17,7 @@ import { agentDbFor } from "../src/lib/warehouse/agent-db";
 const MIN_SCORE = Number(process.env.EVAL_MIN_SCORE ?? 0.9);
 
 const pipeline = runPipeline();
-const { lite, orderFacts, weeklyFacts } = pipeline;
+const { lite, orderFacts, weeklyFacts, measureFacts } = pipeline;
 const golden = buildGoldenSet(lite, orderFacts, weeklyFacts);
 // the agent's role views in an in-memory DuckDB, built by the same code as the warehouse file
 const agent = await openAgentDb(lite, orderFacts, weeklyFacts, { calendar: pipeline.eventCalendar, volume: pipeline.sourceDailyVolume, exposures: pipeline.campaignExposures });
@@ -65,9 +65,9 @@ const strategyIssues = validateStrategy(DEFAULT_STRATEGY);
 console.log(`${strategyIssues.length ? "✗" : "✓"} strategy model  ${strategyIssues.length ? strategyIssues.join("; ") : DEFAULT_STRATEGY.label}`);
 if (strategyIssues.length) failed = true;
 
-const gaps = identityGaps(weeklyFacts);
-const split = decomposeChildren(weeklyFacts, orderFacts, "net_revenue", "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
-const mix = decomposeMixRate(weeklyFacts, orderFacts, "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
+const gaps = identityGaps(measureFacts);
+const split = decomposeChildren(measureFacts, orderFacts, "net_revenue", "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
+const mix = decomposeMixRate(measureFacts, orderFacts, "2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30");
 const splitOk = !!split && Math.abs(split.parts.reduce((s, p) => s + p.value, 0) - split.change) < 0.05 && Math.abs(mix.mix + mix.rate - mix.change) < 0.05;
 console.log(`${gaps.length || !splitOk ? "✗" : "✓"} tree identities  ${gaps.length ? gaps.slice(0, 3).join("; ") : "counts reproduce each product node"}${splitOk ? "" : "; decompose parts do not add up"}`);
 if (gaps.length || !splitOk) failed = true;

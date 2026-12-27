@@ -7,7 +7,7 @@ import type { StrategyModel } from "@/lib/strategy/types";
 
 const r = runPipeline();
 const asOf = AS_OF.toISOString().slice(0, 10);
-const tree = buildTreeArtifact(r.weeklyFacts, r.orderFacts, DEFAULT_STRATEGY, r.eventCalendar, asOf);
+const tree = buildTreeArtifact(r.measureFacts, r.orderFacts, DEFAULT_STRATEGY, r.eventCalendar, asOf);
 
 describe("driver tree data", () => {
   it("builds every scope, period and comparison", () => {
@@ -15,7 +15,7 @@ describe("driver tree data", () => {
   });
 
   it("uses complete weeks only", () => {
-    const weeks = completeWeeks(r.weeklyFacts, asOf);
+    const weeks = completeWeeks(r.measureFacts, asOf);
     expect(weeks.at(-1)).toBe("2026-11-23");
     for (const s of tree.snapshots) expect(s.to <= asOf).toBe(true);
   });
@@ -84,7 +84,7 @@ describe("driver tree data", () => {
       nodes: [...DEFAULT_STRATEGY.nodes, { ...DEFAULT_STRATEGY.nodes.find((n) => n.id === "repeat_orders")!, id: "basket_size", label: "Basket size", binding: null, driverOf: "revenue_per_order" }],
     };
     expect(treeOrder(edited).map((o) => o.id)).toContain("basket_size");
-    const t = buildTreeArtifact(r.weeklyFacts, r.orderFacts, edited, r.eventCalendar, asOf);
+    const t = buildTreeArtifact(r.measureFacts, r.orderFacts, edited, r.eventCalendar, asOf);
     const box = t.snapshots[0].boxes.find((b) => b.id === "basket_size")!;
     expect(box.planned).toBe(true);
     expect(box.kind).toBe("driver");

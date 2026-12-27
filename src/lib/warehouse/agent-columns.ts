@@ -40,6 +40,6 @@ export const CAMPAIGN_EXPOSURE_COLUMNS: Record<string, string> = {
 /** Column types of marts.order_facts. */
 export const ORDER_FACT_COLUMNS: Record<keyof OrderFact, string> = {
   orderId: "VARCHAR", profileId: "VARCHAR", orderDate: "DATE", orderMonth: "VARCHAR", channel: "VARCHAR", storeId: "VARCHAR", storeName: "VARCHAR", category: "VARCHAR", items: "BIGINT",
-  totalEur: "DOUBLE", discountEur: "DOUBLE", status: "VARCHAR", netEur: "DOUBLE", isFulfilled: "BIGINT", isReturned: "BIGINT", isPlaced: "BIGINT", country: "VARCHAR", region: "VARCHAR", city: "VARCHAR", segment: "VARCHAR",
+  totalEur: "DOUBLE", discountEur: "DOUBLE", status: "VARCHAR", netEur: "DOUBLE", isFulfilled: "BIGINT", isReturned: "BIGINT", isPlaced: "BIGINT", isRepeat: "BIGINT", isReactivation: "BIGINT", country: "VARCHAR", region: "VARCHAR", city: "VARCHAR", segment: "VARCHAR",
   loyaltyTier: "VARCHAR", emailConsent: "BOOLEAN",
 };
