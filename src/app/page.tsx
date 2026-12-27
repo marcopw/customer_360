@@ -7,7 +7,8 @@ import { MATURITY_LEAD, levelName } from "@/lib/ontology/maturity";
 import { QUESTIONS, SCREENS, type QuestionId } from "@/lib/architecture";
 
 const INKS = ["bg-pink", "bg-teal", "bg-yellow"];
-import { getEvalRuns, getImpact, getLinkage, getMeta } from "@/lib/server/artifacts";
+import { getEvalRuns, getImpact, getLinkage, getMeta, getWeeklyBrief } from "@/lib/server/artifacts";
+import { WeeklyBriefCard } from "@/components/weekly-brief";
 import { fixed } from "@/lib/money";
 
 export default function StoryPage() {
@@ -69,6 +70,8 @@ export default function StoryPage() {
         </div>
 
       </section>
+
+      <WeeklyBriefCard brief={getWeeklyBrief()} />
 
       {/* Business questions */}
       <section id="questions" className="scroll-mt-24">
