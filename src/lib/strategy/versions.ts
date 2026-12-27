@@ -24,6 +24,7 @@ const nodes: TreeNode[] = [
     unit: "eur",
     binding: "revenue_eur",
     formula: { op: "product", children: ["placed_orders", "revenue_per_order"] },
+    aliases: ["revenue", "sales"],
     owner: "Commercial lead",
   }),
   node({
