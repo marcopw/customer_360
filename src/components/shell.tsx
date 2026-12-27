@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { BookOpenCheck, Boxes, Database, FlaskConical, GitMerge, Home, LayoutGrid, Layers, Menu, MessageSquareText, Network, ShieldCheck, Sparkles, SquareTerminal, Target, Users, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GROUPS, SCREENS, questionById, screenFor } from "@/lib/architecture";
 import type { Role } from "@/lib/ontology/types";
 import { useApp } from "./providers";
@@ -38,6 +38,32 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const { role, setRole, ontology, versions, setActiveId } = useApp();
+  const menuScroll = useRef<HTMLDivElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const openButton = useRef<HTMLButtonElement>(null);
+
+  // While the phone menu is open only the menu scrolls, not the page behind it.
+  useEffect(() => {
+    if (!open) return;
+    const root = document.documentElement;
+    const opener = openButton.current;
+    const previousOverflow = root.style.overflow;
+    root.style.overflow = "hidden";
+    closeButton.current?.focus({ preventScroll: true });
+    menuScroll.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+
+    const close = () => setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    const desktop = window.matchMedia("(min-width: 64rem)"); // Tailwind lg: the sidebar takes over
+    document.addEventListener("keydown", onKey);
+    desktop.addEventListener("change", close);
+    return () => {
+      root.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKey);
+      desktop.removeEventListener("change", close);
+      opener?.focus({ preventScroll: true });
+    };
+  }, [open]);
 
   const nav = (
     <nav className="flex flex-col gap-6" aria-label="Main">
@@ -53,8 +79,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   <Link
                     href={it.href}
                     onClick={() => setOpen(false)}
+                    aria-current={active ? "page" : undefined}
                     className={clsx(
-                      "flex items-center gap-2.5 rounded-full px-3 py-2 text-[14px] font-bold transition",
+                      "flex items-center gap-2.5 rounded-full px-3 py-2 max-lg:min-h-11 text-[14px] font-bold transition",
                       active ? "bg-fg text-paper" : "text-fg hover:bg-yellow/60",
                     )}
                   >
@@ -81,20 +108,25 @@ export function Shell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {open && (
-        <div className="fixed inset-0 z-40 bg-ink p-6 lg:hidden">
-          <div className="mb-8 flex items-center justify-between">
-            <Brand />
-            <button onClick={() => setOpen(false)} aria-label="Close menu" className="rounded-lg p-2 text-muted hover:text-fg">
+        <div role="dialog" aria-modal="true" aria-label="Menu" className="fixed inset-0 z-40 flex flex-col bg-ink lg:hidden">
+          <div className="flex shrink-0 items-center justify-between border-b-[3px] border-fg px-4 py-3">
+            <Brand onClick={() => setOpen(false)} />
+            <button ref={closeButton} onClick={() => setOpen(false)} aria-label="Close menu" className="flex size-11 items-center justify-center rounded-lg text-muted hover:text-fg">
               <X size={20} />
             </button>
           </div>
-          {nav}
+          <div ref={menuScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-5 pb-10">
+            {nav}
+            <a href={REPO_URL} className="mt-6 flex min-h-11 items-center gap-2 rounded-full border-2 border-fg px-3 py-2 text-[13px] font-bold text-fg hover:bg-yellow" target="_blank" rel="noreferrer">
+              <GithubMark /> Source on GitHub
+            </a>
+          </div>
         </div>
       )}
 
-      <div className="lg:pl-64">
+      <div className="lg:pl-64" inert={open}>
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b-[3px] border-fg bg-ink/95 px-4 py-3 backdrop-blur md:px-8">
-          <button className="rounded-lg p-2 text-muted hover:text-fg lg:hidden" onClick={() => setOpen(true)} aria-label="Open menu">
+          <button ref={openButton} className="flex size-11 shrink-0 items-center justify-center rounded-lg text-muted hover:text-fg lg:hidden" onClick={() => setOpen(true)} aria-label="Open menu">
             <Menu size={20} />
           </button>
           <div className="lg:hidden">
@@ -135,9 +167,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Brand({ compact }: { compact?: boolean }) {
+function Brand({ compact, onClick }: { compact?: boolean; onClick?: () => void }) {
   return (
-    <Link href="/" className="flex items-center gap-2.5 px-2">
+    <Link href="/" onClick={onClick} className="flex items-center gap-2.5 px-2">
       <svg width="34" height="30" viewBox="0 0 34 30" aria-hidden>
         <circle cx="12" cy="13" r="10" fill="#ff48b0" style={{ mixBlendMode: "multiply" }} />
         <circle cx="21" cy="11" r="9" fill="#00a7b5" style={{ mixBlendMode: "multiply" }} />
