@@ -6,6 +6,7 @@
  *  v3  curated and governed (corrected definitions, richer vocabulary, PII and consent policies)
  */
 import { CATEGORIES, CITIES, COUNTRY_NAMES, PLACE_SYNONYMS, STORES } from "../data/reference";
+import { NBA_RULES } from "../profile/nba-rules";
 import { ONLINE } from "../profile/order-facts";
 import type { OntClass, OntMetric, OntPolicy, OntProperty, OntRanking, OntRelation, OntSegment, Ontology } from "./types";
 
@@ -63,6 +64,7 @@ const properties: OntProperty[] = [
     valueSynonyms: placeSynonyms(REGIONS),
   }),
   p({ id: "lifecycle_segment", classId: "customer", label: "Lifecycle segment", synonyms: ["segment", "segments", "lifecycle stage"], description: "RFM lifecycle segment computed by the profile layer.", binding: "segment", datatype: "enum", pii: "none", groupable: true, values: ["Champion", "Loyal", "New", "Promising", "At risk", "Lapsed", "Prospect"] }),
+  p({ id: "next_best_action", classId: "customer", label: "Next best action rule", synonyms: ["next best action", "next best action rule"], description: `The one campaign or action each customer is due, chosen by fixed rules. ${NBA_RULES.map((r) => `${r.id} = ${r.label}`).join(", ")}.`, binding: "nbaRule", datatype: "enum", pii: "none", values: NBA_RULES.map((r) => r.id) }),
   p({ id: "age", classId: "customer", label: "Age", synonyms: ["age", "aged", "years old"], description: "Age from the survived date of birth.", binding: "age", datatype: "number", pii: "sensitive" }),
   p({ id: "recency_days", classId: "customer", label: "Days since last order", synonyms: ["days since last order", "recency"], description: "Days between the last order and the as-of date.", binding: "recencyDays", datatype: "number", pii: "none" }),
   p({ id: "lifetime_value", classId: "customer", label: "Lifetime value", synonyms: ["lifetime value", "clv", "ltv", "customer lifetime value", "value"], description: "Historical net revenue plus predicted 12-month value, in euro.", binding: "clv", datatype: "number", pii: "none" }),
@@ -177,6 +179,36 @@ const segments: OntSegment[] = [
   segment("contacted_support", "Contacted support", ["raised a support ticket", "contacted support", "have contacted support"], "One or more support tickets.", [{ property: "ticket_count", op: ">=", value: 1 }]),
 ];
 
+/**
+ * Campaign audiences: who each campaign in the next best action catalogue is for. The rule decides
+ * who gets it; the lifecycle stage ties the campaign to its segment, so "welcome offer" means
+ * Prospects in Ask, in the audience builder and over MCP, and nobody has to guess (ADR 0033).
+ */
+const CAMPAIGNS: Record<string, { stage?: string; synonyms: string[] }> = {
+  R1: { synonyms: ["service recovery call"] },
+  R2: { stage: "Champion", synonyms: ["early access", "early access offer"] },
+  R3: { stage: "Loyal", synonyms: ["tier upgrade nudge", "loyalty tier upgrade"] },
+  R4: { stage: "Loyal", synonyms: ["loyalty invitation", "loyalty programme invite"] },
+  R5: { stage: "At risk", synonyms: ["win-back offer", "personal win-back offer"] },
+  R6: { stage: "At risk", synonyms: ["win-back content"] },
+  R7: { stage: "Lapsed", synonyms: ["reactivation journey", "reactivation offer", "reactivation campaign"] },
+  R8: { stage: "New", synonyms: ["onboarding series", "onboarding campaign", "onboarding emails"] },
+  R9: { stage: "Prospect", synonyms: ["abandoned basket reminder", "basket reminder", "abandoned cart", "abandoned cart reminder"] },
+  R10: { stage: "Prospect", synonyms: ["welcome campaign", "welcome email", "welcome discount", "first order offer"] },
+  R11: { stage: "Promising", synonyms: ["cross sell", "cross-sell offer", "cross-sell campaign"] },
+};
+
+const campaignAudiences: OntSegment[] = NBA_RULES.map((r) => {
+  const { stage, synonyms } = CAMPAIGNS[r.id];
+  return {
+    ...segment(`campaign_${r.label.toLowerCase().replace(/[^a-z]+/g, "_")}`, r.label, synonyms, `${r.when}.`, [
+      ...(stage ? [{ property: "lifecycle_segment", op: "=" as const, value: stage }] : []),
+      { property: "next_best_action", op: "=", value: r.id },
+    ]),
+    campaign: r.id,
+  };
+});
+
 const rankings: OntRanking[] = [
   { id: "most_valuable", label: "Most valuable customers", synonyms: ["best customers", "most valuable customers"], description: "Ranked by lifetime value.", property: "lifetime_value", order: "desc", defaultLimit: 10 },
   { id: "most_at_risk", label: "Highest churn risk", synonyms: ["highest churn risk", "most likely to churn"], description: "Ranked by churn probability.", property: "churn_risk", order: "desc", defaultLimit: 10 },
@@ -202,7 +234,7 @@ export const V3: Ontology = {
   properties,
   relations,
   metrics,
-  segments,
+  segments: [...segments, ...campaignAudiences],
   rankings,
   policies,
 };
@@ -218,7 +250,8 @@ function deriveV2(): Ontology {
   o.policies = [];
   o.rankings = o.rankings.filter((r) => r.id !== "most_valuable");
   o.relations = o.relations.filter((r) => r.id !== "order_contains_category");
-  o.segments = o.segments.filter((s) => s.id !== "emailable");
+  o.segments = o.segments.filter((s) => s.id !== "emailable" && !s.campaign);
+  o.properties = o.properties.filter((x) => x.id !== "next_best_action");
   const drop = new Set(["vip", "vips", "vip customers", "dormant", "lost customers", "big spenders"]);
   for (const s of o.segments) s.synonyms = s.synonyms.filter((x) => !drop.has(x));
   const active = o.segments.find((s) => s.id === "active")!;

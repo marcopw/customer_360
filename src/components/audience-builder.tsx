@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { CATEGORIES } from "@/lib/data/reference";
 import type { Condition, Ontology } from "@/lib/ontology/types";
+import { baseSegments, disjoint } from "@/lib/ontology/utils";
 import { NBA_RULES } from "@/lib/profile/nba-rules";
 import type { ProfileLite } from "@/lib/profile/types";
 import { SimpleBars } from "./charts";
@@ -102,7 +103,10 @@ export function describeAudience(d: AudienceDef, o: Ontology): string {
 /** Explains a combination that can never match, so an empty result does not look like a bug. */
 function impossible(d: AudienceDef, o: Ontology): string | null {
   if (d.segMode !== "all") return null;
-  const lifecycle = o.segments.filter((s) => d.segIds.includes(s.id) && s.conditions.length === 1 && s.conditions[0].property === "lifecycle_segment" && s.conditions[0].op === "=");
+  const picked = o.segments.filter((s) => d.segIds.includes(s.id));
+  const clash = picked.flatMap((a) => picked.filter((b) => (a.campaign || b.campaign) && disjoint(a, b)).map((b) => [a, b]))[0];
+  if (clash) return `Nobody is in both ${clash[0].label} and ${clash[1].label}, so "all of" them can never match. Each customer has one lifecycle stage and is due one campaign at a time. Use "any of", or pick one.`;
+  const lifecycle = picked.filter((s) => s.conditions.length === 1 && s.conditions[0].property === "lifecycle_segment" && s.conditions[0].op === "=");
   if (lifecycle.length > 1) return `${lifecycle.map((s) => s.label).join(" and ")} are lifecycle stages: a customer is in exactly one at a time, so "all of" them can never match. Use "any of", or combine one stage with segments such as Emailable or High value.`;
   return null;
 }
@@ -149,6 +153,7 @@ export function AudienceBuilder() {
   }, [def, showRemoved, role, ontology.id]);
 
   const allRegions = useMemo(() => [...new Set((rows ?? []).map((r) => r.region).filter(Boolean) as string[])].sort(), [rows]);
+  const campaigns = ontology.segments.filter((s) => s.campaign);
   const consentPolicy = ontology.policies.find((p) => p.kind === "consent_for_activation" && p.roles.includes(role));
   const kPolicy = ontology.policies.find((p) => p.kind === "min_group_size" && p.roles.includes(role));
   const k = Number(kPolicy?.params?.k ?? 0);
@@ -237,10 +242,27 @@ export function AudienceBuilder() {
               <p className="text-[13px] text-muted">This ontology defines no segments. Switch to Level 2 or 3.</p>
             ) : (
               <div className="flex flex-wrap gap-1.5">
-                {ontology.segments.map((s) => (
+                {ontology.segments.filter((s) => !s.campaign).map((s) => (
                   <Pill key={s.id} active={segIds.includes(s.id)} onClick={() => toggle("segIds", s.id)}>
                     <span title={s.definition}>{s.label}</span>
                   </Pill>
+                ))}
+              </div>
+            )}
+            {campaigns.length > 0 && (
+              <div className="mt-3">
+                <p className="mb-1.5 text-[12px] text-muted">Or start from a campaign. The ontology defines who each one is for, and Ask uses the same definition.</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {campaigns.map((s) => (
+                    <Pill key={s.id} active={segIds.includes(s.id)} onClick={() => toggle("segIds", s.id)}>
+                      <span title={s.definition}>{s.label}</span>
+                    </Pill>
+                  ))}
+                </div>
+                {campaigns.filter((s) => segIds.includes(s.id)).map((s) => (
+                  <p key={s.id} className="mt-1.5 text-[12.5px] text-fg">
+                    <span className="font-bold">{s.label}</span> is for {baseSegments(s, ontology).map((b) => b.label).join(", ") || "any segment"}. {s.definition}
+                  </p>
                 ))}
               </div>
             )}
