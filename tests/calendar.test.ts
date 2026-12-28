@@ -31,11 +31,17 @@ describe("calendar (R-TIME-1)", () => {
     expect(resolvePeriod("past 90 days")!.label).toBe("last 90 days");
     expect(resolvePeriod("ytd")!.label).toBe("year to date");
   });
+  it("knows calendar quarters, compared with the same days of the quarter before", () => {
+    expect(resolvePeriod("last quarter")).toMatchObject({ from: "2026-07-01", to: "2026-09-30" });
+    expect(resolvePeriod("this quarter")).toMatchObject({ from: "2026-10-01", to: "2026-11-30" });
+    expect(previousPeriod(resolvePeriod("last quarter")!)).toMatchObject({ from: "2026-04-01", to: "2026-06-30", label: "the quarter before" });
+    expect(previousPeriod(resolvePeriod("this quarter")!)).toMatchObject({ from: "2026-07-01", to: "2026-08-30", label: "the same days of the quarter before" });
+  });
   it("does not guess windows it has no agreement for", async () => {
     expect(resolvePeriod("last 45 days")).toBeNull();
-    expect(resolvePeriod("last quarter")).toBeNull();
+    expect(resolvePeriod("last week")).toBeNull();
     expect(findPeriod("revenue in the last 45 days".split(" "))).toMatchObject({ unknown: "last 45 days" });
-    expect(findPeriod("revenue last quarter".split(" "))).toMatchObject({ unknown: "last quarter" });
+    expect(findPeriod("revenue last week".split(" "))).toMatchObject({ unknown: "last week" });
     expect(findPeriod("what is total revenue".split(" "))).toBeNull();
   });
   it("finds a phrase inside a question", async () => {

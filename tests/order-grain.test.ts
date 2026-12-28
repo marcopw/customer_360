@@ -48,7 +48,7 @@ describe("planner: order grain (R-GRAIN-3, R-GRAIN-4, R-TIME-2)", () => {
   });
   it("abstains on windows nobody agreed on", () => {
     expect(planQuestion("What was revenue in the last 45 days?", V3).unknown).toEqual(["last 45 days"]);
-    expect(planQuestion("What was revenue last quarter?", V3).plan).toBeNull();
+    expect(planQuestion("What was revenue last week?", V3).plan).toBeNull();
   });
   it("still abstains on a store that does not exist", () => {
     expect(planQuestion("What was revenue from the Paris store?", V3).plan).toBeNull();
@@ -61,7 +61,7 @@ describe("plan contract for order grain", () => {
   });
   it("rejects a window that is not the agreed one", () => {
     expect(validatePlan(plan({ metric: "order_revenue", period: { from: "2026-10-01", to: "2026-10-15", label: "last month" } }), V3)[0].message).toMatch(/not 2026-10-01 to 2026-10-15/);
-    expect(validatePlan(plan({ metric: "order_revenue", period: { from: "2026-07-01", to: "2026-09-30", label: "last quarter" } }), V3)[0].message).toMatch(/not an agreed period/);
+    expect(validatePlan(plan({ metric: "order_revenue", period: { from: "2026-07-01", to: "2026-09-30", label: "summer" } }), V3)[0].message).toMatch(/not an agreed period/);
   });
   it("rejects order properties under a customer metric", () => {
     expect(validatePlan(plan({ intent: "group", metric: "total_revenue", groupBy: "order_channel" }), V3)[0].message).toMatch(/order grain.*order_revenue/);

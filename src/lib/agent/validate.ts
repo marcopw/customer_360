@@ -236,7 +236,7 @@ export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
     const { from, to, label: periodLabel } = plan.period;
     const agreed = resolvePeriod(String(periodLabel ?? ""));
     if (!metric || !orderGrain) problems.push({ slot: "period", message: `A period only applies to a metric computed over orders (with an order date)${metric ? `; "${metric.label}" is not one${metric.orderGrain ? `, use ${metric.orderGrain.metric}` : ""}` : ""}.` });
-    if (!agreed) problems.push({ slot: "period", message: `"${periodLabel}" is not an agreed period. Use one of: last month, this month, last year, this year, year to date, last 30 days, last 90 days, last 365 days.` });
+    if (!agreed) problems.push({ slot: "period", message: `"${periodLabel}" is not an agreed period. Use one of: last month, this month, last quarter, this quarter, last year, this year, year to date, last 30 days, last 90 days, last 365 days.` });
     else if (agreed.from !== from || agreed.to !== to) problems.push({ slot: "period", message: `"${agreed.label}" is ${describeWindow(agreed)} (${agreed.from} to ${agreed.to}), not ${from} to ${to}.` });
   }
   if (plan.entity && !/^K-\d{5}$/.test(plan.entity)) problems.push({ slot: "entity", message: `"${plan.entity}" is not a customer id (K- followed by five digits).` });

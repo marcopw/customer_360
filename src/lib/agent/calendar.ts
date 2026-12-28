@@ -47,6 +47,10 @@ export function periodWindows(asOf: Date = AS_OF): Record<string, Period> {
     "this year": { from: iso(utc(y, 0, 1)), to: today, label: "this year" },
     "year to date": { from: iso(utc(y, 0, 1)), to: today, label: "year to date" },
   };
+  // Calendar quarters (January to March, and so on). "This quarter" runs to the as-of date.
+  const q = Math.floor(m / 3) * 3;
+  out["this quarter"] = { from: iso(utc(y, q, 1)), to: today, label: "this quarter" };
+  out["last quarter"] = { from: iso(utc(y, q - 3, 1)), to: iso(utc(y, q, 0)), label: "last quarter" };
   for (const n of ROLLING_DAYS) out[`last ${n} days`] = { from: addDays(today, -(n - 1)), to: today, label: `last ${n} days` };
   // A named month uses the as-of year once that month has started, otherwise the year before.
   const names = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -70,6 +74,9 @@ export function periodWindows(asOf: Date = AS_OF): Record<string, Period> {
 /** Phrases that mean the same window. */
 const ALIASES: Record<string, string> = {
   "previous month": "last month",
+  "previous quarter": "last quarter",
+  "past quarter": "last quarter",
+  "current quarter": "this quarter",
   "past month": "last month",
   "current month": "this month",
   "previous year": "last year",
@@ -102,12 +109,12 @@ export function findPeriod(tokens: string[], asOf: Date = AS_OF): { period: Peri
       const period = resolvePeriod(phrase, asOf);
       if (period) return { period, start: i, end: i + len };
     }
-    // "last 45 days", "past 2 weeks", "last quarter": period-like, but not agreed
+    // "last 45 days", "past 2 weeks", "last week": period-like, but not agreed
     const t = tokens[i];
     if ((t === "last" || t === "past" || t === "previous" || t === "next") && tokens[i + 1]) {
       const n = tokens[i + 1];
       if (/^\d+$/.test(n) && /^(day|days|week|weeks|month|months|year|years)$/.test(tokens[i + 2] ?? "")) return { unknown: `${t} ${n} ${tokens[i + 2]}`, start: i, end: i + 3 };
-      if (/^(week|quarter|weekend|season|summer|winter|spring|autumn|christmas)$/.test(n)) return { unknown: `${t} ${n}`, start: i, end: i + 2 };
+      if (/^(week|weekend|season|summer|winter|spring|autumn|christmas)$/.test(n)) return { unknown: `${t} ${n}`, start: i, end: i + 2 };
     }
   }
   return null;
@@ -120,6 +127,14 @@ export function findPeriod(tokens: string[], asOf: Date = AS_OF): { period: Peri
 export function previousPeriod(p: Period): Period {
   const from = new Date(`${p.from}T00:00:00Z`);
   const isWholeMonth = from.getUTCDate() === 1 && p.to === iso(utc(from.getUTCFullYear(), from.getUTCMonth() + 1, 0));
+  // A quarter (whole, or this quarter so far) is compared with the same days of the quarter before.
+  const isQuarterStart = from.getUTCDate() === 1 && from.getUTCMonth() % 3 === 0;
+  if (isQuarterStart && /quarter/.test(p.label)) {
+    const qFrom = iso(utc(from.getUTCFullYear(), from.getUTCMonth() - 3, 1));
+    const whole = p.to === iso(utc(from.getUTCFullYear(), from.getUTCMonth() + 3, 0));
+    const to = whole ? iso(utc(from.getUTCFullYear(), from.getUTCMonth(), 0)) : addDays(qFrom, days(p.from, p.to) - 1);
+    return { from: qFrom, to, label: whole ? "the quarter before" : "the same days of the quarter before" };
+  }
   if (isWholeMonth) {
     const prev = monthWindow(from.getUTCFullYear(), from.getUTCMonth() - 1, "");
     return { ...prev, label: `the month before (${prev.from.slice(0, 7)})` };
