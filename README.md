@@ -90,7 +90,9 @@ Set a monthly spend limit in each provider's console as the hard stop: on server
 The governed semantic layer is also an MCP server at `/api/mcp` (Streamable HTTP, no sign-in, read-only):
 
 - `list_concepts` returns the metrics, segments, properties, periods, policies and plan shapes,
-- `run_plan` checks a plan against the ontology, applies the policies and runs it.
+- `run_plan` checks a plan against the ontology, applies the policies and runs it,
+- `explain_change` tests why a number moved and grades the evidence,
+- `find_headroom` estimates where a country could grow against a benchmark.
 
 In Claude Code: `claude mcp add --transport http kestrel https://portfoliocustomer360.vercel.app/api/mcp`. In Claude on the web, add the same URL as a custom connector. Every caller has the analyst role, and personal values are placeholders that are never filled in ([ADR 0028](docs/adr/0028-mcp-server.md)).
 
