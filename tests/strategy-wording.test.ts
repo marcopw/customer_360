@@ -14,6 +14,18 @@ describe("strategy wording", () => {
     expect(planQuestion("What is behind the revenue per order trend in october", DEFAULT_ONTOLOGY).plan?.node).toBe("revenue_per_order");
   });
 
+  it("reads cause words as a why question: reason, cause, drove, made, drivers", () => {
+    for (const q of ["What is the reason for revenue change", "What caused the drop in reactivated customers in Belgium in october", "What drove the increase in average order value in Germany in july", "What are the drivers of net revenue", "What made repeat orders go up in the Netherlands in april", "Revenue dropped last month, what is the cause"]) {
+      expect(planQuestion(q, DEFAULT_ONTOLOGY).plan?.intent, q).toBe("diagnose");
+    }
+    expect(planQuestion("What is the reason for revenue change", DEFAULT_ONTOLOGY).plan).toMatchObject({ node: "net_revenue", period: { label: "last month" } });
+  });
+
+  it("keeps a move word without a cause word descriptive", () => {
+    expect(isStrategyQuestion("How did revenue change last month")).toBe(false);
+    expect(isStrategyQuestion("Did revenue increase this year")).toBe(false);
+  });
+
   it("sends only strategy questions past the language model", () => {
     expect(isStrategyQuestion("Explain the revenue trend")).toBe(true);
     expect(isStrategyQuestion("Compare Germany and the Netherlands in terms of growth opportunities")).toBe(true);
