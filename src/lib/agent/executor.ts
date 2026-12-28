@@ -194,6 +194,15 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 };
   }
 
+  if (plan.intent === "options") {
+    if (!plan.country) return abstain("An options memo needs a country.");
+    const db = await dbFor(ctx);
+    applied.add("country");
+    const { runOptions } = await import("./options");
+    const result = await runOptions(db, ctx.role, plan, trace, model);
+    return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 };
+  }
+
   if (plan.intent === "headroom") {
     if (!plan.country || !plan.period) return abstain("Headroom needs a country and a period.");
     const db = await dbFor(ctx);

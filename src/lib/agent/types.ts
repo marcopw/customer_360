@@ -1,7 +1,7 @@
 import type { Condition, ElementRef, Role } from "../ontology/types";
 
 export interface Plan {
-  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose" | "diagnose" | "refute" | "headroom" | "simulate";
+  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose" | "diagnose" | "refute" | "headroom" | "simulate" | "options";
   metric?: string;
   segments: string[];
   filters: Condition[];
@@ -102,6 +102,8 @@ export interface AgentAnswer {
   notice?: string;
   /** When a language model retold a strategy answer: the operators' own words (ADR 0031). */
   fixedText?: string;
+  /** Options memo lines (intent options), ranked, the first recommended unless its verdict is "dont". */
+  options?: OptionLine[];
   /** Findings a retelling must keep (ADR 0031): each is shown, and at least one of its figures must appear. */
   keyFindings?: { what: string; figures: string[] }[];
   /** When the number check rejected a language model's retelling: what the model wrote, shown on request. */
@@ -172,3 +174,20 @@ export const sourceCtx = (s: AgentSource): { db?: AgentDb; rows?: DataRow[] } =>
 export interface AgentDb {
   query(sql: string, params: Record<string, string | number | boolean>, role: import("../ontology/types").Role): Promise<Record<string, unknown>[]>;
 }
+
+/** One lever in an options memo (ADR 0032). Money is euros over the decision horizon. */
+export interface OptionLine {
+  leverId: string;
+  label: string;
+  size?: string;
+  verdict: "roll_out" | "test_first" | "dont";
+  reason: string;
+  grade?: "Associated" | "Tested";
+  revenue?: { low: number; point: number; high: number };
+  cost?: number;
+  net?: { low: number; point: number; high: number };
+  reach?: number;
+  confounded?: string[];
+  test?: { feasible: boolean; holdoutPct: number; treated: number; holdout: number; countries: string[]; detectableEur: number; expectedEur: number };
+}
+

@@ -134,4 +134,23 @@ const simOk = priceLever.sizing?.testedSize === Math.round(planted) && !!aov && 
 console.log(`${simOk ? "✓" : "✗"} simulate vs answer key  5% German price rise: order value ${aov ? `${(aov.low * 100).toFixed(1)}% to ${(aov.high * 100).toFixed(1)}%` : "missing"} (planted +5.0%), orders per customer ${opc ? `${(opc.low * 100).toFixed(1)}% to ${(opc.high * 100).toFixed(1)}%` : "missing"} (planted below 0); 15% ${overCap.status}, marketer ${wrongRole.status}, analyst ${analystSim.status}`);
 if (!simOk) failed = true;
 
+// Options memo against the what-next answer key (slice 3.2): per scenario it recommends the lever with the
+// highest true net value (roll out or test first), or nothing; the decoy is never recommended or rolled out.
+const memoAgent = await openAgentDb(lite, orderFacts, weeklyFacts, { calendar: pipeline.eventCalendar, volume: pipeline.sourceDailyVolume, exposures: pipeline.campaignExposures });
+const memoDb = agentDbFor(memoAgent.con);
+const memoRows: string[] = [];
+let memoOk = true;
+for (const d of decisionKey) {
+  const m = await answerDeterministic(d.scenario.question, DEFAULT_ONTOLOGY, memoDb, d.scenario.role);
+  const top = m.options?.[0];
+  const pick = top && top.verdict !== "dont" ? top.leverId : null;
+  const decoy = m.options?.find((o) => o.leverId === DECOY.leverId);
+  const ok = m.status === "answered" && pick === d.scenario.expected && (!decoy || decoy.verdict === "dont");
+  if (!ok) memoOk = false;
+  memoRows.push(`${ok ? "" : "✗ "}${d.scenario.id} ${pick ? `${top!.verdict === "roll_out" ? "roll out" : "test"} ${pick}` : "nothing"} (expected ${d.scenario.expected ?? "nothing"})`);
+}
+memoAgent.close();
+console.log(`${memoOk ? "✓" : "✗"} options memo vs answer key  ${memoRows.join("; ")}; decoy ${memoOk ? "not recommended" : "check"}`);
+if (!memoOk) failed = true;
+
 process.exit(failed ? 1 : 0);

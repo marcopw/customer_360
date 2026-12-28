@@ -244,10 +244,36 @@ function planSimulate(question: string, model: StrategyModel): PlannerResult | n
   return { plan, links: [], unknown: [], trace };
 }
 
+const OPTIONS = /\b(what (should|could|can) (we|i) do|what (are|is) (our|the|my) (best )?options?|what next|what to do next|how (should|could|can) (we|i) grow|options? memo)\b/;
+const OPTIONS_WORDS = new Set(["what", "should", "could", "can", "we", "i", "do", "to", "grow", "growing", "increase", "raise", "lift", "improve", "boost", "net", "revenue", "sales", "turnover", "options", "option", "memo", "next", "how", "best", "our", "my", "are", "is", "levers", "lever"]);
+
+/** "What should we do to grow net revenue in Belgium?": every lever the role may propose there, with a verdict. */
+function planOptions(question: string): PlannerResult | null {
+  const q = question.toLowerCase();
+  if (!OPTIONS.test(q)) return null;
+  const trace: TraceStep[] = [{ step: "Strategy operator", detail: "options memo" }];
+  const country = countryWords().find(([w]) => hasWord(q, w));
+  if (!country) return { plan: null, links: [], unknown: [], trace, reason: "An options memo needs a country: levers, limits and costs are set per country." };
+  const tokens = tokenize(question);
+  const cw = country[0].split(" ");
+  const covered = tokens.map((t) => OPTIONS_WORDS.has(t) || STRUCTURAL.has(t));
+  for (let i = 0; i <= tokens.length - cw.length; i++) if (cw.every((x, k) => tokens[i + k] === x)) for (let k = 0; k < cw.length; k++) covered[i + k] = true;
+  const unknown = tokens.filter((_, i) => !covered[i]);
+  if (unknown.length) {
+    trace.push({ step: "Check coverage", detail: `Unrecognised: ${unknown.join(", ")}` });
+    return { plan: null, links: [], unknown, trace, reason: `The options memo weighs levers on the goal, net revenue, over the next three months. I can't apply ${unknown.map((u) => `"${u}"`).join(", ")}, so I won't narrow or widen it.` };
+  }
+  trace.push({ step: "Check coverage", detail: "Every word is represented in the plan" });
+  trace.push({ step: "Plan", detail: `options memo for ${country[1]}` });
+  return { plan: { intent: "options", segments: [], filters: [], fields: [], purpose: "analysis", country: country[1] }, links: [], unknown: [], trace };
+}
+
 /** Detect, decompose, why and refute run only when the question names a strategy node. Other questions fall through. */
 function planStrategy(question: string, model: StrategyModel): PlannerResult | null {
   const simulate = planSimulate(question, model);
   if (simulate) return simulate;
+  const options = planOptions(question);
+  if (options) return options;
   const headroom = planHeadroom(question, model);
   if (headroom) return headroom;
   const q = question.toLowerCase();
