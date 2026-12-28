@@ -327,6 +327,18 @@ function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer
       {a.notice && <p className="mb-2 rounded-lg border-[1.5px] border-fg bg-yellow px-2.5 py-1.5 text-[12.5px] text-fg">{a.notice}</p>}
       {v && a.status === "answered" && <p className="font-display text-3xl tabular-nums text-fg">{v}</p>}
       <p className="text-[14px] leading-relaxed text-fg/90">{a.text}</p>
+      {a.fixedText && (
+        <details className="mt-1.5 text-[12.5px] text-muted">
+          <summary className="cursor-pointer underline">Show the operators&apos; own words</summary>
+          <p className="mt-1 text-fg/80">{a.fixedText}</p>
+        </details>
+      )}
+      {a.modelText && (
+        <details className="mt-1.5 text-[12.5px] text-muted">
+          <summary className="cursor-pointer underline">Show what the model wrote</summary>
+          <p className="mt-1 text-fg/80">{a.modelText}</p>
+        </details>
+      )}
       {a.followUpOf && (
         <p className="mb-1 text-[12px] text-muted">
           <span className="font-medium text-fg">Context from the previous answer:</span> {a.followUpOf}.
