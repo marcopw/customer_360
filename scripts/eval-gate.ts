@@ -15,6 +15,7 @@ import { headroomAnswerKey } from "../src/lib/strategy/headroom-key";
 import { answerDeterministic } from "../src/lib/agent/planner";
 import { simulateLever } from "../src/lib/agent/simulate";
 import { DE_PRICE_FACTOR } from "../src/lib/data/causal";
+import { decisionAnswerKey, DECOY } from "../src/lib/strategy/decision-key";
 import { countryCodes } from "../src/lib/dataset/config";
 import KESTREL_BENCHMARKS from "../benchmarks/kestrel.json";
 import { runPipeline } from "../src/lib/pipeline";
@@ -75,6 +76,14 @@ if (strategyIssues.length) failed = true;
 const benchmarkIssues = validateBenchmarks(KESTREL_BENCHMARKS as BenchmarkFile, DEFAULT_STRATEGY, countryCodes());
 console.log(`${benchmarkIssues.length ? "✗" : "✓"} benchmarks  ${benchmarkIssues.length ? benchmarkIssues.join("; ") : `${KESTREL_BENCHMARKS.benchmarks.length} with source and date`}`);
 if (benchmarkIssues.length) failed = true;
+// "What next" answer key (issue #41, slice 3.1): every lever priced with a source, the decoy's past use
+// overlaps the win-back programme, and the true best lever per scenario matches the declared one.
+const decisionKey = decisionAnswerKey(pipeline.orderFacts, DEFAULT_STRATEGY);
+const decoyEvent = pipeline.eventCalendar.find((e) => e.event_id === DECOY.eventId);
+const decoyOk = !!decoyEvent && decoyEvent.start_date >= DECOY.overlaps.from && decoyEvent.end_date <= DECOY.overlaps.to && decisionKey.every((d) => (d.values.find((v) => v.leverId === DECOY.leverId)?.contributionEur ?? 0) === 0);
+const keyOk = decoyOk && !!DEFAULT_STRATEGY.economics && DEFAULT_STRATEGY.levers.every((l) => l.cost) && decisionKey.every((d) => d.best === d.scenario.expected);
+console.log(`${keyOk ? "✓" : "✗"} what-next answer key  ${decisionKey.map((d) => `${d.scenario.id} ${d.scenario.country} as ${d.scenario.role}: ${d.best ?? "nothing"} (expected ${d.scenario.expected ?? "nothing"}; ${d.values.map((v) => `${v.leverId} € ${v.netEur.toFixed(0)}${v.proposable ? "" : " not proposable"}`).join(", ")})`).join("; ")}; decoy ${decoyOk ? "inside the win-back programme, true effect 0" : "wrong"}`);
+if (!keyOk) failed = true;
 const key = headroomAnswerKey(pipeline.causal);
 console.log(`${key.withheldOrders > 0 ? "✓" : "✗"} headroom answer key  ${key.country} vs ${key.benchmarkCountry}: ${key.topNode} first; gap took ${key.withheldOrders} orders, € ${key.withheldRevenue.toFixed(0)} in ${key.from} to ${key.to}`);
 if (key.withheldOrders === 0) failed = true;

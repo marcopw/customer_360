@@ -58,6 +58,12 @@ export function validateStrategy(model: StrategyModel, dataset: DatasetConfig = 
     if (!ids.has(lever.nodeId)) issues.push(`lever ${lever.id} points at missing node ${lever.nodeId}`);
     for (const side of lever.sideEffects ?? []) if (!ids.has(side.nodeId)) issues.push(`lever ${lever.id} side effect names missing node ${side.nodeId}`);
     if (lever.scope.countries.length === 0) issues.push(`lever ${lever.id} has no country in scope`);
+    if (lever.cost) {
+      const c = lever.cost;
+      if (!sourced(c.source)) issues.push(`lever ${lever.id} cost needs a source and a date`);
+      if (!(c.perContactEur >= 0) || !(c.fixedEurPerMonth >= 0)) issues.push(`lever ${lever.id} cost cannot be negative`);
+      if (lever.sizing?.unit === "pct" && c.perContactEur > 0) issues.push(`lever ${lever.id} is a price lever: it has no cost per contact`);
+    }
     for (const country of lever.scope.countries) {
       if (!countryCodes(dataset).includes(country)) issues.push(`lever ${lever.id} names unknown country ${country}`);
       if (!lever.scope.constraintsByCountry[country]) issues.push(`lever ${lever.id} has no constraints for ${country}`);
@@ -75,5 +81,12 @@ export function validateStrategy(model: StrategyModel, dataset: DatasetConfig = 
     }
     if (lever.scope.roles.propose.length === 0 || lever.scope.roles.approve.length === 0) issues.push(`lever ${lever.id} needs propose and approve roles`);
   }
+  if (model.economics) {
+    if (!sourced(model.economics.source)) issues.push("gross margin needs a source and a date");
+    if (!(model.economics.grossMarginPct > 0 && model.economics.grossMarginPct <= 100)) issues.push("gross margin must be between 0% and 100%");
+  }
   return issues;
 }
+
+/** A figure's source: a name and an ISO date, like benchmarks. */
+const sourced = (s: { name?: string; date?: string } | undefined) => !!s?.name?.trim() && /^\d{4}-\d{2}-\d{2}$/.test(s?.date ?? "");

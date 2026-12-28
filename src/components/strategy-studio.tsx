@@ -296,6 +296,19 @@ function LeverEditor({ lever, nodes, countries, onChange }: { lever: Lever; node
             {lever.sizing && <input type="number" min={0} step="any" className={clsx(INPUT, "w-20")} aria-label="Size of the past use" value={lever.sizing.testedSize} onChange={(e) => onChange({ sizing: { ...lever.sizing!, testedSize: Number(e.target.value) } })} />}
           </div>
         </div>
+        <div className="col-span-full flex flex-col gap-1"><span className={LABEL}>Cost (needed to recommend it)</span>
+          {lever.cost ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1 text-[12px] text-muted">€ per contact<input type="number" min={0} step="any" className={clsx(INPUT, "w-20")} value={lever.cost.perContactEur} onChange={(e) => onChange({ cost: { ...lever.cost!, perContactEur: Number(e.target.value) } })} /></label>
+              <label className="flex items-center gap-1 text-[12px] text-muted">€ fixed a month<input type="number" min={0} step="any" className={clsx(INPUT, "w-20")} value={lever.cost.fixedEurPerMonth} onChange={(e) => onChange({ cost: { ...lever.cost!, fixedEurPerMonth: Number(e.target.value) } })} /></label>
+              <input className={clsx(INPUT, "w-80 min-w-0")} aria-label="Source of the cost" placeholder="Source" value={lever.cost.source.name} onChange={(e) => onChange({ cost: { ...lever.cost!, source: { ...lever.cost!.source, name: e.target.value } } })} />
+              <input type="date" className={INPUT} aria-label="Date of the cost" value={lever.cost.source.date} onChange={(e) => onChange({ cost: { ...lever.cost!, source: { ...lever.cost!.source, date: e.target.value } } })} />
+              <button type="button" className="text-[12px] text-faint hover:text-s8" onClick={() => onChange({ cost: undefined })} aria-label="Remove cost">×</button>
+            </div>
+          ) : (
+            <button type="button" className="self-start text-[12.5px] text-muted underline" onClick={() => onChange({ cost: { perContactEur: 0, fixedEurPerMonth: 0, source: { name: "", date: new Date().toISOString().slice(0, 10) } } })}>Add a cost</button>
+          )}
+        </div>
       </div>
       <div className="overflow-x-auto">
         <table className="text-[12.5px]">
