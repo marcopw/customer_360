@@ -85,9 +85,20 @@ Visitors can use the configured models for free within limits:
 
 Set a monthly spend limit in each provider's console as the hard stop: on serverless hosting each instance counts its own budget.
 
+### Connect another AI assistant (MCP)
+
+The governed semantic layer is also an MCP server at `/api/mcp` (Streamable HTTP, no sign-in, read-only):
+
+- `list_concepts` returns the metrics, segments, properties, periods, policies and plan shapes,
+- `run_plan` checks a plan against the ontology, applies the policies and runs it.
+
+In Claude Code: `claude mcp add --transport http kestrel https://portfoliocustomer360.vercel.app/api/mcp`. In Claude on the web, add the same URL as a custom connector. Every caller has the analyst role, and personal values are placeholders that are never filled in ([ADR 0028](docs/adr/0028-mcp-server.md)).
+
 ## Deploy to Vercel
 
 Import the repository in Vercel with default settings. The build command (`npm run build`) runs the pipeline, so the artifacts are generated during the build and bundled with the server functions. Optionally set `ANTHROPIC_API_KEY`, `MISTRAL_API_KEY` and `NEXT_PUBLIC_REPO_URL` as environment variables (not prefixed with `NEXT_PUBLIC_` for keys).
+
+Add a firewall rate-limit rule for the path `/api/mcp`, because that endpoint is open to anyone. The rule lives in the Vercel project, not in this repository.
 
 ## Production mapping
 

@@ -190,6 +190,25 @@ export interface Provider {
   loop: (args: ToolLoopArgs) => Promise<ToolLoopResult>;
 }
 
+/** What a language model may see of a result: personal values replaced by placeholders, long lists cut. */
+export function resultForModel(res: AgentAnswer, redactor: Redactor) {
+  return redactor.redact(
+    {
+      status: res.status,
+      text: res.text,
+      value: res.value,
+      unit: res.unit,
+      label: res.label,
+      groups: res.groups?.slice(0, 20),
+      table: res.table ? { columns: res.table.columns, rows: res.table.rows.slice(0, CAPS.maxCustomers) } : undefined,
+      policies: res.policies,
+      planProblems: res.planProblems,
+      executed: res.executed,
+    },
+    res.personal ?? [],
+  );
+}
+
 /** Runs a question through any provider, with the executor as the only way to data. */
 /** The previous turn, sent back by the browser: its question and validated plan, never its result. */
 export interface PreviousTurn {
@@ -213,22 +232,7 @@ export async function answerWithProvider(
   const citations = new Map<string, ElementRef>();
 
   const redactor = new Redactor();
-  const toModel = (res: AgentAnswer) =>
-    redactor.redact(
-      {
-        status: res.status,
-        text: res.text,
-        value: res.value,
-        unit: res.unit,
-        label: res.label,
-        groups: res.groups?.slice(0, 20),
-        table: res.table ? { columns: res.table.columns, rows: res.table.rows.slice(0, CAPS.maxCustomers) } : undefined,
-        policies: res.policies,
-        planProblems: res.planProblems,
-        executed: res.executed,
-      },
-      res.personal ?? [],
-    );
+  const toModel = (res: AgentAnswer) => resultForModel(res, redactor);
 
   // Follow-up context: the previous plan is validated and re-run now for this role, so the model
   // gets fresh, governed numbers (with placeholders for personal values), never a stored result.
