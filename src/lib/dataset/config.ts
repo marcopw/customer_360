@@ -46,6 +46,7 @@ export const KESTREL_DATASET: DatasetConfig = {
     { kind: "campaign", label: "Campaign", nodes: ["repeat_orders", "placed_orders", "net_revenue", "ordering_customers"] },
     { kind: "programme_pause", label: "Programme pause", nodes: ["reactivated_customers"] },
     { kind: "price_change", label: "Price change", nodes: ["average_order_value", "revenue_per_order", "orders_per_customer", "placed_orders", "net_revenue"] },
+    { kind: "promotion", label: "Promotion", nodes: ["repeat_orders", "placed_orders", "net_revenue", "ordering_customers"] },
   ],
 };
 

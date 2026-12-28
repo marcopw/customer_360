@@ -29,6 +29,15 @@ export const DE_REPEAT_GAP = 0.3;
 export const HEADROOM_FROM = "2026-01-01";
 export const HEADROOM_TO = "2026-06-30";
 
+/**
+ * The decoy of the "what next" answer key (issue #41, slice 3.1): a Belgian loyalty points promotion
+ * that ran inside the win-back programme, in four weeks when Belgian repeat orders happened to be high.
+ * Nothing is planted for it, so its true effect is zero.
+ */
+export const BE_POINTS_ID = "EVT-BE-POINTS";
+export const BE_POINTS_FROM = "2026-07-06";
+export const BE_POINTS_TO = "2026-08-02";
+
 export const OUTAGE_FROM = "2026-06-08";
 export const OUTAGE_TO = "2026-06-10";
 
@@ -262,6 +271,7 @@ export function eventCalendarRows() {
     { event_id: "EVT-BE-WINBACK", name: "BE win-back programme", kind: "campaign", country: "BE", start_date: BE_WINBACK_FROM, end_date: BE_WINBACK_TO, detail: "Win-back programme for inactive Belgian customers." },
     { event_id: "EVT-BE-WINBACK-PAUSE", name: "BE win-back programme paused", kind: "programme_pause", country: "BE", start_date: BE_PAUSE_FROM, end_date: "2026-11-30", detail: "Belgian win-back programme paused." },
     { event_id: "EVT-DE-PRICE", name: "DE price change", kind: "price_change", country: "DE", start_date: DE_PRICE_FROM, end_date: DE_PRICE_FROM, detail: "Price change in Germany." },
+    { event_id: BE_POINTS_ID, name: "BE loyalty points promotion", kind: "promotion", country: "BE", start_date: BE_POINTS_FROM, end_date: BE_POINTS_TO, detail: "Double loyalty points for Belgian members who opened the mailing." },
   ];
   const existing = CAMPAIGNS.map((c) => ({
     event_id: c.id,

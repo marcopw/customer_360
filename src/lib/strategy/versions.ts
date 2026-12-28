@@ -101,6 +101,10 @@ const goal: Goal = {
 const email = (maxContactsPerMonth: number): LeverConstraint => ({ consentRequired: true, maxContactsPerMonth, priceChangeCapPct: 0 });
 const price = (priceChangeCapPct: number): LeverConstraint => ({ consentRequired: false, maxContactsPerMonth: 0, priceChangeCapPct });
 
+/** Planning figures for Kestrel (issue #41, slice 3.1). Invented for the portfolio data, and labelled as such. */
+const RATE_CARD = { name: "Kestrel CRM rate card (synthetic planning figure)", date: "2026-12-01" };
+const ACCOUNTS = { name: "Kestrel management accounts 2026 (synthetic planning figure)", date: "2026-11-30" };
+
 const levers: Lever[] = [
   {
     id: "winback_email",
@@ -112,6 +116,7 @@ const levers: Lever[] = [
     owner: "CRM Marketing",
     eventIds: ["EVT-BE-WINBACK", "EVT-BE-WINBACK-PAUSE"],
     sizing: { unit: "contacts_per_month", testedSize: 1 },
+    cost: { perContactEur: 0.04, fixedEurPerMonth: 400, source: RATE_CARD },
     scope: {
       countries: ["NL", "BE", "DE"],
       constraintsByCountry: { NL: email(2), BE: email(2), DE: email(1) },
@@ -128,6 +133,7 @@ const levers: Lever[] = [
     owner: "CRM Marketing",
     eventIds: ["CMP-NL-SPRING-26"],
     sizing: { unit: "contacts_per_month", testedSize: 1 },
+    cost: { perContactEur: 0.04, fixedEurPerMonth: 600, source: RATE_CARD },
     scope: {
       countries: ["NL", "BE", "DE"],
       constraintsByCountry: { NL: email(2), BE: email(2), DE: email(1) },
@@ -144,10 +150,30 @@ const levers: Lever[] = [
     owner: "Commercial lead",
     eventIds: ["EVT-DE-PRICE"],
     sizing: { unit: "pct", testedSize: 15 },
+    cost: { perContactEur: 0, fixedEurPerMonth: 250, source: RATE_CARD },
     scope: {
       countries: ["NL", "BE", "DE"],
       constraintsByCountry: { NL: price(10), BE: price(10), DE: price(5) },
       roles: { propose: ["steward"], approve: ["steward"], simulate: ["analyst"] },
+    },
+  },
+  {
+    // The decoy of the "what next" answer key: its one past use overlapped the Belgian win-back
+    // programme, so a naive read credits it with the win-back's reactivations. Its true effect is zero.
+    id: "points_promo",
+    label: "Loyalty points promotion",
+    actionType: "programme",
+    nodeId: "repeat_orders",
+    sideEffects: [],
+    costModel: "Points handed out plus a mailing, consent required",
+    owner: "CRM Marketing",
+    eventIds: ["EVT-BE-POINTS"],
+    sizing: { unit: "contacts_per_month", testedSize: 1 },
+    cost: { perContactEur: 0.3, fixedEurPerMonth: 300, source: RATE_CARD },
+    scope: {
+      countries: ["NL", "BE", "DE"],
+      constraintsByCountry: { NL: email(1), BE: email(1), DE: email(1) },
+      roles: { propose: ["marketer"], approve: ["steward"], simulate: ["analyst"] },
     },
   },
 ];
@@ -164,6 +190,7 @@ export const S1: StrategyModel = {
   measures: DEFAULT_MEASURES,
   nodes,
   levers,
+  economics: { grossMarginPct: 45, source: ACCOUNTS },
 };
 
 export const SHIPPED_STRATEGY_VERSIONS: StrategyModel[] = [S1];

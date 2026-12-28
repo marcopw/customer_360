@@ -46,6 +46,30 @@ export interface LeverSizing {
   testedSize: number;
 }
 
+/** Where a figure comes from, like a benchmark: a figure without a source and a date is refused. */
+export interface FigureSource {
+  name: string;
+  date: string;
+}
+
+/**
+ * What one use of a lever costs, in euros (issue #41, slice 3.1). A contact lever pays per contact
+ * plus a fixed cost per month it runs; a price lever has only its fixed cost, because its margin
+ * effect is already in the simulated revenue. A lever without a cost can be shown and simulated,
+ * but never recommended.
+ */
+export interface LeverCost {
+  perContactEur: number;
+  fixedEurPerMonth: number;
+  source: FigureSource;
+}
+
+/** Turns revenue into contribution, so a revenue gain can be set against a cost. */
+export interface Economics {
+  grossMarginPct: number;
+  source: FigureSource;
+}
+
 export interface Lever {
   id: string;
   label: string;
@@ -59,6 +83,8 @@ export interface Lever {
   eventIds?: string[];
   /** Needed to simulate the lever. Without it the lever can be shown but not simulated. */
   sizing?: LeverSizing;
+  /** Needed to recommend the lever in an options memo. */
+  cost?: LeverCost;
   scope: {
     countries: StrategyCountry[];
     constraintsByCountry: Partial<Record<StrategyCountry, LeverConstraint>>;
@@ -100,4 +126,6 @@ export interface StrategyModel {
   measures: MeasureDef[];
   nodes: TreeNode[];
   levers: Lever[];
+  /** Needed for options memos: without it no option can be valued against its cost. */
+  economics?: Economics;
 }
