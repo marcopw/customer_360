@@ -108,7 +108,7 @@ if (!headroomOk) failed = true;
 
 // Simulate against the planted German price rise: per percent of price, order value moves about one percent and frequency falls.
 // A 5% rise must have a range for average order value that holds +5%, and a range for orders per customer below zero.
-// Beyond the German limit, or proposed by a role that may not, it must be refused.
+// An analyst may simulate it. Beyond the German limit, or for a role without the right, it must be refused.
 const simAgent = await openAgentDb(lite, orderFacts, weeklyFacts, { calendar: pipeline.eventCalendar, volume: pipeline.sourceDailyVolume, exposures: pipeline.campaignExposures });
 const simDb = agentDbFor(simAgent.con);
 const planted = (DE_PRICE_FACTOR - 1) * 100;
@@ -116,12 +116,13 @@ const priceLever = DEFAULT_STRATEGY.levers.find((l) => l.id === "price_change")!
 const sim = await simulateLever(simDb, "steward", { intent: "simulate", segments: [], filters: [], fields: [], purpose: "analysis", lever: "price_change", size: 5, country: "Germany", period: { from: "2026-09-01", to: "2026-11-30", label: "last 90 days" } }, []);
 const overCap = await answerDeterministic("What if we raise prices in Germany by 15%?", DEFAULT_ONTOLOGY, simDb, "steward");
 const wrongRole = await answerDeterministic("What if we raise prices in Germany by 5%?", DEFAULT_ONTOLOGY, simDb, "marketer");
+const analystSim = await answerDeterministic("What if we raise prices in Germany by 5%?", DEFAULT_ONTOLOGY, simDb, "analyst");
 simAgent.close();
 const node = (id: string) => ("nodes" in sim ? sim.nodes.find((n) => n.leverNode === id) : undefined);
 const aov = node("average_order_value");
 const opc = node("orders_per_customer");
-const simOk = priceLever.sizing?.testedSize === Math.round(planted) && !!aov && aov.low <= 0.05 && aov.high >= 0.05 && !!opc && opc.high < 0 && overCap.status === "refused" && wrongRole.status === "refused";
-console.log(`${simOk ? "✓" : "✗"} simulate vs answer key  5% German price rise: order value ${aov ? `${(aov.low * 100).toFixed(1)}% to ${(aov.high * 100).toFixed(1)}%` : "missing"} (planted +5.0%), orders per customer ${opc ? `${(opc.low * 100).toFixed(1)}% to ${(opc.high * 100).toFixed(1)}%` : "missing"} (planted below 0); 15% ${overCap.status}, marketer ${wrongRole.status}`);
+const simOk = priceLever.sizing?.testedSize === Math.round(planted) && !!aov && aov.low <= 0.05 && aov.high >= 0.05 && !!opc && opc.high < 0 && overCap.status === "refused" && wrongRole.status === "refused" && analystSim.status === "answered";
+console.log(`${simOk ? "✓" : "✗"} simulate vs answer key  5% German price rise: order value ${aov ? `${(aov.low * 100).toFixed(1)}% to ${(aov.high * 100).toFixed(1)}%` : "missing"} (planted +5.0%), orders per customer ${opc ? `${(opc.low * 100).toFixed(1)}% to ${(opc.high * 100).toFixed(1)}%` : "missing"} (planted below 0); 15% ${overCap.status}, marketer ${wrongRole.status}, analyst ${analystSim.status}`);
 if (!simOk) failed = true;
 
 process.exit(failed ? 1 : 0);

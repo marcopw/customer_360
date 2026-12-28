@@ -11,7 +11,7 @@ The ontology, plan validator, policies and role views were only reachable throug
 * **Role:** every caller is an analyst on the shipped ontology. There is no sign-in, so a role or ontology sent by the caller would be an unproven claim; both are rejected as unknown fields.
 * **Personal data:** an MCP client is a language model, so ADR 0008 applies. Personal values become placeholders such as `[[personal_1]]`. Unlike the Ask page, nothing swaps them back.
 * **Tools:** `list_concepts` (the catalogue, periods, policies and plan shapes) and `run_plan` (the same plan schema, validator and executor as the language-model engines). Raw SQL is not offered, because it would bypass the ontology.
-* **Strategy tools:** `explain_change` (the why playbook, always with its evidence grade) and `find_headroom` (limited to drivers that have a benchmark). The caller names a period and the server sets its dates. Simulating a lever is not offered: the strategy model lets only a marketer or a steward propose one, and every MCP caller is an analyst.
+* **Strategy tools:** `explain_change` (the why playbook, always with its evidence grade), `simulate_lever` and `find_headroom` (limited to drivers that have a benchmark). The caller names a period and the server sets its dates. `simulate_lever` estimates a price or campaign change within the limits per country, which analysts may do since the change to ADR 0026.
 * **Unknown plan fields are errors.** The app's rule that no part of a plan is ever dropped silently also holds for fields the schema does not know.
 
 ## Consequences

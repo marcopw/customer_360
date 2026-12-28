@@ -49,7 +49,7 @@ describe("MCP server", () => {
   ])("serves read-only tools to %s", async (_, options) => {
     const client = await connect(options as ConstructorParameters<typeof Client>[1]);
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["explain_change", "find_headroom", "list_concepts", "run_plan"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["explain_change", "find_headroom", "list_concepts", "run_plan", "simulate_lever"]);
     expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);
     const r = await client.callTool({ name: "run_plan", arguments: { intent: "aggregate", metric: "customer_count" } });
     expect(JSON.parse((r.content as { text: string }[])[0].text)).toMatchObject({ status: "answered", value: 8, role: "analyst" });
@@ -127,6 +127,13 @@ describe("MCP strategy tools", () => {
     const r = JSON.parse((await call("find_headroom", { country: "Germany", benchmark_country: "Netherlands", period: "January to June" })).text);
     expect(r).toMatchObject({ status: "answered", label: "Orders per customer", role: "analyst" });
     expect(r.value).toBeGreaterThan(0);
+  });
+
+  it("simulates within a country's limit and refuses beyond it", async () => {
+    const ok = JSON.parse((await call("simulate_lever", { lever: "price_change", size: 5, country: "Germany" })).text);
+    expect(ok).toMatchObject({ status: "answered", role: "analyst", evidence: { grade: "Associated" } });
+    const over = JSON.parse((await call("simulate_lever", { lever: "price_change", size: 15, country: "Germany" })).text);
+    expect(over).toMatchObject({ status: "refused", policies: ["lever-scope"] });
   });
 
   it("rejects unknown periods, drivers without a benchmark, a country against itself and extra fields", async () => {

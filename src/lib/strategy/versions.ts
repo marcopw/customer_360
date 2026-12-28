@@ -115,7 +115,7 @@ const levers: Lever[] = [
     scope: {
       countries: ["NL", "BE", "DE"],
       constraintsByCountry: { NL: email(2), BE: email(2), DE: email(1) },
-      roles: { propose: ["marketer"], approve: ["steward"] },
+      roles: { propose: ["marketer"], approve: ["steward"], simulate: ["analyst"] },
     },
   },
   {
@@ -131,7 +131,7 @@ const levers: Lever[] = [
     scope: {
       countries: ["NL", "BE", "DE"],
       constraintsByCountry: { NL: email(2), BE: email(2), DE: email(1) },
-      roles: { propose: ["marketer"], approve: ["steward"] },
+      roles: { propose: ["marketer"], approve: ["steward"], simulate: ["analyst"] },
     },
   },
   {
@@ -147,7 +147,7 @@ const levers: Lever[] = [
     scope: {
       countries: ["NL", "BE", "DE"],
       constraintsByCountry: { NL: price(10), BE: price(10), DE: price(5) },
-      roles: { propose: ["steward"], approve: ["steward"] },
+      roles: { propose: ["steward"], approve: ["steward"], simulate: ["analyst"] },
     },
   },
 ];

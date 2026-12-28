@@ -15,7 +15,7 @@ import { Redactor } from "../agent/llm/redact";
 import { catalogue, PlanSchema, resultForModel, RUN_PLAN } from "../agent/llm/shared";
 import { type AgentSource, type Plan, sourceCtx } from "../agent/types";
 import { type Intent, PLAN_CONTRACT } from "../agent/validate";
-import { activeDataset } from "../dataset/config";
+import { activeDataset, countryName } from "../dataset/config";
 import type { Role } from "../ontology/types";
 import { DEFAULT_ONTOLOGY } from "../ontology/versions";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
@@ -25,7 +25,7 @@ export const MCP_INFO = { name: "kestrel-customer-360", version: "1.0.0" };
 
 export const MCP_INSTRUCTIONS = `Governed customer and order metrics of Kestrel Outdoor, a fictional retailer. All data is synthetic.
 Call list_concepts first: it returns the only ids, periods and plan shapes that run_plan accepts. Then send run_plan one complete plan for the whole question.
-Use explain_change for why a number moved and find_headroom for where a country could grow. Repeat the evidence grade with any cause, and call headroom an estimate, not a forecast.
+Use explain_change for why a number moved and find_headroom for where a country could grow, and simulate_lever for what a price or campaign change would have done. Repeat the evidence grade with any cause, and call headroom and simulations estimates, not forecasts.
 If a plan is rejected, fix it using the reason given and keep every part of the question. If a concept is not in the catalogue, say so instead of using a similar one.
 Personal values appear as placeholders such as [[personal_1]] and cannot be revealed. State only figures that are in a result.`;
 
@@ -88,6 +88,14 @@ const headroomInput = z
   })
   .refine((v) => v.country !== v.benchmark_country, { message: "benchmark_country must differ from country.", path: ["benchmark_country"] });
 
+const leverIds = DEFAULT_STRATEGY.levers.filter((l) => l.sizing).map((l) => l.id) as [string, ...string[]];
+const simulateInput = z.strictObject({
+  lever: z.enum(leverIds),
+  size: z.number().min(-100).max(100).describe("In the lever's unit from list_concepts: percent for a price change (negative for a cut), or contacts per customer per month."),
+  country: z.enum(countries()),
+  period: periodInput.optional().describe('The base period, a label from list_concepts. "last 90 days" when left out.'),
+});
+
 /** The ontology catalogue plus the plan shapes run_plan accepts. */
 export function conceptsText(): string {
   const intents = PlanSchema.shape.intent.options as Intent[];
@@ -100,7 +108,12 @@ export function conceptsText(): string {
 
 function strategyText(): string {
   const nodes = DEFAULT_STRATEGY.nodes.map((n) => `- ${n.id}: ${n.label} (${n.unit}). ${n.description}${headroomIds.includes(n.id) ? " Has a benchmark for find_headroom." : ""}`);
-  return `REVENUE TREE (for explain_change and find_headroom, not for run_plan)\n${nodes.join("\n")}\nCountries: ${countries().join(", ")}`;
+  const levers = DEFAULT_STRATEGY.levers.filter((l) => l.sizing).map((l) => {
+    const pct = l.sizing!.unit === "pct";
+    const limits = l.scope.countries.map((c) => `${countryName(c)} ${pct ? `${l.scope.constraintsByCountry[c]?.priceChangeCapPct}%` : l.scope.constraintsByCountry[c]?.maxContactsPerMonth}`);
+    return `- ${l.id}: ${l.label}. Size in ${pct ? "percent, up or down" : "contacts per customer per month"}. Limits: ${limits.join(", ")}.`;
+  });
+  return `REVENUE TREE (for explain_change and find_headroom, not for run_plan)\n${nodes.join("\n")}\nCountries: ${countries().join(", ")}\n\nLEVERS (for simulate_lever)\n${levers.join("\n")}`;
 }
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
@@ -166,5 +179,17 @@ export function registerTools(server: McpServer, source: () => AgentSource) {
       annotations: READ_ONLY,
     },
     ({ country, period, benchmark_country, driver }) => answer({ segments: [], filters: [], fields: [], purpose: "analysis", intent: "headroom", country, period, benchmarkCountry: benchmark_country, node: driver }, source),
+  );
+
+  server.registerTool(
+    "simulate_lever",
+    {
+      title: "Estimate a price or campaign change",
+      description:
+        "Estimates what a lever of a given size would have done to a country's net revenue, as a range with its side effects and evidence, scaled from the lever's past use. Refused beyond the country's limit. Changes nothing, and is not a forecast.",
+      inputSchema: simulateInput,
+      annotations: READ_ONLY,
+    },
+    ({ lever, size, country, period }) => answer({ segments: [], filters: [], fields: [], purpose: "analysis", intent: "simulate", lever, size, country, period: period ?? resolvePeriod("last 90 days")! }, source),
   );
 }
