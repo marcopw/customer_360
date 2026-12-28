@@ -14,6 +14,8 @@ import { ONLINE } from "../profile/order-facts";
 import { compileCustomerQuery, compileOrderQuery, type CustomerQuery, type CustomerScope } from "./sql";
 import { compileDetect, compileMixRate, compileWindow } from "./strategy-sql";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
+import type { StrategyModel } from "../strategy/types";
+import { computable } from "../strategy/tree";
 import { toCamel } from "../warehouse/layers";
 import { decideChart, describeChart, SUPPRESS_WORDS } from "./chart-spec";
 import { explainPlan, metricGrain, PLAN_CONTRACT, shareWords, type Slot, uncoveredSlots, validatePlan } from "./validate";
@@ -72,6 +74,11 @@ export interface ExecuteContext {
   citations?: ElementRef[];
   /** The role views in DuckDB. Every plan runs here as compiled SQL. */
   db?: AgentDb;
+  /**
+   * The strategy model the strategy operators run on. Left out, the shipped model. The ask route
+   * passes a visitor's Studio-approved model after validating it (ADR 0029); CI evals and MCP never do.
+   */
+  strategy?: StrategyModel;
 }
 
 /** Columns each role's customer view masks (see MASKED_PROFILE_COLUMNS): shown masked, never computed on. */
@@ -144,6 +151,7 @@ export async function execute(plan: Plan, ctx: ExecuteContext): Promise<AgentAns
 }
 
 async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal: Set<string>): Promise<AgentAnswer> {
+  const model = ctx.strategy ?? DEFAULT_STRATEGY;
   const o = ctx.ontology;
   /** Records a shown value of a personal (pii or sensitive) property and returns it. */
   const pv = (s: string) => {
@@ -162,15 +170,16 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
   };
 
   if (plan.intent === "diagnose" || plan.intent === "refute") {
-    const node = DEFAULT_STRATEGY.nodes.find((n) => n.id === plan.node);
+    const node = model.nodes.find((n) => n.id === plan.node);
     if (!node || !plan.period) return abstain("That strategy node or period is not defined.");
+    if (!computable(node, model)) return abstain(`${node.label} is planned in this strategy model: it has no data yet.`);
     const db = await dbFor(ctx);
     applied.add("node");
     applied.add("period");
     if (plan.country) applied.add("country");
     if (plan.cause) applied.add("cause");
     const { runDiagnose, runRefute } = await import("./diagnose");
-    const result = plan.intent === "diagnose" ? await runDiagnose(db, ctx.role, plan, trace) : await runRefute(db, ctx.role, plan, trace);
+    const result = plan.intent === "diagnose" ? await runDiagnose(db, ctx.role, plan, trace, model) : await runRefute(db, ctx.role, plan, trace, model);
     return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.8 : 0.2 };
   }
 
@@ -179,7 +188,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     const db = await dbFor(ctx);
     for (const s of ["lever", "size", "country", "period"] as const) applied.add(s);
     const { runSimulate } = await import("./simulate");
-    const result = await runSimulate(db, ctx.role, plan, trace);
+    const result = await runSimulate(db, ctx.role, plan, trace, model);
     // A lever beyond its limits or outside the role's rights is a governance refusal, like a masking policy.
     if (result.status === "refused") policies.push("lever-scope");
     return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 };
@@ -193,13 +202,14 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     if (plan.benchmarkCountry) applied.add("benchmarkCountry");
     if (plan.node) applied.add("node");
     const { runHeadroom } = await import("./headroom");
-    const result = await runHeadroom(db, ctx.role, plan, trace);
+    const result = await runHeadroom(db, ctx.role, plan, trace, model);
     return { ...base, ...result, citations: [...cites.values()], confidence: 0.7 };
   }
 
   if (plan.intent === "detect" || plan.intent === "decompose") {
-    const node = DEFAULT_STRATEGY.nodes.find((n) => n.id === plan.node);
+    const node = model.nodes.find((n) => n.id === plan.node);
     if (!node || !plan.period) return abstain("That strategy node or period is not defined.");
+    if (!computable(node, model)) return abstain(`${node.label} is planned in this strategy model: it has no data yet.`);
     const db = await dbFor(ctx);
     applied.add("node");
     applied.add("period");
@@ -217,7 +227,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     if (plan.intent === "detect") {
       const week = inWindow.at(-1)!;
       const trailFrom = new Date(Date.parse(`${week}T00:00:00Z`) - 56 * 86_400_000).toISOString().slice(0, 10);
-      const q = compileDetect(ctx.role, node.id, week, trailFrom, plan.country);
+      const q = compileDetect(ctx.role, node.id, week, trailFrom, plan.country, model);
       trace.push({ step: "SQL", detail: q.sql.replace(/\n/g, " ") });
       const row = (await db.query(q.sql, q.params, ctx.role))[0] ?? {};
       const value = Number(row.value ?? 0);
@@ -241,7 +251,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     applied.add("decomposeBy");
     const prev = previousPeriod(plan.period);
     const windowValue = async (id: string, from: string, to: string) => {
-      const q = compileWindow(ctx.role, id, from, to, plan.country);
+      const q = compileWindow(ctx.role, id, from, to, plan.country, model);
       trace.push({ step: "SQL", detail: q.sql.replace(/\n/g, " ") });
       return Number((await db.query(q.sql, q.params, ctx.role))[0]?.value ?? 0);
     };
@@ -249,7 +259,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     const was = await windowValue(node.id, prev.from, prev.to);
     const change = now - was;
     if (plan.decomposeBy === "segment") {
-      const q = compileMixRate(ctx.role, plan.period.from, plan.period.to, prev.from, prev.to, plan.country);
+      const q = compileMixRate(ctx.role, plan.period.from, plan.period.to, prev.from, prev.to, plan.country, model);
       trace.push({ step: "SQL", detail: q.sql.replace(/\n/g, " ") });
       const row = (await db.query(q.sql, q.params, ctx.role))[0] ?? {};
       const mix = Number(row.mix ?? 0);
@@ -285,7 +295,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
               { key: a, value: b1 ? (a1 - a0) / b0 : 0 },
               { key: b, value: b0 && b1 ? a1 * (1 / b1 - 1 / b0) : 0 },
             ];
-      for (const part of contrib) parts.push({ ...part, label: DEFAULT_STRATEGY.nodes.find((n) => n.id === part.key)?.label ?? part.key });
+      for (const part of contrib) parts.push({ ...part, label: model.nodes.find((n) => n.id === part.key)?.label ?? part.key });
     }
     return {
       ...base,

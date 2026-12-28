@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { Ontology, Role } from "@/lib/ontology/types";
 import { DEFAULT_ONTOLOGY, SHIPPED_VERSIONS } from "@/lib/ontology/versions";
+import { activeModel, loadStore } from "@/lib/strategy/drafts";
 import { DecisionsProvider } from "./decisions";
 
 interface AppState {
@@ -74,7 +75,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
   );
   const post = useCallback(
     async <T,>(url: string, body: Record<string, unknown> = {}): Promise<T> => {
-      const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ontology, role, ...body }) });
+      // Questions run on this browser's Studio-approved strategy model when one is active (ADR 0029).
+      const strategy = url === "/api/ask" && typeof window !== "undefined" ? activeModel(loadStore(window.localStorage)) : null;
+      const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ontology, role, ...(strategy ? { strategy } : {}), ...body }) });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? `Request failed (${res.status})`);
       return json as T;

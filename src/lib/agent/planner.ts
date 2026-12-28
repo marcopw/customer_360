@@ -13,6 +13,7 @@ import { findPeriod, periodWindows, resolvePeriod, type Period } from "./calenda
 import { eventCalendarRows } from "../data/causal";
 import { activeDataset } from "../dataset/config";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
+import type { StrategyModel } from "../strategy/types";
 import { type Link, type LinkRef, unrepresentedLinks } from "./coverage";
 import { ORDER_INTENTS, metricGrain, propertyGrain } from "./validate";
 
@@ -130,8 +131,8 @@ export interface PlannerResult {
 }
 
 /** Strategy node words come from the model's labels, longest first ("orders per customer" before "orders"). */
-const nodeWords = (): [string, string][] =>
-  DEFAULT_STRATEGY.nodes.flatMap((n) => [n.label, ...(n.aliases ?? [])].map((w): [string, string] => [w.toLowerCase(), n.id])).sort((x, y) => y[0].length - x[0].length);
+const nodeWords = (model: StrategyModel): [string, string][] =>
+  model.nodes.flatMap((n) => [n.label, ...(n.aliases ?? [])].map((w): [string, string] => [w.toLowerCase(), n.id])).sort((x, y) => y[0].length - x[0].length);
 /** Country words come from the active dataset: the name in the data, the name in a sentence and any extra words. */
 const countryWords = (): [string, string][] =>
   activeDataset().countries.flatMap((c) => [c.name, (c.inSentence ?? "").replace(/^the /i, ""), ...(c.words ?? [])].filter(Boolean).map((w): [string, string] => [w.toLowerCase(), c.name]));
@@ -142,7 +143,7 @@ const HEADROOM = /\b(growth opportunit(y|ies)|headroom|room to grow)\b/;
 const HEADROOM_WORDS = new Set(["compare", "growth", "opportunity", "opportunities", "headroom", "room", "grow", "terms", "biggest", "largest", "where", "is", "are", "what", "versus", "vs", "against", "with", "between"]);
 
 /** Headroom: "Compare Germany and the Netherlands in terms of growth opportunities in january to june". */
-function planHeadroom(question: string): PlannerResult | null {
+function planHeadroom(question: string, model: StrategyModel): PlannerResult | null {
   const q = question.toLowerCase();
   if (!HEADROOM.test(q)) return null;
   const trace: TraceStep[] = [{ step: "Strategy operator", detail: "headroom" }];
@@ -159,7 +160,7 @@ function planHeadroom(question: string): PlannerResult | null {
   // No period named: size the last 90 days, and say so in the trace and the answer.
   const found = named ?? { start: 0, end: 0, period: resolvePeriod("last 90 days")! };
   if (!named) trace.push({ step: "Period", detail: "No period named: the last 90 days" });
-  const nodeWord = nodeWords().find(([w]) => q.includes(w));
+  const nodeWord = nodeWords(model).find(([w]) => q.includes(w));
   const covered = tokens.map(() => false);
   const mark = (phrase: string) => {
     const ws = phrase.split(" ");
@@ -195,22 +196,22 @@ const SIZE_UP = /\b(raise|raised|increase|increased|lift|up)\b/;
 const SIZE_DOWN = /\b(lower|lowered|cut|reduce|reduced|decrease|down)\b/;
 
 /** Words that name a lever: its full label, and each word of its label that no other lever uses (stems compared). */
-function leverWords(model = DEFAULT_STRATEGY): [string, string][] {
+function leverWords(model: StrategyModel): [string, string][] {
   const words = (l: string) => l.toLowerCase().split(/[\s-]+/).filter((w) => w.length > 3);
   const out: [string, string][] = model.levers.map((l) => [l.label.toLowerCase(), l.id]);
   for (const l of model.levers) for (const w of words(l.label)) if (model.levers.filter((x) => words(x.label).map(stem).includes(stem(w))).length === 1) out.push([w, l.id]);
   return out.sort((a, b) => b[0].length - a[0].length);
 }
 
-function planSimulate(question: string): PlannerResult | null {
+function planSimulate(question: string, model: StrategyModel): PlannerResult | null {
   const q = question.toLowerCase();
   if (!SIMULATE.test(q)) return null;
   const trace: TraceStep[] = [{ step: "Strategy operator", detail: "simulate" }];
   const tokens = tokenize(question.replace(/(\d)\s*%/g, "$1 %"));
-  const hits = leverWords().filter(([w]) => w.split(" ").every((x) => tokens.some((t) => stem(t) === stem(x))));
+  const hits = leverWords(model).filter(([w]) => w.split(" ").every((x) => tokens.some((t) => stem(t) === stem(x))));
   const levers = [...new Set(hits.map(([, id]) => id))];
-  if (levers.length !== 1) return { plan: null, links: [], unknown: [], trace, reason: levers.length ? "Simulate one lever at a time." : `Name a lever to simulate: ${DEFAULT_STRATEGY.levers.map((l) => l.label.toLowerCase()).join(", ")}.` };
-  const lever = DEFAULT_STRATEGY.levers.find((l) => l.id === levers[0])!;
+  if (levers.length !== 1) return { plan: null, links: [], unknown: [], trace, reason: levers.length ? "Simulate one lever at a time." : `Name a lever to simulate: ${model.levers.map((l) => l.label.toLowerCase()).join(", ")}.` };
+  const lever = model.levers.find((l) => l.id === levers[0])!;
   const country = countryWords().find(([w]) => hasWord(q, w));
   if (!country) return { plan: null, links: [], unknown: [], trace, reason: "Simulate needs a country: limits are set per country." };
   const num = tokens.findIndex((t) => /^\d+(\.\d+)?$/.test(t));
@@ -240,10 +241,10 @@ function planSimulate(question: string): PlannerResult | null {
 }
 
 /** Detect, decompose, why and refute run only when the question names a strategy node. Other questions fall through. */
-function planStrategy(question: string): PlannerResult | null {
-  const simulate = planSimulate(question);
+function planStrategy(question: string, model: StrategyModel): PlannerResult | null {
+  const simulate = planSimulate(question, model);
   if (simulate) return simulate;
-  const headroom = planHeadroom(question);
+  const headroom = planHeadroom(question, model);
   if (headroom) return headroom;
   const q = question.toLowerCase();
   const detect = /\b(outside|normal range|detect)\b/.test(q);
@@ -252,7 +253,7 @@ function planStrategy(question: string): PlannerResult | null {
   // "Explain the revenue trend", "what is behind the drop": the why playbook, in words people use.
   const why = /\b(why|explain|explains|behind|driving|drove)\b/.test(q) || /\btrends?\b/.test(q);
   if (!detect && !decompose && !refute && !why) return null;
-  const nodeWord = nodeWords().find(([w]) => hasWord(q, w));
+  const nodeWord = nodeWords(model).find(([w]) => hasWord(q, w));
   if (!nodeWord) return null;
   const countryWord = countryWords().find(([w]) => hasWord(q, w));
   const tokens = tokenize(question);
@@ -303,10 +304,10 @@ function planStrategy(question: string): PlannerResult | null {
 }
 
 /** True when the question is for a strategy operator (why, detect, decompose, refute, headroom, simulate). */
-export const isStrategyQuestion = (question: string) => planStrategy(question) !== null;
+export const isStrategyQuestion = (question: string, model: StrategyModel = DEFAULT_STRATEGY) => planStrategy(question, model) !== null;
 
-export function planQuestion(question: string, o: Ontology): PlannerResult {
-  const strategy = planStrategy(question);
+export function planQuestion(question: string, o: Ontology, model: StrategyModel = DEFAULT_STRATEGY): PlannerResult {
+  const strategy = planStrategy(question, model);
   if (strategy) return strategy;
   const tokens = tokenize(question);
   const lex = buildLexicon(o);
@@ -733,9 +734,9 @@ export function describePlan(p: Plan, o: Ontology): string {
   return parts.join(" · ");
 }
 
-export async function answerDeterministic(question: string, o: Ontology, source: AgentSource, role: Role): Promise<AgentAnswer> {
+export async function answerDeterministic(question: string, o: Ontology, source: AgentSource, role: Role, strategy?: StrategyModel): Promise<AgentAnswer> {
   const t0 = Date.now();
-  const res = planQuestion(question, o);
+  const res = planQuestion(question, o, strategy);
   const citations: ElementRef[] = res.links
     .filter((l) => l.ref.kind !== "value")
     .map((l) => ({ kind: l.ref.kind as ElementRef["kind"], id: (l.ref as { id: string }).id, label: l.ref.label }));
@@ -753,7 +754,7 @@ export async function answerDeterministic(question: string, o: Ontology, source:
       latencyMs: Date.now() - t0,
     };
   }
-  const { personal: _personal, ...ans } = await execute(res.plan, { ontology: o, ...sourceCtx(source), role, engine: "deterministic", trace: res.trace, citations });
+  const { personal: _personal, ...ans } = await execute(res.plan, { ontology: o, ...sourceCtx(source), role, engine: "deterministic", trace: res.trace, citations, ...(strategy ? { strategy } : {}) });
   void _personal;
   return { ...ans, latencyMs: Date.now() - t0 };
 }
