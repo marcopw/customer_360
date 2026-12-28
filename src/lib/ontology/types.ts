@@ -99,7 +99,7 @@ export interface OntSegment {
   synonyms: string[];
   definition: string;
   conditions: Condition[];
-  /** Set on a campaign audience: the next best action rule that decides who gets this campaign (ADR 0033). */
+  /** Set on a campaign audience: the next best action rule that decides who gets this campaign (ADR 0034). */
   campaign?: string;
 }
 

@@ -381,7 +381,7 @@ export function orderCountMismatch(question: string, plan: Plan, o: Ontology): s
 /**
  * A question that names a campaign is about that campaign's audience in the ontology. A model may
  * otherwise infer one from the name ("welcome offer" sounds like new customers), so a plan that
- * leaves the audience out, or adds a segment that excludes it, is sent back (ADR 0033).
+ * leaves the audience out, or adds a segment that excludes it, is sent back (ADR 0034).
  */
 export function campaignMismatch(question: string, plan: Plan, o: Ontology): string | null {
   const { links } = linkTokens(tokenize(question), buildLexicon(o));

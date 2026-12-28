@@ -182,7 +182,7 @@ const segments: OntSegment[] = [
 /**
  * Campaign audiences: who each campaign in the next best action catalogue is for. The rule decides
  * who gets it; the lifecycle stage ties the campaign to its segment, so "welcome offer" means
- * Prospects in Ask, in the audience builder and over MCP, and nobody has to guess (ADR 0033).
+ * Prospects in Ask, in the audience builder and over MCP, and nobody has to guess (ADR 0034).
  */
 const CAMPAIGNS: Record<string, { stage?: string; synonyms: string[] }> = {
   R1: { synonyms: ["service recovery call"] },
