@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { answerWithProvider, CAPS, providerById } from "@/lib/agent/llm";
-import { answerDeterministic } from "@/lib/agent/planner";
+import { answerDeterministic, isStrategyQuestion } from "@/lib/agent/planner";
 import type { AgentAnswer } from "@/lib/agent/types";
 import { reserve, verifyRequest } from "@/lib/server/ai-guard";
 import { getAgentDb } from "@/lib/server/db";
@@ -26,6 +26,13 @@ export async function POST(req: Request) {
     if (engine === "deterministic") {
       const a = await answerDeterministic(question, ontology, db, role);
       return NextResponse.json(previous && a.status === "abstained" ? { ...a, notice: "The ontology parser answers each question on its own. Pick Claude or Mistral to ask follow-up questions." } : a);
+    }
+
+    // Why, headroom and simulate questions run on the strategy operators, which the language model's
+    // tool does not offer. Answer them directly rather than let the model refuse a question we can answer.
+    if (!previous && isStrategyQuestion(question)) {
+      const a = await answerDeterministic(question, ontology, db, role);
+      return NextResponse.json({ ...a, notice: "A strategy question: answered by the governed strategy operators, without the language model." });
     }
 
     const provider = providerById(engine);

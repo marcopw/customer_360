@@ -25,6 +25,8 @@ export interface TreeNode {
   /** Ratio nodes are derived after counts are aggregated. Children are [numerator, denominator]. */
   /** A diagnostic driver of another node. Drivers are not part of that node's identity formula. */
   driverOf: string | null;
+  /** Other words the business uses for this box ("revenue" for net revenue). The planner matches the longest phrase first. */
+  aliases?: string[];
   normalRange: { method: "trailing_weeks"; weeks: number };
   owner: string;
 }

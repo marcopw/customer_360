@@ -131,12 +131,12 @@ export interface PlannerResult {
 
 /** Strategy node words come from the model's labels, longest first ("orders per customer" before "orders"). */
 const nodeWords = (): [string, string][] =>
-  DEFAULT_STRATEGY.nodes.map((n): [string, string] => [n.label.toLowerCase(), n.id]).sort((x, y) => y[0].length - x[0].length);
+  DEFAULT_STRATEGY.nodes.flatMap((n) => [n.label, ...(n.aliases ?? [])].map((w): [string, string] => [w.toLowerCase(), n.id])).sort((x, y) => y[0].length - x[0].length);
 /** Country words come from the active dataset: the name in the data, the name in a sentence and any extra words. */
 const countryWords = (): [string, string][] =>
   activeDataset().countries.flatMap((c) => [c.name, (c.inSentence ?? "").replace(/^the /i, ""), ...(c.words ?? [])].filter(Boolean).map((w): [string, string] => [w.toLowerCase(), c.name]));
 const hasWord = (q: string, w: string) => new RegExp(`(?<![\\p{L}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "u").test(q);
-const STRATEGY_WORDS = new Set(["outside", "normal", "range", "detect", "decompose", "mix", "rate", "versus", "vs", "or", "change", "changed", "why", "did", "rise", "rose", "fall", "fell", "refute", "cause"]);
+const STRATEGY_WORDS = new Set(["outside", "normal", "range", "detect", "decompose", "mix", "rate", "versus", "vs", "or", "change", "changed", "why", "did", "rise", "rose", "fall", "fell", "refute", "cause", "explain", "explains", "trend", "trends", "behind", "driving", "drove", "happened", "happening", "going", "on"]);
 
 const HEADROOM = /\b(growth opportunit(y|ies)|headroom|room to grow)\b/;
 const HEADROOM_WORDS = new Set(["compare", "growth", "opportunity", "opportunities", "headroom", "room", "grow", "terms", "biggest", "largest", "where", "is", "are", "what", "versus", "vs", "against", "with", "between"]);
@@ -249,16 +249,20 @@ function planStrategy(question: string): PlannerResult | null {
   const detect = /\b(outside|normal range|detect)\b/.test(q);
   const decompose = /\b(decompose|mix or rate|mix versus rate)\b/.test(q);
   const refute = /\brefute\b/.test(q);
-  const why = /\bwhy\b/.test(q);
+  // "Explain the revenue trend", "what is behind the drop": the why playbook, in words people use.
+  const why = /\b(why|explain|explains|behind|driving|drove)\b/.test(q) || /\btrends?\b/.test(q);
   if (!detect && !decompose && !refute && !why) return null;
-  const nodeWord = nodeWords().find(([w]) => q.includes(w));
+  const nodeWord = nodeWords().find(([w]) => hasWord(q, w));
   if (!nodeWord) return null;
   const countryWord = countryWords().find(([w]) => hasWord(q, w));
   const tokens = tokenize(question);
-  const found = findPeriod(tokens);
+  const named = findPeriod(tokens);
+  // A why question without a period explains the last complete month against the month before, and says so.
+  const found = named ?? (why && !refute ? { start: 0, end: 0, period: resolvePeriod("last month")! } : null);
   const cause = refute ? eventCalendarRows().find((e) => q.includes(e.name.toLowerCase()) || q.includes(e.event_id.toLowerCase())) : undefined;
   const intent = refute ? "refute" : why ? "diagnose" : detect ? "detect" : "decompose";
   const trace: TraceStep[] = [{ step: "Strategy operator", detail: intent }];
+  if (!named && found) trace.push({ step: "Period", detail: "No period named: last month" });
   if (!found || "unknown" in found) return { plan: null, links: [], unknown: [], trace, reason: "This strategy question needs an agreed period, such as last month." };
   if (refute && !cause) return { plan: null, links: [], unknown: [], trace, reason: "Refute needs a cause named on the event calendar." };
   const covered = tokens.map(() => false);
@@ -297,6 +301,9 @@ function planStrategy(question: string): PlannerResult | null {
   trace.push({ step: "Plan", detail: `${plan.intent} ${plan.node} ${found.period.label}${plan.country ? ` ${plan.country}` : ""}` });
   return { plan, links: [], unknown: [], trace };
 }
+
+/** True when the question is for a strategy operator (why, detect, decompose, refute, headroom, simulate). */
+export const isStrategyQuestion = (question: string) => planStrategy(question) !== null;
 
 export function planQuestion(question: string, o: Ontology): PlannerResult {
   const strategy = planStrategy(question);

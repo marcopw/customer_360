@@ -9,6 +9,7 @@ import type { AgentAnswer, AgentDb, Plan, TraceStep } from "./types";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
 import { activeDataset, kindNodes } from "../dataset/config";
 import { isAdditive } from "../strategy/measure";
+import { eur, num, pct } from "../money";
 
 export type Grade = "Observed" | "Associated" | "Supported" | "Tested";
 
@@ -173,12 +174,27 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
   const now = await nodeAt(db, role, plan.node!, period.from, period.to, plan.country, trace);
   const was = await nodeAt(db, role, plan.node!, gaps.prev.from, gaps.prev.to, plan.country, trace);
   const move = rel(now, was);
+  // How big the move was, and which formula parts carried it: the explanation starts with the numbers.
+  const show = (v: number) => (node?.unit === "eur" ? eur(v, Math.abs(v) < 1000 ? 2 : 0) : num(v, node?.unit === "ratio" ? 2 : 0));
+  const signed = (r: number) => `${r >= 0 ? "+" : "−"}${pct(Math.abs(r))}`;
+  const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  let size = `${node?.label ?? plan.node} ${moved(period.label)} was ${show(now)} against ${show(was)} from ${day(gaps.prev.from)} to ${day(gaps.prev.to)} (${signed(move)}).`;
+  if (node?.formula?.op === "product" && Math.abs(move) >= MOVE_SHARE) {
+    const parts: string[] = [];
+    for (const child of node.formula.children) {
+      const c = DEFAULT_STRATEGY.nodes.find((n) => n.id === child);
+      const a = await nodeAt(db, role, child, period.from, period.to, plan.country, trace);
+      const b = await nodeAt(db, role, child, gaps.prev.from, gaps.prev.to, plan.country, trace);
+      parts.push(`${(c?.label ?? child).toLowerCase()} ${signed(rel(a, b))}`);
+    }
+    size += ` By formula part: ${parts.join(", ")}.`;
+  }
   if (Math.abs(move) < MOVE_SHARE) {
     return {
       status: "answered",
       label: "normal variation",
       value: now,
-      text: `${node?.label ?? plan.node} ${moved(period.label)} is normal variation. No cause is named.`,
+      text: `${size} That is normal variation. No cause is named.`,
       evidence: { grade: "Observed", cause: null, checks: { dataQuality: true, placebo: false, comparison: false } },
     };
   }
@@ -196,8 +212,8 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
       label: "normal variation",
       value: now,
       text: near
-        ? `${node?.label ?? plan.node} moved ${moved(period.label)}, and ${near.event.name} lines up in time, but the refutation checks did not pass. No cause is named.`
-        : `${node?.label ?? plan.node} moved ${moved(period.label)}. No calendar event explains it, so no cause is named.`,
+        ? `${size} ${near.event.name} lines up in time, but the refutation checks did not pass, so no cause is named.`
+        : `${size} No calendar event explains it, so no cause is named.`,
       evidence: { grade: near ? "Associated" : "Observed", cause: null, checks: near ? { dataQuality: near.result.dataQuality, placebo: near.result.placebo, comparison: near.result.comparison } : { dataQuality: true, placebo: false, comparison: false } },
     };
   }
@@ -222,7 +238,7 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
     status: "answered",
     label: winner.event.name,
     value: now,
-    text: `${winner.event.name} (${winner.event.id}) is the cause of the ${node?.label ?? plan.node} move ${moved(period.label)}. Evidence: ${grade}.${share}${holdout}`,
+    text: `${winner.event.name} (${winner.event.id}) is the cause of the ${node?.label ?? plan.node} move ${moved(period.label)}. Evidence: ${grade}. ${size}${share}${holdout}`,
     evidence: { grade, cause: winner.event.id, checks: { dataQuality: winner.result.dataQuality, placebo: winner.result.placebo, comparison: winner.result.comparison } },
   };
 }
