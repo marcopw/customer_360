@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { execute } from "../src/lib/agent/executor";
 import { answerWithProvider, campaignMismatch, type Provider } from "../src/lib/agent/llm/shared";
@@ -7,10 +6,9 @@ import type { DataRow, Plan } from "../src/lib/agent/types";
 import { baseSegments, disjoint, validateOntology } from "../src/lib/ontology/utils";
 import { V1, V2, V3 } from "../src/lib/ontology/versions";
 import { NBA_RULES } from "../src/lib/profile/nba-rules";
-import type { ProfileLite } from "../src/lib/profile/types";
+import { runPipeline } from "../src/lib/pipeline";
 
-const lite = JSON.parse(readFileSync("data/artifacts/lite.json", "utf8")) as ProfileLite[] | { rows: ProfileLite[] };
-const people = Array.isArray(lite) ? lite : lite.rows;
+const people = runPipeline().lite;
 const rows = people as unknown as DataRow[];
 const campaigns = V3.segments.filter((s) => s.campaign);
 const byRule = (rule: string) => campaigns.find((s) => s.campaign === rule)!;
