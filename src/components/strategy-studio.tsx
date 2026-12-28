@@ -13,6 +13,7 @@ import { activeModel, approveDraft, APPROVER_ROLES, deleteDraft, type DraftStore
 import type { TreeArtifact } from "@/lib/strategy/tree";
 import type { Lever, LeverConstraint, StrategyModel, TreeNode } from "@/lib/strategy/types";
 import { DriverTree } from "./driver-tree";
+import { OptionsMemo } from "./options-memo";
 import { useApp } from "./providers";
 
 const INPUT = "rounded-xl border-2 border-fg/30 bg-panel px-2.5 py-1.5 text-[13px] text-fg outline-none focus:border-fg";
@@ -32,6 +33,7 @@ export function StrategyWorkspace({ shipped, shippedModel, initial }: { shipped:
   const { role } = useApp();
   const [drafts, setDrafts] = useState<DraftStore>({ drafts: [], activeId: null });
   const [editing, setEditing] = useState(false);
+  const [tab, setTab] = useState<"tree" | "options">("tree");
   const [activeTree, setActiveTree] = useState<TreeArtifact | null>(null);
   useEffect(() => {
     const kv = store();
@@ -50,6 +52,16 @@ export function StrategyWorkspace({ shipped, shippedModel, initial }: { shipped:
   const tree = active && activeTree ? activeTree : shipped;
   return (
     <div className="flex flex-col gap-5">
+      <div role="tablist" aria-label="Strategy views" className="flex gap-1.5 border-b-2 border-fg/15">
+        {(["tree", "options"] as const).map((t) => (
+          <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={clsx("-mb-[2px] border-b-[3px] px-3 py-2 text-[14px]", tab === t ? "border-fg font-bold text-fg" : "border-transparent text-muted hover:text-fg")}>
+            {t === "tree" ? "Tree" : "Options"}
+          </button>
+        ))}
+      </div>
+      {tab === "options" && <OptionsMemo countries={tree.countries} />}
+      {tab === "tree" && (
+        <>
       <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
         <button type="button" className={editing ? PRIMARY : BTN} onClick={() => setEditing((e) => !e)}>
           {editing ? "Close the studio" : "Edit the model"}
@@ -69,6 +81,8 @@ export function StrategyWorkspace({ shipped, shippedModel, initial }: { shipped:
       </div>
       {editing && <Studio base={active ?? shippedModel} shippedModel={shippedModel} role={role} drafts={drafts} onDrafts={setDrafts} />}
       {!editing && <DriverTree key={`${tree.modelId}-${tree.modelVersion}`} artifact={tree} initial={initial as never} />}
+        </>
+      )}
     </div>
   );
 }

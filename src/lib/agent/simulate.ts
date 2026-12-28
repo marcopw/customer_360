@@ -198,8 +198,10 @@ export async function simulateLever(db: AgentDb, role: Role, plan: Plan, trace: 
     trace.push({ step: "SQL", detail: sql });
     reach = Number((await db.query(sql, { country }, role))[0]?.n ?? 0);
   }
-  // A send's effect was read over HOLDOUT_READ_DAYS. Spread it over that window rather than stacking whole effects month after month.
-  const units = sizing.unit === "pct" ? size : (size * months) / (HOLDOUT_READ_DAYS / 30.4);
+  // A holdout reads the extra orders of one send, so each send in the window adds that many (size a month times months).
+  // A past use read against other countries is a level change while the lever ran, so it scales with the size only.
+  const sends = sizing.unit === "pct" ? size : size * months;
+  const level = size;
 
   // Combine evidence per node: the widest range over the past uses, the mean of their points.
   const byNode = new Map<string, Effect>();
@@ -218,8 +220,8 @@ export async function simulateLever(db: AgentDb, role: Role, plan: Plan, trace: 
     const base = await value(x.nodeId);
     const parentBase = target.id === node.id ? base : await value(target.id);
     const toPath = async (r: number) => {
-      if (x.kind === "absolute") return parentBase > 0 ? (r * units * reach) / parentBase : 0;
-      const change = r * units;
+      if (x.kind === "absolute") return parentBase > 0 ? (r * sends * reach) / parentBase : 0;
+      const change = r * level;
       if (target.id === node.id || !isAdditive(node.id, model)) return change; // a rate driver moves its part in proportion
       return parentBase > 0 ? (change * base) / parentBase : 0; // a count driver adds its units to its part
     };
