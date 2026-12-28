@@ -57,14 +57,14 @@ export function StrategyWorkspace({ shipped, shippedModel, initial }: { shipped:
         {active ? (
           <>
             <span className="text-muted">
-              Showing your approved model <b className="text-fg">{active.label}</b> v{active.version}, kept in this browser.
+              Showing your approved model <b className="text-fg">{active.label}</b> v{active.version}, kept in this browser. Strategy questions on Ask are answered from it too.
             </span>
             <button type="button" className={BTN} onClick={() => setDrafts(setActive(store()!, null))}>
               Use the shipped model
             </button>
           </>
         ) : (
-          <span className="text-muted">Showing the shipped model v{shippedModel.version}. The agent&apos;s answers always use the shipped model.</span>
+          <span className="text-muted">Showing the shipped model v{shippedModel.version}. Approve an edited model and strategy questions on Ask are answered from it, in this browser only.</span>
         )}
       </div>
       {editing && <Studio base={active ?? shippedModel} shippedModel={shippedModel} role={role} drafts={drafts} onDrafts={setDrafts} />}
