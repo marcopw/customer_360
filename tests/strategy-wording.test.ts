@@ -21,6 +21,12 @@ describe("strategy wording", () => {
     expect(planQuestion("What is the reason for revenue change", DEFAULT_ONTOLOGY).plan).toMatchObject({ node: "net_revenue", period: { label: "last month" } });
   });
 
+  it("reads 'vs last quarter' as this quarter so far against last quarter", () => {
+    const r = planQuestion("What is the reason for the revenue to improve vs last quarter", DEFAULT_ONTOLOGY);
+    expect(r.plan).toMatchObject({ intent: "diagnose", node: "net_revenue", period: { label: "this quarter", from: "2026-10-01", to: "2026-11-30" } });
+    expect(planQuestion("Why did revenue change in the last quarter", DEFAULT_ONTOLOGY).plan?.period?.label).toBe("last quarter");
+  });
+
   it("keeps a move word without a cause word descriptive", () => {
     expect(isStrategyQuestion("How did revenue change last month")).toBe(false);
     expect(isStrategyQuestion("Did revenue increase this year")).toBe(false);

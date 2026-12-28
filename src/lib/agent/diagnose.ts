@@ -161,7 +161,7 @@ function failedCheck(event: EventRow, r: RefuteResult, nodeId: string, model: St
 const shiftYear = (d: string) => `${Number(d.slice(0, 4)) - 1}${d.slice(4) === "-02-29" ? "-02-28" : d.slice(4)}`;
 const moved = (label: string) => (/^(last|this|next)\b/.test(label) ? label : `in ${label}`);
 
-export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[], model: StrategyModel = DEFAULT_STRATEGY): Promise<Pick<AgentAnswer, "status" | "text" | "label" | "evidence" | "value">> {
+export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[], model: StrategyModel = DEFAULT_STRATEGY): Promise<Pick<AgentAnswer, "status" | "text" | "label" | "evidence" | "value" | "keyFindings">> {
   const node = model.nodes.find((n) => n.id === plan.node);
   const period = plan.period!;
   const gaps = await windowGaps(db, role, plan, trace);
@@ -191,7 +191,7 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
   const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   const where = plan.country ? ` in ${plan.country}` : "";
   const dir = move >= 0 ? "up" : "down";
-  let size = `${node?.label ?? plan.node}${where} ${moved(period.label)} (${day(period.from)} to ${day(period.to)}) was ${show(now)}, ${dir} ${pct(Math.abs(move))} on ${show(was)} in the period before (${day(gaps.prev.from)} to ${day(gaps.prev.to)}).`;
+  let size = `${node?.label ?? plan.node}${where} ${moved(period.label)} (${day(period.from)} to ${day(period.to)}) was ${show(now)}, ${dir} ${pct(Math.abs(move))} on ${show(was)} in ${/quarter/.test(gaps.prev.label ?? "") ? gaps.prev.label : "the period before"} (${day(gaps.prev.from)} to ${day(gaps.prev.to)}).`;
   if (node?.formula?.op === "product" && Math.abs(move) >= MOVE_SHARE) {
     const parts: string[] = [];
     for (const child of node.formula.children) {
@@ -231,10 +231,15 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
       lyMove === null
         ? ""
         : ` ${seasonal ? "That is mostly the season: a" : "A"} year earlier the same months moved ${signed(lyMove)}, and against the same period last year it is ${signed(rel(now, lastYear))}.`;
-    const nextStep = ` To dig further, ask why it moved in one country${plan.country ? " against the others" : ""}, or compare it with the same period last year.`;
+    const nextStep = plan.country
+      ? ` To dig further, ask how ${plan.country} compares with the other countries.`
+      : ` To dig further, ask why it moved in one country, such as ${countries()[0]}.`;
+    const keyFindings = [{ what: `the move: ${dir} ${pct(Math.abs(move))}`, figures: [pct(Math.abs(move))] }];
+    if (lyMove !== null) keyFindings.push({ what: seasonal ? `the season: a year earlier the same months moved ${signed(lyMove)}` : `a year earlier the same months moved ${signed(lyMove)}`, figures: [pct(Math.abs(lyMove))] });
     return {
       status: "answered",
       label: "no cause named",
+      keyFindings,
       value: now,
       text: near
         ? `${size}${season} ${near.event.name} (${day(near.event.start)}) lines up in time, but it is not named as the cause: ${failedCheck(near.event, near.result, plan.node!, model)}.${nextStep}`
@@ -262,6 +267,7 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
   return {
     status: "answered",
     label: winner.event.name,
+    keyFindings: [{ what: `the move: ${dir} ${pct(Math.abs(move))}`, figures: [pct(Math.abs(move))] }],
     value: now,
     text: `${winner.event.name} (${winner.event.id}, ${day(winner.event.start)}) is the cause of the ${node?.label ?? plan.node} move ${moved(period.label)}. Evidence: ${grade}. ${size}${share}${holdout} It passed all three checks: the data was complete, the period before did not already move this way, and ${countryOf(winner.event.country!) ?? "its country"} moved more than the countries it did not reach.`,
     evidence: { grade, cause: winner.event.id, checks: { dataQuality: winner.result.dataQuality, placebo: winner.result.placebo, comparison: winner.result.comparison } },

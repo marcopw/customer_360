@@ -49,3 +49,16 @@ describe("narrating a strategy answer", () => {
     expect(n.status).toBe("narrated");
   });
 });
+
+describe("key findings", () => {
+  const withSeason = answer({ keyFindings: [{ what: "the move: up 47,4%", figures: ["47,4%"] }, { what: "the season: a year earlier the same months moved +54,3%", figures: ["54,3%"] }] });
+  it("rejects a retelling that drops the season finding", async () => {
+    const n = await narrateStrategy(fake("Net revenue rose 47% from € 33.576 to € 49.477. No cause is proven."), "Explain the change in revenue", withSeason);
+    expect(n.status).toBe("rejected");
+    expect(n.reason).toMatch(/left out the season/);
+  });
+  it("accepts it when the season is kept, rounded", async () => {
+    const n = await narrateStrategy(fake("Revenue rose 47%, much like the 54% rise a year earlier, so it is mostly the season. No cause is proven."), "Explain the change in revenue", withSeason);
+    expect(n.status).toBe("narrated");
+  });
+});

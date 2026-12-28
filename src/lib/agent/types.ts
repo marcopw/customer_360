@@ -102,6 +102,8 @@ export interface AgentAnswer {
   notice?: string;
   /** When a language model retold a strategy answer: the operators' own words (ADR 0031). */
   fixedText?: string;
+  /** Findings a retelling must keep (ADR 0031): each is shown, and at least one of its figures must appear. */
+  keyFindings?: { what: string; figures: string[] }[];
   /** When the number check rejected a language model's retelling: what the model wrote, shown on request. */
   modelText?: string;
   role: Role;

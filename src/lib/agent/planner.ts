@@ -140,8 +140,8 @@ const hasWord = (q: string, w: string) => new RegExp(`(?<![\\p{L}])${w.replace(/
 /** Words that ask for a cause. Movement words ("change", "drop") count only next to one of these. */
 const WHY = /\b(why|explain|explains|explained|behind|driving|drove|drives|driver|drivers|reason|reasons|cause|causes|caused|trends?)\b|\bwhat (made|led to)\b|\bdue to\b/;
 /** Movement words a why question may carry; they add nothing to the plan beyond the period comparison. */
-const MOVE_WORDS = ["change", "changes", "changing", "drop", "drops", "dropped", "increase", "increases", "increased", "decrease", "decreased", "decline", "declined", "grow", "grew", "growth", "jump", "jumped", "dip", "dipped", "spike", "up", "down", "went", "go", "goes", "move", "moved", "movement", "shift", "shifted", "rising", "falling", "lower", "higher"];
-const STRATEGY_WORDS = new Set([...MOVE_WORDS, "explained", "drives", "driver", "drivers", "reason", "reasons", "causes", "caused", "made", "led", "due", "main", "outside", "normal", "range", "detect", "decompose", "mix", "rate", "versus", "vs", "or", "change", "changed", "why", "did", "rise", "rose", "fall", "fell", "refute", "cause", "explain", "explains", "trend", "trends", "behind", "driving", "drove", "happened", "happening", "going", "on"]);
+const MOVE_WORDS = ["improve", "improved", "improves", "improving", "improvement", "worsen", "worsened", "better", "worse", "change", "changes", "changing", "drop", "drops", "dropped", "increase", "increases", "increased", "decrease", "decreased", "decline", "declined", "grow", "grew", "growth", "jump", "jumped", "dip", "dipped", "spike", "up", "down", "went", "go", "goes", "move", "moved", "movement", "shift", "shifted", "rising", "falling", "lower", "higher"];
+const STRATEGY_WORDS = new Set([...MOVE_WORDS, "compared", "against", "than", "explained", "drives", "driver", "drivers", "reason", "reasons", "causes", "caused", "made", "led", "due", "main", "outside", "normal", "range", "detect", "decompose", "mix", "rate", "versus", "vs", "or", "change", "changed", "why", "did", "rise", "rose", "fall", "fell", "refute", "cause", "explain", "explains", "trend", "trends", "behind", "driving", "drove", "happened", "happening", "going", "on"]);
 
 const HEADROOM = /\b(growth opportunit(y|ies)|headroom|room to grow)\b/;
 const HEADROOM_WORDS = new Set(["compare", "growth", "opportunity", "opportunities", "headroom", "room", "grow", "terms", "biggest", "largest", "where", "is", "are", "what", "versus", "vs", "against", "with", "between"]);
@@ -262,13 +262,15 @@ function planStrategy(question: string, model: StrategyModel): PlannerResult | n
   if (!nodeWord) return null;
   const countryWord = countryWords().find(([w]) => hasWord(q, w));
   const tokens = tokenize(question);
-  const named = findPeriod(tokens);
+  const raw = findPeriod(tokens);
+  const named = vsLast(tokens, raw);
   // A why question without a period explains the last complete month against the month before, and says so.
   const found = named ?? (why && !refute ? { start: 0, end: 0, period: resolvePeriod("last month")! } : null);
   const cause = refute ? eventCalendarRows().find((e) => q.includes(e.name.toLowerCase()) || q.includes(e.event_id.toLowerCase())) : undefined;
   const intent = refute ? "refute" : why ? "diagnose" : detect ? "detect" : "decompose";
   const trace: TraceStep[] = [{ step: "Strategy operator", detail: intent }];
   if (!named && found) trace.push({ step: "Period", detail: "No period named: last month" });
+  if (raw && named && !("unknown" in raw) && !("unknown" in named) && raw.period !== named.period) trace.push({ step: "Period", detail: `Compared with ${raw.period.label}: ${named.period.label} against it` });
   if (!found || "unknown" in found) return { plan: null, links: [], unknown: [], trace, reason: "This strategy question needs an agreed period, such as last month." };
   if (refute && !cause) return { plan: null, links: [], unknown: [], trace, reason: "Refute needs a cause named on the event calendar." };
   const covered = tokens.map(() => false);
@@ -306,6 +308,20 @@ function planStrategy(question: string, model: StrategyModel): PlannerResult | n
   };
   trace.push({ step: "Plan", detail: `${plan.intent} ${plan.node} ${found.period.label}${plan.country ? ` ${plan.country}` : ""}` });
   return { plan, links: [], unknown: [], trace };
+}
+
+/**
+ * "Revenue vs last quarter", "compared with last month": last quarter is the baseline, not the window
+ * explained. The window becomes this quarter (or month) so far, which the why playbook compares with
+ * the same days of the period named.
+ */
+function vsLast(tokens: string[], found: ReturnType<typeof findPeriod>): ReturnType<typeof findPeriod> {
+  if (!found || "unknown" in found) return found;
+  const unit = /^last (month|quarter)$/.exec(found.period.label)?.[1];
+  const before = tokens.slice(Math.max(0, found.start - 2), found.start).join(" ");
+  if (!unit || !/(^|\s)(vs|versus|against|than|on|compared to|compared with)$/.test(before)) return found;
+  const current = resolvePeriod(`this ${unit}`);
+  return current ? { ...found, period: current } : found;
 }
 
 /** True when the question is for a strategy operator (why, detect, decompose, refute, headroom, simulate). */

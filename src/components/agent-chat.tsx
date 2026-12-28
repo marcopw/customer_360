@@ -92,8 +92,8 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
   };
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[1fr_340px]">
-      <div className="flex min-h-[560px] flex-col riso-card rounded-[22px]">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="flex min-h-[560px] min-w-0 flex-col riso-card rounded-[22px]">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
           <span className="text-[12.5px] text-muted">Engine</span>
           <button type="button" onClick={() => setEngine("deterministic")} className={`inline-flex items-center gap-1.5 rounded-xl border-[1.5px] px-2.5 py-1 text-[12.5px] ${engine === "deterministic" ? "border-fg bg-[#ffb3dc] font-bold text-fg" : "border-line text-muted"}`}>
@@ -326,7 +326,9 @@ function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer
       </div>
       {a.notice && <p className="mb-2 rounded-lg border-[1.5px] border-fg bg-yellow px-2.5 py-1.5 text-[12.5px] text-fg">{a.notice}</p>}
       {v && a.status === "answered" && <p className="font-display text-3xl tabular-nums text-fg">{v}</p>}
-      <p className="text-[14px] leading-relaxed text-fg/90">{a.text}</p>
+      <p className="whitespace-pre-line text-[14px] leading-relaxed text-fg/90">
+        <Rich text={a.text} />
+      </p>
       {a.fixedText && (
         <details className="mt-1.5 text-[12.5px] text-muted">
           <summary className="cursor-pointer underline">Show the operators&apos; own words</summary>
@@ -401,3 +403,25 @@ function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer
     </div>
   );
 }
+
+/**
+ * Language models answer in Markdown. Shows **bold** and *italic* as such instead of raw asterisks.
+ * Text only: no links or HTML are rendered from model output.
+ */
+function Rich({ text }: { text: string }) {
+  const parts = text.split(/(\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g);
+  return (
+    <>
+      {parts.map((part, i) =>
+        /^\*\*[^*]+\*\*$/.test(part) ? (
+          <strong key={i} className="font-semibold text-fg">{part.slice(2, -2)}</strong>
+        ) : /^\*[^*]+\*$/.test(part) ? (
+          <em key={i}>{part.slice(1, -1)}</em>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
