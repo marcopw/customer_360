@@ -1,0 +1,98 @@
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { describe, expect, it } from "vitest";
+import type { DataRow } from "../src/lib/agent/types";
+import { MAX_BODY_BYTES, mcpEndpoint } from "../src/lib/mcp/handler";
+import { conceptsText, unknownKeys } from "../src/lib/mcp/server";
+
+const rows: DataRow[] = Array.from({ length: 8 }, (_, i) => ({
+  id: `K-0000${i + 1}`,
+  name: `Anna Jansen${i}`,
+  email: `anna${i}@example.nl`,
+  phone: `3161234567${i}`,
+  postcode: "1011 AB",
+  age: 30 + i,
+  region: i < 6 ? "Utrecht" : "Zeeland",
+  country: "Netherlands",
+  segment: "Loyal",
+  clv: 1000 + i * 100,
+  revenue: 500,
+  orders: 3,
+  churnRisk: 0.2,
+  city: "Utrecht",
+}));
+
+const endpoint = mcpEndpoint(() => rows);
+const URL_ = "http://localhost/api/mcp";
+
+async function connect(options?: ConstructorParameters<typeof Client>[1]) {
+  const client = new Client({ name: "test", version: "1.0.0" }, options);
+  await client.connect(new StreamableHTTPClientTransport(new URL(URL_), { fetch: (url, init) => endpoint(new Request(url, init)) }));
+  return client;
+}
+async function runPlan(plan: Record<string, unknown>) {
+  const client = await connect();
+  const r = await client.callTool({ name: "run_plan", arguments: plan });
+  await client.close();
+  const text = (r.content as { text: string }[])[0].text;
+  return { isError: Boolean(r.isError), text };
+}
+
+describe("MCP server", () => {
+  it.each([
+    ["older handshake clients", undefined],
+    ["2026-07-28 clients", { versionNegotiation: { mode: { pin: "2026-07-28" } } }],
+  ])("serves two read-only tools to %s", async (_, options) => {
+    const client = await connect(options as ConstructorParameters<typeof Client>[1]);
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual(["list_concepts", "run_plan"]);
+    expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);
+    const r = await client.callTool({ name: "run_plan", arguments: { intent: "aggregate", metric: "customer_count" } });
+    expect(JSON.parse((r.content as { text: string }[])[0].text)).toMatchObject({ status: "answered", value: 8, role: "analyst" });
+    await client.close();
+  });
+
+  it("lists concepts and only the plan shapes run_plan accepts", () => {
+    const text = conceptsText();
+    expect(text).toContain("average_clv");
+    expect(text).toContain("- pareto:");
+    expect(text).not.toMatch(/^- (simulate|headroom|diagnose):/m);
+  });
+
+  it("never returns personal values, masked or not", async () => {
+    const { text } = await runPlan({ intent: "rank", rank: { property: "lifetime_value", order: "desc", limit: 3 } });
+    expect(text).toContain("[[personal_1]]");
+    expect(text).not.toMatch(/Anna|Jansen|A•|@/);
+    const lookup = await runPlan({ intent: "lookup", entity: "K-00001", fields: ["email_address"] });
+    expect(JSON.parse(lookup.text).status).toBe("refused");
+    expect(lookup.text).not.toMatch(/anna|example\.nl/);
+  });
+
+  it("hides groups under five customers", async () => {
+    const { text } = await runPlan({ intent: "group", metric: "customer_count", groupBy: "region" });
+    expect(text).toContain("Utrecht");
+    expect(text).not.toContain("Zeeland");
+  });
+
+  it("does not let the caller choose a role or an ontology", async () => {
+    for (const extra of [{ role: "steward" }, { ontology: { policies: [] } }]) {
+      const r = await runPlan({ intent: "aggregate", metric: "customer_count", ...extra });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain("Unknown plan field");
+    }
+  });
+
+  it("explains a plan that breaks the contract", async () => {
+    const r = await runPlan({ intent: "aggregate", metric: "made_up_metric" });
+    expect(r.isError).toBe(true);
+    expect(JSON.parse(r.text).planProblems[0]).toContain("made_up_metric");
+  });
+
+  it("finds unknown fields at any depth", () => {
+    expect(unknownKeys({ a: 1, rank: { x: 1, y: 2 }, f: [{ p: 1, q: 2 }] }, { a: 1, rank: { x: 1 }, f: [{ p: 1 }] })).toEqual(["rank.y", "f[0].q"]);
+  });
+
+  it("rejects oversized requests", async () => {
+    const res = await endpoint(new Request(URL_, { method: "POST", headers: { "content-type": "application/json" }, body: "x".repeat(MAX_BODY_BYTES + 1) }));
+    expect(res.status).toBe(413);
+  });
+});
