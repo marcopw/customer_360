@@ -7,6 +7,7 @@ import { previousPeriod } from "./calendar";
 import { compileHoldout, compileCalendar, compileFeedGaps, compilePeriodNode } from "./refute-sql";
 import type { AgentAnswer, AgentDb, Plan, TraceStep } from "./types";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
+import type { StrategyModel } from "../strategy/types";
 import { activeDataset, kindNodes } from "../dataset/config";
 import { isAdditive } from "../strategy/measure";
 import { eur, num, pct } from "../money";
@@ -17,7 +18,7 @@ export type Grade = "Observed" | "Associated" | "Supported" | "Tested";
 const countryOf = (code: string) => activeDataset().countries.find((c) => c.code === code)?.name;
 const countries = () => activeDataset().countries.map((c) => c.name);
 /** Volume nodes (counts and sums) can lose rows to a feed gap; ratios mostly cannot. */
-const isVolume = (nodeId: string) => isAdditive(nodeId, DEFAULT_STRATEGY);
+const isVolume = (nodeId: string, model: StrategyModel) => isAdditive(nodeId, model);
 /** A period move smaller than this is normal variation. */
 export const MOVE_SHARE = 0.1;
 
@@ -47,8 +48,8 @@ export interface RefuteResult {
   placeboMove: number;
 }
 
-async function nodeAt(db: AgentDb, role: Role, node: string, from: string, to: string, country: string | undefined, trace: TraceStep[]) {
-  const q = compilePeriodNode(role, node, from, to, country);
+async function nodeAt(db: AgentDb, role: Role, node: string, from: string, to: string, country: string | undefined, trace: TraceStep[], model: StrategyModel) {
+  const q = compilePeriodNode(role, node, from, to, country, model);
   trace.push({ step: "SQL", detail: q.sql.replace(/\n/g, " ") });
   return Number((await db.query(q.sql, q.params, role))[0]?.value ?? 0);
 }
@@ -92,15 +93,15 @@ async function windowGaps(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[
   return { asked, prior, placebo, prev, before };
 }
 
-export async function refuteCause(db: AgentDb, role: Role, plan: Plan, event: EventRow, trace: TraceStep[]): Promise<RefuteResult> {
+export async function refuteCause(db: AgentDb, role: Role, plan: Plan, event: EventRow, trace: TraceStep[], model: StrategyModel = DEFAULT_STRATEGY): Promise<RefuteResult> {
   const period = plan.period!;
   const { asked: askedGaps, prior, placebo: placeboGaps, prev, before } = await windowGaps(db, role, plan, trace);
   const gaps = [...askedGaps, ...prior, ...placeboGaps];
   // Measure the scope the question asked for. An unscoped question is not rewritten to the event's country.
   const country = plan.country;
-  const now = await nodeAt(db, role, plan.node!, period.from, period.to, country, trace);
-  const was = await nodeAt(db, role, plan.node!, prev.from, prev.to, country, trace);
-  const placeboWas = await nodeAt(db, role, plan.node!, before.from, before.to, country, trace);
+  const now = await nodeAt(db, role, plan.node!, period.from, period.to, country, trace, model);
+  const was = await nodeAt(db, role, plan.node!, prev.from, prev.to, country, trace, model);
+  const placeboWas = await nodeAt(db, role, plan.node!, before.from, before.to, country, trace, model);
   const asked = rel(now, was);
   const placeboMove = rel(was, placeboWas);
   const dir = Math.sign(asked) || 1;
@@ -110,8 +111,8 @@ export async function refuteCause(db: AgentDb, role: Role, plan: Plan, event: Ev
   if (eventCountry && (!plan.country || plan.country === eventCountry)) {
     const moves = [];
     for (const c of countries()) {
-      const a = await nodeAt(db, role, plan.node!, period.from, period.to, c, trace);
-      const b = await nodeAt(db, role, plan.node!, prev.from, prev.to, c, trace);
+      const a = await nodeAt(db, role, plan.node!, period.from, period.to, c, trace, model);
+      const b = await nodeAt(db, role, plan.node!, prev.from, prev.to, c, trace, model);
       moves.push({ c, change: a - b, move: rel(a, b) * dir });
     }
     const mine = moves.find((m) => m.c === eventCountry);
@@ -121,7 +122,7 @@ export async function refuteCause(db: AgentDb, role: Role, plan: Plan, event: Ev
     comparison = !!mine && mine.move > 0 && largest && carries;
   }
   // A one-month volume baseline that contains a feed gap is not usable. A longer window still runs.
-  const baselineGap = isVolume(plan.node!) && prior.length > 0 && monthEnd(prev.from) === prev.to;
+  const baselineGap = isVolume(plan.node!, model) && prior.length > 0 && monthEnd(prev.from) === prev.to;
   const dataQuality = askedGaps.length === 0 && placeboGaps.length === 0 && !baselineGap;
   return { passed: dataQuality && placebo && comparison, dataQuality, placebo, comparison, gaps, asked, placeboMove };
 }
@@ -150,8 +151,8 @@ async function exposuresExist(db: AgentDb, role: Role, campaignId: string, trace
 
 const moved = (label: string) => (/^(last|this|next)\b/.test(label) ? label : `in ${label}`);
 
-export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[]): Promise<Pick<AgentAnswer, "status" | "text" | "label" | "evidence" | "value">> {
-  const node = DEFAULT_STRATEGY.nodes.find((n) => n.id === plan.node);
+export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[], model: StrategyModel = DEFAULT_STRATEGY): Promise<Pick<AgentAnswer, "status" | "text" | "label" | "evidence" | "value">> {
+  const node = model.nodes.find((n) => n.id === plan.node);
   const period = plan.period!;
   const gaps = await windowGaps(db, role, plan, trace);
   if (gaps.asked.length) {
@@ -162,7 +163,7 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
       evidence: { grade: "Observed", cause: null, checks: { dataQuality: false, placebo: false, comparison: false } },
     };
   }
-  const volumeBaselineGap = isVolume(plan.node!) && gaps.prior.length > 0 && monthEnd(gaps.prev.from) === gaps.prev.to;
+  const volumeBaselineGap = isVolume(plan.node!, model) && gaps.prior.length > 0 && monthEnd(gaps.prev.from) === gaps.prev.to;
   if (volumeBaselineGap) {
     return {
       status: "answered",
@@ -171,8 +172,8 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
       evidence: { grade: "Observed", cause: null, checks: { dataQuality: false, placebo: false, comparison: false } },
     };
   }
-  const now = await nodeAt(db, role, plan.node!, period.from, period.to, plan.country, trace);
-  const was = await nodeAt(db, role, plan.node!, gaps.prev.from, gaps.prev.to, plan.country, trace);
+  const now = await nodeAt(db, role, plan.node!, period.from, period.to, plan.country, trace, model);
+  const was = await nodeAt(db, role, plan.node!, gaps.prev.from, gaps.prev.to, plan.country, trace, model);
   const move = rel(now, was);
   // How big the move was, and which formula parts carried it: the explanation starts with the numbers.
   const show = (v: number) => (node?.unit === "eur" ? eur(v, Math.abs(v) < 1000 ? 2 : 0) : num(v, node?.unit === "ratio" ? 2 : 0));
@@ -182,9 +183,9 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
   if (node?.formula?.op === "product" && Math.abs(move) >= MOVE_SHARE) {
     const parts: string[] = [];
     for (const child of node.formula.children) {
-      const c = DEFAULT_STRATEGY.nodes.find((n) => n.id === child);
-      const a = await nodeAt(db, role, child, period.from, period.to, plan.country, trace);
-      const b = await nodeAt(db, role, child, gaps.prev.from, gaps.prev.to, plan.country, trace);
+      const c = model.nodes.find((n) => n.id === child);
+      const a = await nodeAt(db, role, child, period.from, period.to, plan.country, trace, model);
+      const b = await nodeAt(db, role, child, gaps.prev.from, gaps.prev.to, plan.country, trace, model);
       parts.push(`${(c?.label ?? child).toLowerCase()} ${signed(rel(a, b))}`);
     }
     size += ` By formula part: ${parts.join(", ")}.`;
@@ -201,7 +202,7 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
   const calendar = await events(db, role, trace);
   const candidates = calendar.filter((e) => isChange(e, period.from, period.to) && kindNodes(e.kind).includes(plan.node!) && (!plan.country || !e.country || countryOf(e.country) === plan.country));
   const ranked: { event: EventRow; result: RefuteResult }[] = [];
-  for (const event of candidates) ranked.push({ event, result: await refuteCause(db, role, plan, event, trace) });
+  for (const event of candidates) ranked.push({ event, result: await refuteCause(db, role, plan, event, trace, model) });
   const checksPassed = (r: RefuteResult) => Number(r.dataQuality) + Number(r.placebo) + Number(r.comparison);
   ranked.sort((a, b) => Number(b.result.passed) - Number(a.result.passed) || checksPassed(b.result) - checksPassed(a.result) || Number(!!b.event.country) - Number(!!a.event.country));
   const winner = ranked.find((r) => r.result.passed && r.event.country);
@@ -229,8 +230,8 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
   let share = "";
   if (!plan.country && winner.event.country) {
     const c = countryOf(winner.event.country);
-    const cNow = await nodeAt(db, role, plan.node!, period.from, period.to, c, trace);
-    const cWas = await nodeAt(db, role, plan.node!, gaps.prev.from, gaps.prev.to, c, trace);
+    const cNow = await nodeAt(db, role, plan.node!, period.from, period.to, c, trace, model);
+    const cWas = await nodeAt(db, role, plan.node!, gaps.prev.from, gaps.prev.to, c, trace, model);
     const word = now >= was ? "rise" : "fall";
     share = ` The ${word} is mostly in ${c} (${(cNow - cWas).toFixed(0)} of ${(now - was).toFixed(0)}).`;
   }
@@ -243,14 +244,14 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
   };
 }
 
-export async function runRefute(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[]): Promise<Pick<AgentAnswer, "status" | "text" | "label" | "evidence">> {
+export async function runRefute(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[], model: StrategyModel = DEFAULT_STRATEGY): Promise<Pick<AgentAnswer, "status" | "text" | "label" | "evidence">> {
   const calendar = await events(db, role, trace);
   const event = calendar.find((e) => e.id === plan.cause);
   if (!event) return { status: "abstained", text: "That cause is not on the event calendar.", label: undefined, evidence: undefined };
   if (plan.country && event.country && countryOf(event.country) !== plan.country) {
     return { status: "answered", label: "does not apply", text: `${event.name} (${event.id}) does not apply to ${plan.country}.`, evidence: { grade: "Observed", cause: null, checks: { dataQuality: false, placebo: false, comparison: false } } };
   }
-  const result = await refuteCause(db, role, plan, event, trace);
+  const result = await refuteCause(db, role, plan, event, trace, model);
   const label = result.passed ? "passed" : "failed";
   return {
     status: "answered",
