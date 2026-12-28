@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { answerWithProvider, CAPS, providerById } from "@/lib/agent/llm";
+import { narrateStrategy } from "@/lib/agent/llm/narrate";
 import { answerDeterministic, isStrategyQuestion } from "@/lib/agent/planner";
 import type { AgentAnswer } from "@/lib/agent/types";
 import { reserve, verifyRequest } from "@/lib/server/ai-guard";
@@ -33,12 +34,39 @@ export async function POST(req: Request) {
 
     // Why, headroom and simulate questions run on the strategy operators, which the language model's
     // tool does not offer. Answer them directly rather than let the model refuse a question we can answer.
+    const provider = providerById(engine);
     if (!previous && isStrategyQuestion(question, strategy)) {
       const a = await answerDeterministic(question, ontology, db, role, strategy);
-      return NextResponse.json({ ...a, notice: `A strategy question: answered by the governed strategy operators, without the language model.${edited}` });
+      const fixed = { ...a, notice: `A strategy question: computed by the governed strategy operators.${edited}` };
+      // The language model may retell an answered strategy question, never compute it (ADR 0031).
+      if (!provider?.available() || a.status !== "answered" || verifyRequest(req, body)) return NextResponse.json(fixed);
+      const slot = reserve();
+      if (!slot.ok) return NextResponse.json({ ...fixed, notice: `${fixed.notice} ${slot.reason}` });
+      let tokens = 0;
+      try {
+        const n = await narrateStrategy(provider, question, a);
+        tokens = n.usage.input + n.usage.output;
+        if (n.status === "narrated") {
+          return NextResponse.json({
+            ...a,
+            text: n.text,
+            fixedText: a.text,
+            engine: provider.id,
+            model: provider.model,
+            notice: `${provider.label} retold the governed strategy operators' answer. Every figure in it was checked against the result.${edited}`,
+            trace: [...a.trace, { step: "Narrate", detail: `${provider.label} retold the computed answer` }, { step: "Check wording", detail: "Every figure in the answer comes from the result." }],
+          });
+        }
+        const reason = `${n.reason}, so the operators' own answer is shown instead.`;
+        return NextResponse.json({ ...fixed, notice: `${fixed.notice} ${reason}`, ...(n.text ? { modelText: n.text } : {}), trace: [...a.trace, { step: "Check wording", detail: reason }] });
+      } catch (e) {
+        console.error(`[ask] ${provider.id} narration failed`, e instanceof Error ? e.message : e);
+        return NextResponse.json({ ...fixed, notice: `${fixed.notice} ${provider.label} could not be reached to retell it.` });
+      } finally {
+        slot.release(tokens);
+      }
     }
 
-    const provider = providerById(engine);
     if (!provider) return NextResponse.json({ error: `Unknown engine "${engine}"` }, { status: 400 });
     if (!provider.available()) return NextResponse.json(await fallback(`${provider.label} is not configured on this deployment (no ${provider.keyEnv}). Answered by the ontology parser instead.`));
     if (question.length > CAPS.questionChars) return NextResponse.json({ error: `Keep AI questions under ${CAPS.questionChars} characters.` }, { status: 400 });

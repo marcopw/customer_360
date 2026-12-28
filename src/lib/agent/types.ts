@@ -100,6 +100,10 @@ export interface AgentAnswer {
   model?: string;
   /** Why a language-model request was answered by the deterministic engine instead. */
   notice?: string;
+  /** When a language model retold a strategy answer: the operators' own words (ADR 0031). */
+  fixedText?: string;
+  /** When the number check rejected a language model's retelling: what the model wrote, shown on request. */
+  modelText?: string;
   role: Role;
   latencyMs?: number;
   /** The chart chosen from the executed plan (see chart-spec.ts). Absent means no chart; the trace says why. */

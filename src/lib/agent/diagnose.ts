@@ -149,6 +149,15 @@ async function exposuresExist(db: AgentDb, role: Role, campaignId: string, trace
   return Number((await db.query(sql, { id: campaignId }, role))[0]?.n ?? 0) > 0;
 }
 
+/** The first check a candidate cause failed, in plain words. */
+function failedCheck(event: EventRow, r: RefuteResult, nodeId: string, model: StrategyModel): string {
+  const label = model.nodes.find((n) => n.id === nodeId)?.label.toLowerCase() ?? nodeId;
+  if (!r.dataQuality) return "the shop feed missed days in the periods compared, so the numbers cannot carry a cause";
+  if (!r.placebo) return `${label} was already moving the same way in the period before it started`;
+  if (!event.country) return "it went to every country, so there is no country without it to show the difference";
+  return `${countryOf(event.country) ?? event.country} did not move more than the countries it did not reach`;
+}
+
 const shiftYear = (d: string) => `${Number(d.slice(0, 4)) - 1}${d.slice(4) === "-02-29" ? "-02-28" : d.slice(4)}`;
 const moved = (label: string) => (/^(last|this|next)\b/.test(label) ? label : `in ${label}`);
 
@@ -180,16 +189,18 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
   const show = (v: number) => (node?.unit === "eur" ? eur(v, Math.abs(v) < 1000 ? 2 : 0) : num(v, node?.unit === "ratio" ? 2 : 0));
   const signed = (r: number) => `${r >= 0 ? "+" : "−"}${pct(Math.abs(r))}`;
   const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-  let size = `${node?.label ?? plan.node} ${moved(period.label)} was ${show(now)} against ${show(was)} from ${day(gaps.prev.from)} to ${day(gaps.prev.to)} (${signed(move)}).`;
+  const where = plan.country ? ` in ${plan.country}` : "";
+  const dir = move >= 0 ? "up" : "down";
+  let size = `${node?.label ?? plan.node}${where} ${moved(period.label)} (${day(period.from)} to ${day(period.to)}) was ${show(now)}, ${dir} ${pct(Math.abs(move))} on ${show(was)} in the period before (${day(gaps.prev.from)} to ${day(gaps.prev.to)}).`;
   if (node?.formula?.op === "product" && Math.abs(move) >= MOVE_SHARE) {
     const parts: string[] = [];
     for (const child of node.formula.children) {
       const c = model.nodes.find((n) => n.id === child);
       const a = await nodeAt(db, role, child, period.from, period.to, plan.country, trace, model);
       const b = await nodeAt(db, role, child, gaps.prev.from, gaps.prev.to, plan.country, trace, model);
-      parts.push(`${(c?.label ?? child).toLowerCase()} ${signed(rel(a, b))}`);
+      parts.push(`${(c?.label ?? child).toLowerCase()} (${signed(rel(a, b))})`);
     }
-    size += ` By formula part: ${parts.join(", ")}.`;
+    size += ` It came from ${parts.join(" and ")}.`;
   }
   if (Math.abs(move) < MOVE_SHARE) {
     return {
@@ -213,14 +224,21 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
     // the usual season, which the event calendar cannot know.
     const lastYear = await nodeAt(db, role, plan.node!, shiftYear(period.from), shiftYear(period.to), plan.country, trace, model);
     const lastYearPrev = await nodeAt(db, role, plan.node!, shiftYear(gaps.prev.from), shiftYear(gaps.prev.to), plan.country, trace, model);
-    const season = lastYear > 0 && lastYearPrev > 0 ? ` A year earlier the same months moved ${signed(rel(lastYear, lastYearPrev))}, and against the same period last year it is ${signed(rel(now, lastYear))}.` : "";
+    const lyMove = lastYear > 0 && lastYearPrev > 0 ? rel(lastYear, lastYearPrev) : null;
+    // Mostly the season: last year moved the same way, and against last year the level barely moved.
+    const seasonal = lyMove !== null && Math.sign(lyMove) === Math.sign(move) && Math.abs(rel(now, lastYear)) < Math.abs(move) / 2;
+    const season =
+      lyMove === null
+        ? ""
+        : ` ${seasonal ? "That is mostly the season: a" : "A"} year earlier the same months moved ${signed(lyMove)}, and against the same period last year it is ${signed(rel(now, lastYear))}.`;
+    const nextStep = ` To dig further, ask why it moved in one country${plan.country ? " against the others" : ""}, or compare it with the same period last year.`;
     return {
       status: "answered",
       label: "no cause named",
       value: now,
       text: near
-        ? `${size}${season} ${near.event.name} lines up in time, but the refutation checks did not pass, so no cause is named.`
-        : `${size}${season} No calendar event explains it, so no cause is named.`,
+        ? `${size}${season} ${near.event.name} (${day(near.event.start)}) lines up in time, but it is not named as the cause: ${failedCheck(near.event, near.result, plan.node!, model)}.${nextStep}`
+        : `${size}${season} No event on the calendar lines up with it, so no cause is named.${nextStep}`,
       evidence: { grade: near ? "Associated" : "Observed", cause: null, checks: near ? { dataQuality: near.result.dataQuality, placebo: near.result.placebo, comparison: near.result.comparison } : { dataQuality: true, placebo: false, comparison: false } },
     };
   }
@@ -245,7 +263,7 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
     status: "answered",
     label: winner.event.name,
     value: now,
-    text: `${winner.event.name} (${winner.event.id}) is the cause of the ${node?.label ?? plan.node} move ${moved(period.label)}. Evidence: ${grade}. ${size}${share}${holdout}`,
+    text: `${winner.event.name} (${winner.event.id}, ${day(winner.event.start)}) is the cause of the ${node?.label ?? plan.node} move ${moved(period.label)}. Evidence: ${grade}. ${size}${share}${holdout} It passed all three checks: the data was complete, the period before did not already move this way, and ${countryOf(winner.event.country!) ?? "its country"} moved more than the countries it did not reach.`,
     evidence: { grade, cause: winner.event.id, checks: { dataQuality: winner.result.dataQuality, placebo: winner.result.placebo, comparison: winner.result.comparison } },
   };
 }
