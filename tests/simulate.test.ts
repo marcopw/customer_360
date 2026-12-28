@@ -17,7 +17,11 @@ describe("lever limits", () => {
     expect(leverLimit(lever("price_change"), "Germany", 5, "steward")).toBeNull();
     expect(leverLimit(lever("price_change"), "Germany", 6, "steward")).toMatch(/5% price change limit for Germany/);
     expect(leverLimit(lever("price_change"), "Netherlands", -10, "steward")).toBeNull();
-    expect(leverLimit(lever("price_change"), "Germany", 5, "marketer")).toMatch(/Only a steward/);
+    expect(leverLimit(lever("price_change"), "Germany", 5, "marketer")).toMatch(/Only an analyst or a steward may simulate/);
+    expect(leverLimit(lever("price_change"), "Germany", 5, "analyst")).toBeNull();
+    // a draft saved before the simulate right existed: only its proposers may simulate
+    const old = { ...lever("price_change"), scope: { ...lever("price_change").scope, roles: { propose: ["steward" as const], approve: ["steward" as const] } } };
+    expect(leverLimit(old, "Germany", 5, "analyst")).toMatch(/Only a steward/);
     expect(leverLimit(lever("spring_email"), "Germany", 2, "marketer")).toMatch(/limit of 1 for Germany/);
     expect(leverLimit({ ...lever("spring_email"), sizing: undefined }, "Belgium", 1, "marketer")).toMatch(/no sizing/);
   });
@@ -69,8 +73,11 @@ describe("simulate operator", () => {
     const over = await answerDeterministic("What if we send 2 seasonal emails a month in Germany?", DEFAULT_ONTOLOGY, db, "marketer");
     expect(over.status).toBe("refused");
     expect(over.policies).toContain("lever-scope");
-    const role = await answerDeterministic("What if we raise prices in Germany by 5%?", DEFAULT_ONTOLOGY, db, "analyst");
+    const role = await answerDeterministic("What if we raise prices in Germany by 5%?", DEFAULT_ONTOLOGY, db, "marketer");
     expect(role.status).toBe("refused");
+    const analyst = await answerDeterministic("What if we raise prices in Germany by 5%?", DEFAULT_ONTOLOGY, db, "analyst");
+    expect(analyst.status).toBe("answered");
+    expect(analyst.text).toMatch(/A steward has to approve it/);
   });
 
   it("asks for a size and a country instead of guessing", async () => {

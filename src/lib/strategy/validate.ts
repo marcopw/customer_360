@@ -62,7 +62,7 @@ export function validateStrategy(model: StrategyModel, dataset: DatasetConfig = 
       if (!countryCodes(dataset).includes(country)) issues.push(`lever ${lever.id} names unknown country ${country}`);
       if (!lever.scope.constraintsByCountry[country]) issues.push(`lever ${lever.id} has no constraints for ${country}`);
     }
-    for (const role of [...lever.scope.roles.propose, ...lever.scope.roles.approve]) {
+    for (const role of [...lever.scope.roles.propose, ...lever.scope.roles.approve, ...(lever.scope.roles.simulate ?? [])]) {
       if (!ROLES.includes(role)) issues.push(`lever ${lever.id} names unknown role ${role}`);
     }
     if (lever.sizing) {

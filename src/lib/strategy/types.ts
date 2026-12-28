@@ -62,9 +62,13 @@ export interface Lever {
   scope: {
     countries: StrategyCountry[];
     constraintsByCountry: Partial<Record<StrategyCountry, LeverConstraint>>;
-    roles: { propose: Role[]; approve: Role[] };
+    /** simulate: who may estimate the lever without proposing it. Left out (older drafts), it is whoever may propose. */
+    roles: { propose: Role[]; approve: Role[]; simulate?: Role[] };
   };
 }
+
+/** Everyone who may run a simulation: those who may propose the lever, plus those with only the right to simulate. */
+export const simulateRoles = (l: Lever): Role[] => [...new Set([...(l.scope.roles.simulate ?? []), ...l.scope.roles.propose])];
 
 export interface GoalTarget {
   kind: "relative";

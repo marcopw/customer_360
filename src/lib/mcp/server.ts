@@ -8,19 +8,24 @@
  */
 import type { McpServer, StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { periodWindows, resolvePeriod } from "../agent/calendar";
 import { execute } from "../agent/executor";
+import { benchmarkFile } from "../agent/headroom";
 import { Redactor } from "../agent/llm/redact";
 import { catalogue, PlanSchema, resultForModel, RUN_PLAN } from "../agent/llm/shared";
 import { type AgentSource, type Plan, sourceCtx } from "../agent/types";
 import { type Intent, PLAN_CONTRACT } from "../agent/validate";
+import { activeDataset, countryName } from "../dataset/config";
 import type { Role } from "../ontology/types";
 import { DEFAULT_ONTOLOGY } from "../ontology/versions";
+import { DEFAULT_STRATEGY } from "../strategy/versions";
 
 export const MCP_ROLE: Role = "analyst";
 export const MCP_INFO = { name: "kestrel-customer-360", version: "1.0.0" };
 
 export const MCP_INSTRUCTIONS = `Governed customer and order metrics of Kestrel Outdoor, a fictional retailer. All data is synthetic.
 Call list_concepts first: it returns the only ids, periods and plan shapes that run_plan accepts. Then send run_plan one complete plan for the whole question.
+Use explain_change for why a number moved and find_headroom for where a country could grow, and simulate_lever for what a price or campaign change would have done. Repeat the evidence grade with any cause, and call headroom and simulations estimates, not forecasts.
 If a plan is rejected, fix it using the reason given and keep every part of the question. If a concept is not in the catalogue, say so instead of using a similar one.
 Personal values appear as placeholders such as [[personal_1]] and cannot be revealed. State only figures that are in a result.`;
 
@@ -51,6 +56,46 @@ const planInput: StandardSchemaWithJSON<unknown, Plan> = {
   },
 };
 
+const countries = () => activeDataset().countries.map((c) => c.name) as [string, ...string[]];
+const nodeIds = DEFAULT_STRATEGY.nodes.map((n) => n.id) as [string, ...string[]];
+/** Only drivers with a benchmark can be sized; any other node would wrongly read as "no headroom". */
+const headroomIds = [...new Set(benchmarkFile().benchmarks.flatMap((b) => (b.kind === "internal_best" ? b.nodes : [b.nodeId])))] as [string, ...string[]];
+
+/** The caller names a period; its dates always come from the calendar module. */
+const periodInput = z
+  .string()
+  .max(40)
+  .describe('A period label from list_concepts, such as "last month", "september" or "january to june".')
+  .transform((v, ctx) => {
+    const found = periodWindows()[v.toLowerCase().trim()] ?? resolvePeriod(v);
+    if (found) return found;
+    ctx.addIssue({ code: "custom", message: `"${v}" is not an agreed period. Use a label from list_concepts.` });
+    return z.NEVER;
+  });
+
+const explainInput = z.strictObject({
+  node: z.enum(nodeIds).describe("The number that moved: a revenue tree id from list_concepts."),
+  period: periodInput,
+  country: z.enum(countries()).optional().describe("Leave out for all countries together."),
+});
+
+const headroomInput = z
+  .strictObject({
+    country: z.enum(countries()),
+    period: periodInput,
+    benchmark_country: z.enum(countries()).optional().describe("Compare the two countries both ways instead of using all benchmarks."),
+    driver: z.enum(headroomIds).optional().describe("Size one driver only."),
+  })
+  .refine((v) => v.country !== v.benchmark_country, { message: "benchmark_country must differ from country.", path: ["benchmark_country"] });
+
+const leverIds = DEFAULT_STRATEGY.levers.filter((l) => l.sizing).map((l) => l.id) as [string, ...string[]];
+const simulateInput = z.strictObject({
+  lever: z.enum(leverIds),
+  size: z.number().min(-100).max(100).describe("In the lever's unit from list_concepts: percent for a price change (negative for a cut), or contacts per customer per month."),
+  country: z.enum(countries()),
+  period: periodInput.optional().describe('The base period, a label from list_concepts. "last 90 days" when left out.'),
+});
+
 /** The ontology catalogue plus the plan shapes run_plan accepts. */
 export function conceptsText(): string {
   const intents = PlanSchema.shape.intent.options as Intent[];
@@ -58,10 +103,34 @@ export function conceptsText(): string {
     const c = PLAN_CONTRACT[k];
     return `- ${k}: ${c.meaning}. Required: ${c.required.join(", ") || "nothing"}. Optional: ${c.optional.join(", ") || "nothing"}.`;
   });
-  return `${catalogue(DEFAULT_ONTOLOGY)}\n\nPLAN SHAPES (run_plan rejects a plan with a slot its intent does not list)\n${shapes.join("\n")}`;
+  return `${catalogue(DEFAULT_ONTOLOGY)}\n\nPLAN SHAPES (run_plan rejects a plan with a slot its intent does not list)\n${shapes.join("\n")}\n\n${strategyText()}`;
+}
+
+function strategyText(): string {
+  const nodes = DEFAULT_STRATEGY.nodes.map((n) => `- ${n.id}: ${n.label} (${n.unit}). ${n.description}${headroomIds.includes(n.id) ? " Has a benchmark for find_headroom." : ""}`);
+  const levers = DEFAULT_STRATEGY.levers.filter((l) => l.sizing).map((l) => {
+    const pct = l.sizing!.unit === "pct";
+    const limits = l.scope.countries.map((c) => `${countryName(c)} ${pct ? `${l.scope.constraintsByCountry[c]?.priceChangeCapPct}%` : l.scope.constraintsByCountry[c]?.maxContactsPerMonth}`);
+    return `- ${l.id}: ${l.label}. Size in ${pct ? "percent, up or down" : "contacts per customer per month"}. Limits: ${limits.join(", ")}.`;
+  });
+  return `REVENUE TREE (for explain_change and find_headroom, not for run_plan)\n${nodes.join("\n")}\nCountries: ${countries().join(", ")}\n\nLEVERS (for simulate_lever)\n${levers.join("\n")}`;
 }
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+
+/** Runs one plan as the fixed role and shapes the result for a model. */
+async function answer(plan: Plan, source: () => AgentSource) {
+  try {
+    const res = await execute(plan, { ontology: DEFAULT_ONTOLOGY, ...sourceCtx(source()), role: MCP_ROLE, engine: "deterministic" });
+    const payload = { ...resultForModel(res, new Redactor()), evidence: res.evidence, role: MCP_ROLE, ontology: DEFAULT_ONTOLOGY.id };
+    // a plan that breaks the contract is the caller's to fix; a policy refusal is an answer
+    const isError = res.status === "abstained" && Boolean(res.planProblems?.length);
+    return { content: [{ type: "text" as const, text: JSON.stringify(payload) }], isError };
+  } catch (e) {
+    console.error(`[mcp] ${plan.intent} failed`, e instanceof Error ? e.message : e);
+    return { content: [{ type: "text" as const, text: "This could not be run. Try again, or try a simpler request." }], isError: true };
+  }
+}
 
 export function registerTools(server: McpServer, source: () => AgentSource) {
   server.registerTool(
@@ -85,17 +154,42 @@ export function registerTools(server: McpServer, source: () => AgentSource) {
       inputSchema: planInput,
       annotations: READ_ONLY,
     },
-    async (plan) => {
-      try {
-        const res = await execute(plan, { ontology: DEFAULT_ONTOLOGY, ...sourceCtx(source()), role: MCP_ROLE, engine: "deterministic" });
-        const payload = { ...resultForModel(res, new Redactor()), role: MCP_ROLE, ontology: DEFAULT_ONTOLOGY.id };
-        // a plan that breaks the contract is the caller's to fix; a policy refusal is an answer
-        const isError = res.status === "abstained" && Boolean(res.planProblems?.length);
-        return { content: [{ type: "text", text: JSON.stringify(payload) }], isError };
-      } catch (e) {
-        console.error("[mcp] run_plan failed", e instanceof Error ? e.message : e);
-        return { content: [{ type: "text", text: "The plan could not be run. Try again, or try a simpler plan." }], isError: true };
-      }
+    (plan) => answer(plan, source),
+  );
+
+  server.registerTool(
+    "explain_change",
+    {
+      title: "Explain why a number moved",
+      description:
+        "Tests whether a known event (a campaign, a price change, a pause) explains a move in one number of the revenue tree, after checking data quality, a placebo period and the other countries. Returns the cause, if one holds up, with an evidence grade: Observed, Associated, Supported or Tested. Names no cause when the checks fail.",
+      inputSchema: explainInput,
+      annotations: READ_ONLY,
     },
+    ({ node, period, country }) => answer({ segments: [], filters: [], fields: [], purpose: "analysis", intent: "diagnose", node, period, country }, source),
+  );
+
+  server.registerTool(
+    "find_headroom",
+    {
+      title: "Find a country's growth headroom",
+      description:
+        "Estimates the revenue a country could gain on each driver if it reached a benchmark, with the other drivers held fixed. Returns the biggest opportunity in euros and the source of each benchmark. An estimate, not a forecast.",
+      inputSchema: headroomInput,
+      annotations: READ_ONLY,
+    },
+    ({ country, period, benchmark_country, driver }) => answer({ segments: [], filters: [], fields: [], purpose: "analysis", intent: "headroom", country, period, benchmarkCountry: benchmark_country, node: driver }, source),
+  );
+
+  server.registerTool(
+    "simulate_lever",
+    {
+      title: "Estimate a price or campaign change",
+      description:
+        "Estimates what a lever of a given size would have done to a country's net revenue, as a range with its side effects and evidence, scaled from the lever's past use. Refused beyond the country's limit. Changes nothing, and is not a forecast.",
+      inputSchema: simulateInput,
+      annotations: READ_ONLY,
+    },
+    ({ lever, size, country, period }) => answer({ segments: [], filters: [], fields: [], purpose: "analysis", intent: "simulate", lever, size, country, period: period ?? resolvePeriod("last 90 days")! }, source),
   );
 }

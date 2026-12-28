@@ -11,7 +11,7 @@
 import { activeDataset, countryCode } from "../dataset/config";
 import type { Role } from "../ontology/types";
 import { isAdditive } from "../strategy/measure";
-import type { Lever, StrategyModel, TreeNode } from "../strategy/types";
+import { type Lever, simulateRoles, type StrategyModel, type TreeNode } from "../strategy/types";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
 import { compileCalendar, compileHoldout } from "./refute-sql";
 import { Params } from "./sql";
@@ -63,7 +63,8 @@ export function leverLimit(lever: Lever, countryName: string, size: number, role
   const ds = activeDataset();
   const code = countryCode(countryName, ds) ?? countryName;
   if (!lever.sizing) return `${lever.label} has no sizing in the strategy model, so it cannot be simulated. Add its unit and the size of its past use.`;
-  if (!lever.scope.roles.propose.includes(role)) return `Only a ${lever.scope.roles.propose.join(" or a ")} may propose a ${lever.label.toLowerCase()}; you are signed in as ${role}.`;
+  const allowed = simulateRoles(lever);
+  if (!allowed.includes(role)) return `Only ${allowed.map((r) => (r === "analyst" ? "an analyst" : `a ${r}`)).join(" or ")} may simulate a ${lever.label.toLowerCase()}; you are signed in as ${role}.`;
   if (!lever.scope.countries.includes(code)) return `${lever.label} is not in scope for ${countryName}.`;
   const c = lever.scope.constraintsByCountry[code];
   if (!c) return `${lever.label} has no limits set for ${countryName}.`;

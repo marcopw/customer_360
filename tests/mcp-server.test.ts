@@ -1,8 +1,11 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { describe, expect, it } from "vitest";
-import type { DataRow } from "../src/lib/agent/types";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { AgentSource, DataRow } from "../src/lib/agent/types";
 import { MAX_BODY_BYTES, mcpEndpoint } from "../src/lib/mcp/handler";
 import { conceptsText, unknownKeys } from "../src/lib/mcp/server";
+import { runPipeline } from "../src/lib/pipeline";
+import { agentDbFor } from "../src/lib/warehouse/agent-db";
+import { openAgentDb } from "../src/lib/warehouse/agent-layer";
 
 const rows: DataRow[] = Array.from({ length: 8 }, (_, i) => ({
   id: `K-0000${i + 1}`,
@@ -21,7 +24,8 @@ const rows: DataRow[] = Array.from({ length: 8 }, (_, i) => ({
   city: "Utrecht",
 }));
 
-const endpoint = mcpEndpoint(() => rows);
+let source: AgentSource = rows;
+const endpoint = mcpEndpoint(() => source);
 const URL_ = "http://localhost/api/mcp";
 
 async function connect(options?: ConstructorParameters<typeof Client>[1]) {
@@ -29,9 +33,10 @@ async function connect(options?: ConstructorParameters<typeof Client>[1]) {
   await client.connect(new StreamableHTTPClientTransport(new URL(URL_), { fetch: (url, init) => endpoint(new Request(url, init)) }));
   return client;
 }
-async function runPlan(plan: Record<string, unknown>) {
+const runPlan = (plan: Record<string, unknown>) => call("run_plan", plan);
+async function call(name: string, args: Record<string, unknown>) {
   const client = await connect();
-  const r = await client.callTool({ name: "run_plan", arguments: plan });
+  const r = await client.callTool({ name, arguments: args });
   await client.close();
   const text = (r.content as { text: string }[])[0].text;
   return { isError: Boolean(r.isError), text };
@@ -41,10 +46,10 @@ describe("MCP server", () => {
   it.each([
     ["older handshake clients", undefined],
     ["2026-07-28 clients", { versionNegotiation: { mode: { pin: "2026-07-28" } } }],
-  ])("serves two read-only tools to %s", async (_, options) => {
+  ])("serves read-only tools to %s", async (_, options) => {
     const client = await connect(options as ConstructorParameters<typeof Client>[1]);
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["list_concepts", "run_plan"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["explain_change", "find_headroom", "list_concepts", "run_plan", "simulate_lever"]);
     expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);
     const r = await client.callTool({ name: "run_plan", arguments: { intent: "aggregate", metric: "customer_count" } });
     expect(JSON.parse((r.content as { text: string }[])[0].text)).toMatchObject({ status: "answered", value: 8, role: "analyst" });
@@ -94,5 +99,50 @@ describe("MCP server", () => {
   it("rejects oversized requests", async () => {
     const res = await endpoint(new Request(URL_, { method: "POST", headers: { "content-type": "application/json" }, body: "x".repeat(MAX_BODY_BYTES + 1) }));
     expect(res.status).toBe(413);
+  });
+});
+
+describe("MCP strategy tools", () => {
+  let close = () => {};
+  beforeAll(async () => {
+    const r = runPipeline();
+    const agent = await openAgentDb(r.lite, r.orderFacts, r.weeklyFacts, { calendar: r.eventCalendar, volume: r.sourceDailyVolume, exposures: r.campaignExposures });
+    source = agentDbFor(agent.con);
+    close = agent.close;
+  });
+  afterAll(() => {
+    source = rows;
+    close();
+  });
+
+  it("explains a planted change with its evidence grade", async () => {
+    const r = JSON.parse((await call("explain_change", { node: "average_order_value", period: "september", country: "Germany" })).text);
+    expect(r.status).toBe("answered");
+    expect(["Observed", "Associated", "Supported", "Tested"]).toContain(r.evidence.grade);
+    const spring = JSON.parse((await call("explain_change", { node: "repeat_orders", period: "april and may", country: "Netherlands" })).text);
+    expect(spring.evidence).toMatchObject({ cause: "CMP-NL-SPRING-26" });
+  });
+
+  it("sizes headroom between two countries", async () => {
+    const r = JSON.parse((await call("find_headroom", { country: "Germany", benchmark_country: "Netherlands", period: "January to June" })).text);
+    expect(r).toMatchObject({ status: "answered", label: "Orders per customer", role: "analyst" });
+    expect(r.value).toBeGreaterThan(0);
+  });
+
+  it("simulates within a country's limit and refuses beyond it", async () => {
+    const ok = JSON.parse((await call("simulate_lever", { lever: "price_change", size: 5, country: "Germany" })).text);
+    expect(ok).toMatchObject({ status: "answered", role: "analyst", evidence: { grade: "Associated" } });
+    const over = JSON.parse((await call("simulate_lever", { lever: "price_change", size: 15, country: "Germany" })).text);
+    expect(over).toMatchObject({ status: "refused", policies: ["lever-scope"] });
+  });
+
+  it("rejects unknown periods, drivers without a benchmark, a country against itself and extra fields", async () => {
+    const bad: [string, Record<string, unknown>][] = [
+      ["explain_change", { node: "net_revenue", period: "last 45 days" }],
+      ["explain_change", { node: "net_revenue", period: "last month", role: "steward" }],
+      ["find_headroom", { country: "Germany", period: "last month", driver: "net_revenue" }],
+      ["find_headroom", { country: "Germany", benchmark_country: "Germany", period: "last month" }],
+    ];
+    for (const [name, args] of bad) expect((await call(name, args)).isError, JSON.stringify(args)).toBe(true);
   });
 });

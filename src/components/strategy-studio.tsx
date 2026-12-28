@@ -262,7 +262,7 @@ function LeverEditor({ lever, nodes, countries, onChange }: { lever: Lever; node
     const was = lever.scope.constraintsByCountry[code] ?? { consentRequired: false, maxContactsPerMonth: 0, priceChangeCapPct: 0 };
     setScope({ constraintsByCountry: { ...lever.scope.constraintsByCountry, [code]: { ...was, ...p } } });
   };
-  const toggleRole = (kind: "propose" | "approve", r: Role, on: boolean) => setScope({ roles: { ...lever.scope.roles, [kind]: on ? [...lever.scope.roles[kind], r] : lever.scope.roles[kind].filter((x) => x !== r) } });
+  const toggleRole = (kind: "simulate" | "propose" | "approve", r: Role, on: boolean) => setScope({ roles: { ...lever.scope.roles, [kind]: on ? [...(lever.scope.roles[kind] ?? []), r] : (lever.scope.roles[kind] ?? []).filter((x) => x !== r) } });
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-line bg-panel-2/30 p-3.5">
       <div className="grid grid-cols-1 gap-2 md:grid-cols-[1.2fr_1fr_1.6fr_1fr]">
@@ -318,12 +318,12 @@ function LeverEditor({ lever, nodes, countries, onChange }: { lever: Lever; node
         </table>
       </div>
       <div className="flex flex-wrap gap-6 text-[12.5px] text-muted">
-        {(["propose", "approve"] as const).map((kind) => (
+        {(["simulate", "propose", "approve"] as const).map((kind) => (
           <div key={kind} className="flex items-center gap-2">
-            <span className={LABEL}>{kind === "propose" ? "May propose" : "Must approve"}</span>
+            <span className={LABEL}>{kind === "simulate" ? "May only simulate" : kind === "propose" ? "May simulate and propose" : "Must approve"}</span>
             {ROLES.map((r) => (
               <label key={r} className="flex items-center gap-1">
-                <input type="checkbox" checked={lever.scope.roles[kind].includes(r)} onChange={(e) => toggleRole(kind, r, e.target.checked)} />
+                <input type="checkbox" checked={(lever.scope.roles[kind] ?? []).includes(r)} onChange={(e) => toggleRole(kind, r, e.target.checked)} />
                 {r}
               </label>
             ))}
