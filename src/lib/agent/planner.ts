@@ -137,7 +137,11 @@ const nodeWords = (model: StrategyModel): [string, string][] =>
 const countryWords = (): [string, string][] =>
   activeDataset().countries.flatMap((c) => [c.name, (c.inSentence ?? "").replace(/^the /i, ""), ...(c.words ?? [])].filter(Boolean).map((w): [string, string] => [w.toLowerCase(), c.name]));
 const hasWord = (q: string, w: string) => new RegExp(`(?<![\\p{L}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "u").test(q);
-const STRATEGY_WORDS = new Set(["outside", "normal", "range", "detect", "decompose", "mix", "rate", "versus", "vs", "or", "change", "changed", "why", "did", "rise", "rose", "fall", "fell", "refute", "cause", "explain", "explains", "trend", "trends", "behind", "driving", "drove", "happened", "happening", "going", "on"]);
+/** Words that ask for a cause. Movement words ("change", "drop") count only next to one of these. */
+const WHY = /\b(why|explain|explains|explained|behind|driving|drove|drives|driver|drivers|reason|reasons|cause|causes|caused|trends?)\b|\bwhat (made|led to)\b|\bdue to\b/;
+/** Movement words a why question may carry; they add nothing to the plan beyond the period comparison. */
+const MOVE_WORDS = ["change", "changes", "changing", "drop", "drops", "dropped", "increase", "increases", "increased", "decrease", "decreased", "decline", "declined", "grow", "grew", "growth", "jump", "jumped", "dip", "dipped", "spike", "up", "down", "went", "go", "goes", "move", "moved", "movement", "shift", "shifted", "rising", "falling", "lower", "higher"];
+const STRATEGY_WORDS = new Set([...MOVE_WORDS, "explained", "drives", "driver", "drivers", "reason", "reasons", "causes", "caused", "made", "led", "due", "main", "outside", "normal", "range", "detect", "decompose", "mix", "rate", "versus", "vs", "or", "change", "changed", "why", "did", "rise", "rose", "fall", "fell", "refute", "cause", "explain", "explains", "trend", "trends", "behind", "driving", "drove", "happened", "happening", "going", "on"]);
 
 const HEADROOM = /\b(growth opportunit(y|ies)|headroom|room to grow)\b/;
 const HEADROOM_WORDS = new Set(["compare", "growth", "opportunity", "opportunities", "headroom", "room", "grow", "terms", "biggest", "largest", "where", "is", "are", "what", "versus", "vs", "against", "with", "between"]);
@@ -250,8 +254,9 @@ function planStrategy(question: string, model: StrategyModel): PlannerResult | n
   const detect = /\b(outside|normal range|detect)\b/.test(q);
   const decompose = /\b(decompose|mix or rate|mix versus rate)\b/.test(q);
   const refute = /\brefute\b/.test(q);
-  // "Explain the revenue trend", "what is behind the drop": the why playbook, in words people use.
-  const why = /\b(why|explain|explains|behind|driving|drove)\b/.test(q) || /\btrends?\b/.test(q);
+  // "Explain the revenue trend", "what is the reason for the revenue change", "what drove the drop":
+  // the why playbook, in words people use. A move word alone ("how did revenue change") stays descriptive.
+  const why = WHY.test(q);
   if (!detect && !decompose && !refute && !why) return null;
   const nodeWord = nodeWords(model).find(([w]) => hasWord(q, w));
   if (!nodeWord) return null;

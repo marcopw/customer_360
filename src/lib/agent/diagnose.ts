@@ -149,6 +149,7 @@ async function exposuresExist(db: AgentDb, role: Role, campaignId: string, trace
   return Number((await db.query(sql, { id: campaignId }, role))[0]?.n ?? 0) > 0;
 }
 
+const shiftYear = (d: string) => `${Number(d.slice(0, 4)) - 1}${d.slice(4) === "-02-29" ? "-02-28" : d.slice(4)}`;
 const moved = (label: string) => (/^(last|this|next)\b/.test(label) ? label : `in ${label}`);
 
 export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[], model: StrategyModel = DEFAULT_STRATEGY): Promise<Pick<AgentAnswer, "status" | "text" | "label" | "evidence" | "value">> {
@@ -208,13 +209,18 @@ export async function runDiagnose(db: AgentDb, role: Role, plan: Plan, trace: Tr
   const winner = ranked.find((r) => r.result.passed && r.event.country);
   if (!winner) {
     const near = ranked[0];
+    // A real move with no cause that survives the checks. The same period a year earlier shows whether it is
+    // the usual season, which the event calendar cannot know.
+    const lastYear = await nodeAt(db, role, plan.node!, shiftYear(period.from), shiftYear(period.to), plan.country, trace, model);
+    const lastYearPrev = await nodeAt(db, role, plan.node!, shiftYear(gaps.prev.from), shiftYear(gaps.prev.to), plan.country, trace, model);
+    const season = lastYear > 0 && lastYearPrev > 0 ? ` A year earlier the same months moved ${signed(rel(lastYear, lastYearPrev))}, and against the same period last year it is ${signed(rel(now, lastYear))}.` : "";
     return {
       status: "answered",
-      label: "normal variation",
+      label: "no cause named",
       value: now,
       text: near
-        ? `${size} ${near.event.name} lines up in time, but the refutation checks did not pass, so no cause is named.`
-        : `${size} No calendar event explains it, so no cause is named.`,
+        ? `${size}${season} ${near.event.name} lines up in time, but the refutation checks did not pass, so no cause is named.`
+        : `${size}${season} No calendar event explains it, so no cause is named.`,
       evidence: { grade: near ? "Associated" : "Observed", cause: null, checks: near ? { dataQuality: near.result.dataQuality, placebo: near.result.placebo, comparison: near.result.comparison } : { dataQuality: true, placebo: false, comparison: false } },
     };
   }
