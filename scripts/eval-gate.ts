@@ -218,4 +218,25 @@ const alderOk = alder.report.ok && alderMemos.length > 0 && alderMemos.every((o)
 console.log(`${alderOk ? "✓" : "✗"} options memo on examples/alder  ${alderMemos.filter((o) => o.status === "answered").length}/${alderMemos.length} memos shown, ${alderMemos.filter((o) => o.top).length} with a recommendation`);
 if (!alderOk) failed = true;
 
+// Phase 4 gate: the measure operator against the learn answer key (slice 4.2).
+const measureAgent = await openAgentDb(lite, orderFacts, weeklyFacts, { calendar: pipeline.eventCalendar, volume: pipeline.sourceDailyVolume, exposures: pipeline.campaignExposures });
+const measureDb = agentDbFor(measureAgent.con);
+const measureRows: string[] = [];
+let measureOk = true;
+for (const k of learnKey) {
+  const word = k.country === "NL" ? "Dutch spring" : "German autumn";
+  const a = await answerDeterministic(`Did the ${word} email work?`, DEFAULT_ONTOLOGY, measureDb, "analyst");
+  const m = a.measure;
+  const inside = Boolean(m && m.low <= k.upliftPerTreated && k.upliftPerTreated <= m.high);
+  const verdictOk = k.upliftPerTreated === 0 ? m?.verdict === "no_effect" : m?.verdict !== "no_effect" && m?.verdict !== "hurt";
+  if (!(inside && verdictOk)) measureOk = false;
+  measureRows.push(`${k.campaignId}: ${m ? `${m.verdict}, ${m.diff.toFixed(3)} (${m.low.toFixed(3)} to ${m.high.toFixed(3)})` : a.status} vs planted ${k.upliftPerTreated.toFixed(3)}`);
+}
+const noHoldout = await answerDeterministic("Did the Sinterklaas gift guide work?", DEFAULT_ONTOLOGY, measureDb, "analyst");
+measureAgent.close();
+if (noHoldout.status === "answered" || noHoldout.measure) measureOk = false;
+measureRows.push(`no holdout: ${noHoldout.status === "answered" ? "claimed an uplift" : "no uplift claimed"}`);
+console.log(`${measureOk ? "✓" : "✗"} measure vs learn answer key  ${measureRows.join("; ")}`);
+if (!measureOk) failed = true;
+
 process.exit(failed ? 1 : 0);

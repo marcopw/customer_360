@@ -58,6 +58,7 @@ export const PLAN_CONTRACT: Record<Intent, { required: Slot[]; optional: Slot[];
   refute: { required: ["node", "period", "cause"], optional: ["country"], meaning: "placebo, comparison-segment and data-quality checks for one calendar cause" },
   headroom: { required: ["country", "period"], optional: ["benchmarkCountry", "node"], meaning: "the revenue a country could gain on each rate driver if it reached a benchmark, other drivers fixed" },
   test_design: { required: ["lever", "country"], optional: [], meaning: "a randomised test of a lever in a country: metric, holdout share, customers per arm, duration and review date" },
+  measure: { required: ["cause"], optional: [], meaning: "a campaign read against its random holdout: uplift with its interval, margin, cost and return on margin" },
   options: { required: ["country"], optional: [], meaning: "an options memo: every lever the role may propose in a country, sized over the next three months, each with a verdict (roll out, test first, don't do it)" },
   simulate: { required: ["lever", "size", "country", "period"], optional: [], meaning: "a range for what a lever of a given size would have done to revenue in a country, with its side effects and limits" },
 };
@@ -122,7 +123,7 @@ export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
   const problems: PlanProblem[] = [];
   const contract = PLAN_CONTRACT[plan.intent];
   if (!contract) return [{ slot: "intent", message: `"${plan.intent}" is not a known intent.` }];
-  if (plan.intent === "detect" || plan.intent === "decompose" || plan.intent === "diagnose" || plan.intent === "refute" || plan.intent === "headroom" || plan.intent === "simulate" || plan.intent === "options" || plan.intent === "test_design") {
+  if (plan.intent === "detect" || plan.intent === "decompose" || plan.intent === "diagnose" || plan.intent === "refute" || plan.intent === "headroom" || plan.intent === "simulate" || plan.intent === "options" || plan.intent === "test_design" || plan.intent === "measure") {
     const filled = filledSlots(plan);
     for (const s of contract.required) if (!filled.includes(s)) problems.push({ slot: s, message: `A ${plan.intent} plan needs ${SLOT_WORDS[s]}.` });
     for (const s of filled) if (!contract.required.includes(s) && !contract.optional.includes(s)) problems.push({ slot: s, message: `A ${plan.intent} plan cannot use ${SLOT_WORDS[s]}.` });
@@ -306,6 +307,9 @@ export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): strin
       break;
     case "test_design":
       parts.push(`test design for ${plan.lever} in ${plan.country}`);
+      break;
+    case "measure":
+      parts.push(`measure ${plan.cause} against its holdout`);
       break;
     case "options":
       parts.push(`options to grow the goal in ${plan.country}`);

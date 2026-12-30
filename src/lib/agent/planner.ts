@@ -11,7 +11,7 @@ import { execute } from "./executor";
 import { type AgentAnswer, type AgentSource, groupKeys, type Plan, sourceCtx, type TraceStep } from "./types";
 import { findPeriod, periodWindows, resolvePeriod, type Period } from "./calendar";
 import { eventCalendarRows } from "../data/causal";
-import { activeDataset } from "../dataset/config";
+import { activeDataset, countryCode } from "../dataset/config";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
 import type { StrategyModel } from "../strategy/types";
 import { type Link, type LinkRef, unrepresentedLinks } from "./coverage";
@@ -268,6 +268,41 @@ function planOptions(question: string): PlannerResult | null {
   return { plan: { intent: "options", segments: [], filters: [], fields: [], purpose: "analysis", country: country[1] }, links: [], unknown: [], trace };
 }
 
+const MEASURE = /\b(did|has|have)\b.*\bwork(ed)?\b|\b(uplift|roi|return on (margin|investment)|pay (off|back)|paid (off|back))\b|\bmeasure (the )?(campaign|email|effect)/;
+const MEASURE_WORDS = new Set(["did", "has", "have", "the", "our", "my", "a", "work", "worked", "it", "uplift", "lift", "roi", "return", "on", "margin", "investment", "of", "what", "was", "is", "were", "measure", "campaign", "email", "emails", "mailing", "effect", "pay", "paid", "off", "back", "how", "much", "really", "actually", "in", "and", "for", "against", "holdout"]);
+const CAMPAIGN_GENERIC = new Set(["email", "campaign", "programme", "mailing", "launch"]);
+
+/** "Did the Dutch spring email work?": a campaign on the calendar, read against its random holdout. */
+function planMeasure(question: string): PlannerResult | null {
+  const q = question.toLowerCase();
+  if (!MEASURE.test(q) || WHY.test(q)) return null;
+  const trace: TraceStep[] = [{ step: "Strategy operator", detail: "measure a campaign" }];
+  const tokens = tokenize(question);
+  const has = (w: string) => tokens.some((t) => stem(t) === stem(w));
+  const named = countryWords().filter(([w]) => hasWord(q, w));
+  const codes = new Set(named.map(([, c]) => countryCode(c, activeDataset())));
+  const campaigns = eventCalendarRows().filter((e) => e.kind === "campaign");
+  // a campaign is named when every distinctive word of its name is in the question; a country, if named, must be its own
+  const words = (e: (typeof campaigns)[number]) => e.name.toLowerCase().split(/\s+/).filter((w) => !CAMPAIGN_GENERIC.has(w) && w.toUpperCase() !== e.country);
+  const hits = campaigns.filter((e) => q.includes(e.event_id.toLowerCase()) || (words(e).length > 0 && words(e).every(has) && (!codes.size || (e.country !== null && codes.has(e.country)))));
+  if (hits.length !== 1)
+    return { plan: null, links: [], unknown: [], trace, reason: hits.length ? `Which one: ${hits.map((e) => e.name).join(" or ")}?` : "Name a campaign on the event calendar to measure, such as the Dutch spring email." };
+  const hit = hits[0];
+  const covered = tokens.map((t) => MEASURE_WORDS.has(t) || STRUCTURAL.has(t) || words(hit).some((w) => stem(w) === stem(t)) || t === hit.event_id.toLowerCase());
+  for (const [w] of named) {
+    const ws = w.split(" ");
+    for (let i = 0; i <= tokens.length - ws.length; i++) if (ws.every((x, k) => tokens[i + k] === x)) for (let k = 0; k < ws.length; k++) covered[i + k] = true;
+  }
+  const unknown = tokens.filter((_, i) => !covered[i]);
+  if (unknown.length) {
+    trace.push({ step: "Check coverage", detail: `Unrecognised: ${unknown.join(", ")}` });
+    return { plan: null, links: [], unknown, trace, reason: `A measure reads repeat orders against the campaign's random holdout. I can't apply ${unknown.map((u) => `"${u}"`).join(", ")}, so I won't guess.` };
+  }
+  trace.push({ step: "Check coverage", detail: "Every word is represented in the plan" });
+  trace.push({ step: "Plan", detail: `measure ${hit.event_id} against its holdout` });
+  return { plan: { intent: "measure", segments: [], filters: [], fields: [], purpose: "analysis", cause: hit.event_id }, links: [], unknown: [], trace };
+}
+
 const TEST_DESIGN = /\b((design|plan|set up|run) (a |an )?(randomi[sz]ed )?(test|experiment)|how (should|could|would|do|can) (we|i) test|test (design|plan))\b/;
 const TEST_WORDS = new Set(["design", "plan", "set", "up", "run", "a", "an", "test", "experiment", "randomised", "randomized", "how", "should", "could", "would", "do", "can", "we", "i", "for", "of", "the", "in", "our", "with", "holdout", "email", "emails", "mail", "mailing", "campaign", "promotion", "programme", "change"]);
 
@@ -299,6 +334,8 @@ function planTestDesign(question: string, model: StrategyModel): PlannerResult |
 
 /** Detect, decompose, why and refute run only when the question names a strategy node. Other questions fall through. */
 function planStrategy(question: string, model: StrategyModel): PlannerResult | null {
+  const measure = planMeasure(question);
+  if (measure) return measure;
   const simulate = planSimulate(question, model);
   if (simulate) return simulate;
   const testDesign = planTestDesign(question, model);

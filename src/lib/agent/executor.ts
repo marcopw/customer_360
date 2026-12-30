@@ -211,6 +211,15 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     return criticGate({ ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 }, ctx.proposer ?? ctx.role, plan, trace, model);
   }
 
+  if (plan.intent === "measure") {
+    if (!plan.cause) return abstain("A measure needs a campaign on the event calendar.");
+    const db = await dbFor(ctx);
+    applied.add("cause");
+    const { runMeasure } = await import("./measure");
+    const result = await runMeasure(db, ctx.role, plan, trace, model);
+    return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.7 : 0.2 };
+  }
+
   if (plan.intent === "options") {
     if (!plan.country) return abstain("An options memo needs a country.");
     const db = await dbFor(ctx);
