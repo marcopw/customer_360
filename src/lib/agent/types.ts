@@ -1,7 +1,7 @@
 import type { Condition, ElementRef, Role } from "../ontology/types";
 
 export interface Plan {
-  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose" | "diagnose" | "refute" | "headroom" | "simulate" | "options" | "test_design";
+  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose" | "diagnose" | "refute" | "headroom" | "simulate" | "options" | "test_design" | "measure";
   metric?: string;
   segments: string[];
   filters: Condition[];
@@ -106,6 +106,8 @@ export interface AgentAnswer {
   options?: OptionLine[];
   /** A designed test (intent test_design). */
   testPlan?: TestPlan;
+  /** A campaign read against its random holdout (intent measure, slice 4.2). */
+  measure?: CampaignMeasure;
   /** The what-next critic (slice 3.4): the rules it ran and what it found. */
   critic?: { rules: string[]; findings: string[] };
   /** Findings a retelling must keep (ADR 0031): each is shown, and at least one of its figures must appear. */
@@ -195,6 +197,39 @@ export interface OptionLine {
   reach?: number;
   confounded?: string[];
   test?: { feasible: boolean; holdoutPct: number; treated: number; holdout: number; countries: string[]; months: number; metric: string; detectable: number; expected: number; unit: "count" | "eur"; alone?: { detectable: number; expected: number } };
+}
+
+/** A campaign read against its random holdout (issue #56, slice 4.2). Uplift is in repeat orders per customer. */
+export interface CampaignMeasure {
+  status: "answered";
+  campaignId: string;
+  name: string;
+  country: string | null;
+  /** " in the Netherlands", or "" for every country. */
+  where: string;
+  from: string;
+  to: string;
+  /** The read window is cut at the as-of date. */
+  running: boolean;
+  metric: string;
+  treated: number;
+  heldOut: number;
+  treatedMean: number;
+  holdoutMean: number;
+  diff: number;
+  low: number;
+  high: number;
+  /** The same customers over as many days before the send: the naive reading. */
+  before: { treated: number; holdout: number };
+  perOrderEur: number;
+  /** Extra margin, from the uplift's interval. Null without a gross margin. */
+  euros: { low: number; point: number; high: number } | null;
+  costEur: number | null;
+  /** Return on margin: (margin - cost) / cost. */
+  roi: { low: number; point: number; high: number } | null;
+  lever: string | null;
+  grade: "Tested" | "Associated";
+  verdict: "worked" | "no_effect" | "inconclusive" | "hurt";
 }
 
 /** A randomised test of a lever (slice 3.3). Expected and detectable are changes in the metric per customer over the test. */
