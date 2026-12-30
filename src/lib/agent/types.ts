@@ -215,6 +215,8 @@ export interface TestPlan {
   start: string;
   review: string;
   reason: string;
+  /** Customers the lever reaches per country in the test, before the holdout. */
+  audience?: { country: string; n: number }[];
   /** The country alone: the best design's detectable change against the expected one, when it could not tell. */
   alone?: { detectable: number; expected: number };
 }

@@ -9,6 +9,8 @@ import clsx from "clsx";
 import { useEffect, useState } from "react";
 import type { AgentAnswer, OptionLine } from "@/lib/agent/types";
 import type { DatasetCountry } from "@/lib/dataset/config";
+import { campaignPlan, type CampaignPlan, type DecisionLog, loadLog, logDecision, roleProblem } from "@/lib/strategy/decisions";
+import type { StrategyModel } from "@/lib/strategy/types";
 import { Badge } from "./ui";
 import { useApp } from "./providers";
 
@@ -23,7 +25,7 @@ const VERDICT: Record<
   dont: { label: "Don't do it", tone: "neutral" },
 };
 
-export function OptionsMemo({ countries }: { countries: DatasetCountry[] }) {
+export function OptionsMemo({ countries, model, asOf, onLogged }: { countries: DatasetCountry[]; model: StrategyModel; asOf: string; onLogged: (log: DecisionLog) => void }) {
   const { post, role } = useApp();
   const [country, setCountry] = useState(countries[0]?.name ?? "");
   const [answer, setAnswer] = useState<AgentAnswer | null>(null);
@@ -141,7 +143,7 @@ export function OptionsMemo({ countries }: { countries: DatasetCountry[] }) {
                 <p className="mt-3 text-[13.5px] leading-relaxed text-fg/90">
                   {l.reason}
                 </p>
-                {l.verdict === "test_first" && <TestDesign lever={l.label} country={country} />}
+                {l.verdict !== "dont" && <PickOption line={l} others={lines} country={country} model={model} asOf={asOf} onLogged={onLogged} />}
               </li>
             ))}
           </ol>
@@ -160,26 +162,101 @@ export function OptionsMemo({ countries }: { countries: DatasetCountry[] }) {
   );
 }
 
-/** The full test design for a "test first" option: duration, review date and the lever's own metric (slice 3.3). */
-function TestDesign({ lever, country }: { lever: string; country: string }) {
-  const { post } = useApp();
-  const [answer, setAnswer] = useState<AgentAnswer | null>(null);
+/**
+ * Under an option: its full test design (slice 3.3), and picking it (slice 3.5): the campaign plan and
+ * the reason, logged as a proposed decision for an approver on the Decisions tab.
+ */
+function PickOption({ line, others, country, model, asOf, onLogged }: { line: OptionLine; others: OptionLine[]; country: string; model: StrategyModel; asOf: string; onLogged: (log: DecisionLog) => void }) {
+  const { post, role } = useApp();
+  const [design, setDesign] = useState<AgentAnswer | null>(null);
   const [busy, setBusy] = useState(false);
-  if (answer) return <p className="mt-3 rounded-xl bg-panel-2/60 p-3 text-[13.5px] leading-relaxed text-fg/90">{answer.text}</p>;
+  const [picking, setPicking] = useState(false);
+  const [reason, setReason] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const loadDesign = async () => {
+    if (design) return design;
+    setBusy(true);
+    try {
+      const a = await post<AgentAnswer>("/api/ask", { question: `Design a test for the ${line.label.toLowerCase()} in ${country}`, engine: "deterministic" });
+      setDesign(a);
+      return a;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const plan: CampaignPlan | null = campaignPlan(line, country, design?.testPlan ?? null, asOf);
+  const blocked = roleProblem(model, line.leverId, role, "propose");
+  const btn = "mt-3 mr-2 rounded-xl border-[1.5px] border-fg px-3 py-1.5 text-[13px] font-bold text-fg disabled:opacity-50";
   return (
-    <button
-      type="button"
-      disabled={busy}
-      className="mt-3 rounded-xl border-[1.5px] border-fg px-3 py-1.5 text-[13px] font-bold text-fg disabled:opacity-50"
-      onClick={() => {
-        setBusy(true);
-        post<AgentAnswer>("/api/ask", { question: `Design a test for the ${lever.toLowerCase()} in ${country}`, engine: "deterministic" })
-          .then(setAnswer)
-          .finally(() => setBusy(false));
-      }}
-    >
-      {busy ? "Designing the test…" : "Design the test"}
-    </button>
+    <div>
+      {!design && (
+        <button type="button" disabled={busy} className={btn} onClick={() => void loadDesign()}>
+          {busy ? "Designing the test…" : "Design the test"}
+        </button>
+      )}
+      {!picking && (
+        <button type="button" disabled={busy} className={btn} onClick={() => void loadDesign().then(() => setPicking(true))}>
+          Pick this option
+        </button>
+      )}
+      {design && <p className="mt-3 rounded-xl bg-panel-2/60 p-3 text-[13.5px] leading-relaxed text-fg/90">{design.text}</p>}
+      {picking && (
+        <div className="mt-3 space-y-3 rounded-xl border-2 border-fg/20 p-3">
+          <p className="font-bold text-fg">Campaign plan</p>
+          {plan ? <PlanView plan={plan} /> : <p className="text-[13.5px] text-muted">No campaign plan: this option has no test that can tell its effect.</p>}
+          <label className="block text-[13px] text-muted">
+            Why this option? The reason goes into the decision log with the alternatives, the evidence and the prediction.
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} className="mt-1 w-full rounded-xl border-2 border-fg/30 bg-panel px-2.5 py-1.5 text-[13.5px] text-fg outline-none focus:border-fg" />
+          </label>
+          {blocked && <p className="text-[13px] text-[#b4235f]">{blocked}</p>}
+          <button
+            type="button"
+            disabled={!plan || !!blocked || reason.trim().length < 3}
+            className="rounded-xl bg-fg px-3.5 py-2 text-[13.5px] font-bold text-paper disabled:opacity-40"
+            onClick={() => {
+              const kv = window.localStorage;
+              const r = logDecision(kv, loadLog(kv), { model, role, country, line, others, reason, plan: plan! });
+              if (r.error) return setMessage(r.error);
+              onLogged(r.log);
+              setPicking(false);
+              setMessage("Logged as proposed. An approver decides on the Decisions tab. Nothing is sent.");
+            }}
+          >
+            Log the decision
+          </button>
+        </div>
+      )}
+      {message && <p className="mt-2 text-[13px] text-fg">{message}</p>}
+    </div>
   );
 }
 
+export function PlanView({ plan }: { plan: CampaignPlan }) {
+  const fmt = (v: number) => (plan.test?.unit === "eur" ? `€ ${v.toLocaleString("nl-NL", { maximumFractionDigits: 2 })}` : v.toLocaleString("nl-NL", { maximumFractionDigits: 3 }));
+  return (
+    <div className="space-y-2 text-[13px]">
+      <table className="w-full text-left">
+        <thead className="text-faint">
+          <tr>
+            <th className="font-normal">Country</th>
+            <th className="font-normal">Reached</th>
+            <th className="font-normal">Held out at random</th>
+          </tr>
+        </thead>
+        <tbody>
+          {plan.audience.map((a) => (
+            <tr key={a.country} className="text-fg">
+              <td>{a.country}</td>
+              <td>{a.reached.toLocaleString("nl-NL")}</td>
+              <td>{a.heldOut.toLocaleString("nl-NL")}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="text-fg/90">
+        {plan.label} ({plan.size}), {plan.holdoutPct}% held out. Success metric: {plan.metric}. Runs from {plan.start}, review on {plan.review}. Expected net value {eur(plan.expected.low)} to {eur(plan.expected.high)} (central {eur(plan.expected.point)})
+        {plan.test ? `; the test expects +${fmt(plan.test.expected)} per customer and can tell ${fmt(plan.test.detectable)} or more.` : "."}
+      </p>
+    </div>
+  );
+}
