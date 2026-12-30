@@ -39,7 +39,11 @@ describe("what-next critic", () => {
   });
   it("catches a recommendation below Tested without a test", () => {
     const top = { ...memo.options![0], verdict: "roll_out" as const, test: undefined };
-    expect(crit({ ...memo, options: [top, ...memo.options!.slice(1)] }).join(" ")).toMatch(/without a test/);
+    expect(crit({ ...memo, options: [top, ...memo.options!.slice(1)] }).join(" ")).toMatch(/without a random holdout/);
+    const tiny = { ...memo.options![0], verdict: "roll_out" as const, test: { ...memo.options![0].test!, holdout: 2 } };
+    expect(crit({ ...memo, options: [tiny, ...memo.options!.slice(1)] }).join(" ")).toMatch(/without a random holdout/);
+    const untestable = { ...memo.options![0], verdict: "test_first" as const, test: { ...memo.options![0].test!, feasible: false } };
+    expect(crit({ ...memo, options: [untestable, ...memo.options!.slice(1)] }).join(" ")).toMatch(/without a test that can tell/);
   });
   it("catches an option that breaks a limit or the role's rights", () => {
     const top = { ...memo.options![0], sizeValue: 9 };

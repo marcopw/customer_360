@@ -20,6 +20,7 @@ import type { AgentAnswer, TestPlan } from "../src/lib/agent/types";
 import { critique } from "../src/lib/agent/critic";
 import type { Role } from "../src/lib/ontology/types";
 import { countryCodes } from "../src/lib/dataset/config";
+import { runImport } from "../src/lib/dataset/run-import";
 import KESTREL_BENCHMARKS from "../benchmarks/kestrel.json";
 import { runPipeline } from "../src/lib/pipeline";
 import { openAgentDb } from "../src/lib/warehouse/agent-layer";
@@ -191,5 +192,12 @@ console.log(`${designOk ? "✓" : "✗"} test design vs answer key  ${designRows
 if (!designOk) failed = true;
 console.log(`${memoOk ? "✓" : "✗"} options memo vs answer key  ${memoRows.join("; ")}; decoy ${memoOk ? "not recommended" : "check"}`);
 if (!memoOk) failed = true;
+
+// A second dataset gets an options memo from the levers in its own import config (issue #41).
+const alder = await runImport("examples/alder/dataset.json");
+const alderMemos = alder.report.options;
+const alderOk = alder.report.ok && alderMemos.length > 0 && alderMemos.every((o) => o.status === "answered") && alderMemos.some((o) => o.top);
+console.log(`${alderOk ? "✓" : "✗"} options memo on examples/alder  ${alderMemos.filter((o) => o.status === "answered").length}/${alderMemos.length} memos shown, ${alderMemos.filter((o) => o.top).length} with a recommendation`);
+if (!alderOk) failed = true;
 
 process.exit(failed ? 1 : 0);

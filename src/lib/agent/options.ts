@@ -18,6 +18,7 @@ import {
   leverCostEur,
   PRICE_SIZE_PCT,
 } from "../strategy/decision-key";
+import { DEFAULT_HOLDOUT_PCT } from "../strategy/decisions";
 import type { StrategyModel } from "../strategy/types";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
 import { resolvePeriod } from "./calendar";
@@ -189,12 +190,27 @@ export async function optionsFor(
     if (net.low > 0) {
       // Below Tested, a roll-out keeps a random holdout so it is measured (critic rule, ADR 0034).
       const t = sim.grade === "Tested" ? null : await designLeverTest(db, role, lever, country, trace, model, proposer);
-      const test = t && t.status === "answered" ? { feasible: t.feasible, holdoutPct: t.holdoutPct, treated: t.treated, holdout: t.holdout, countries: t.countries, months: t.months, metric: t.metric, detectable: t.detectable, expected: t.expected, unit: t.unit } : undefined;
+      // When no test can tell an effect this size, the roll-out still keeps the default holdout on its
+      // reach, as its campaign plan does (ADR 0035): the low end pays, so the test is not needed to decide.
+      const standing = (n: number) => Math.round((n * DEFAULT_HOLDOUT_PCT) / 100);
+      const n = sim.reach || (t && t.status === "answered" ? t.treated + t.holdout : 0);
+      const test =
+        t && t.status === "answered"
+          ? t.feasible
+            ? { feasible: true, holdoutPct: t.holdoutPct, treated: t.treated, holdout: t.holdout, countries: t.countries, months: t.months, metric: t.metric, detectable: t.detectable, expected: t.expected, unit: t.unit }
+            : { feasible: false, holdoutPct: DEFAULT_HOLDOUT_PCT, treated: n - standing(n), holdout: standing(n), countries: [country], months: DECISION_MONTHS, metric: t.metric, detectable: t.detectable, expected: t.expected, unit: t.unit }
+          : undefined;
       lines.push({
         ...base,
         verdict: "roll_out",
         ...(test ? { test } : {}),
-        reason: `Even the low end, ${eur(net.low)} after its cost of ${eur(cost)}, pays.${test?.feasible ? ` The evidence is ${sim.grade}, so keep ${test.holdoutPct}% of customers as a random holdout for ${test.months} month${test.months === 1 ? "" : "s"} to measure it.` : ""}`,
+        reason: `Even the low end, ${eur(net.low)} after its cost of ${eur(cost)}, pays.${
+          test?.feasible
+            ? ` The evidence is ${sim.grade}, so keep ${test.holdoutPct}% of customers as a random holdout for ${test.months} month${test.months === 1 ? "" : "s"} to measure it.`
+            : test
+              ? ` The evidence is ${sim.grade} and no test can tell an effect this size, so keep a ${test.holdoutPct}% random holdout to go on measuring it.`
+              : ""
+        }`,
       });
       continue;
     }

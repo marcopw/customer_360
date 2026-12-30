@@ -41,7 +41,7 @@ describe("second dataset through the mapping", async () => {
     expect(run.tree!.dataset.id).toBe("alder");
     const box = run.tree!.snapshots.find((s) => s.scope === "AT" && s.weeks === 8)!.boxes.find((b) => b.id === "net_revenue")!;
     expect(box.value).toBeGreaterThan(0);
-    expect(run.tree!.levers).toEqual([]);
+    expect(run.tree!.levers.map((l) => l.id)).toEqual(["newsletter", "price_change"]);
     expect(run.brief!.checks).toBe(8 * 4);
   });
 
@@ -49,6 +49,19 @@ describe("second dataset through the mapping", async () => {
     const price = run.report.why.find((w) => w.question.includes("Austrian average order value"))!;
     expect(price.grade).toBe("Supported");
     expect(price.text).toMatch(/Austria price rise/);
+  });
+
+  it("gets an options memo from its own levers, without code changes", () => {
+    const at = run.report.options.filter((o) => o.country === "Österreich");
+    expect(at.map((o) => o.role).sort()).toEqual(["marketer", "steward"]);
+    // the steward may raise prices: the low end pays, on Associated evidence, so it keeps a holdout
+    const steward = at.find((o) => o.role === "steward")!;
+    expect(steward).toMatchObject({ status: "answered", top: { lever: "price_change", verdict: "roll_out" } });
+    expect(steward.text).toMatch(/10% random holdout/);
+    // the newsletter's past uses have no control to read an effect from, so it is not recommended
+    const marketer = at.find((o) => o.role === "marketer")!;
+    expect(marketer).toMatchObject({ status: "answered", top: null });
+    expect(marketer.text).toMatch(/no past use with data/);
   });
 });
 
