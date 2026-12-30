@@ -94,6 +94,7 @@ The governed semantic layer is also an MCP server at `/api/mcp` (Streamable HTTP
 - `explain_change` tests why a number moved and grades the evidence,
 - `find_headroom` estimates where a country could grow against a benchmark,
 - `simulate_lever` estimates a price or campaign change as a range, within each country's limits.
+- `draft_options` drafts a country's options memo for a role that may propose levers (roll out, test first or don't do it), and `design_test` designs a holdout test of one lever. Both pass the what-next check and decide nothing; decisions are logged in the app only.
 
 In Claude Code: `claude mcp add --transport http kestrel https://portfoliocustomer360.vercel.app/api/mcp`. In Claude on the web, add the same URL as a custom connector. Every caller has the analyst role, and personal values are placeholders that are never filled in ([ADR 0028](docs/adr/0028-mcp-server.md)).
 

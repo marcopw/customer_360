@@ -127,8 +127,8 @@ export async function confounded(
   return out;
 }
 
-export async function designLeverTest(db: AgentDb, role: Role, lever: Lever, country: string, trace: TraceStep[], model: StrategyModel = DEFAULT_STRATEGY): Promise<TestPlan | { status: "refused" | "abstained"; text: string }> {
-  if (!lever.scope.roles.propose.includes(role)) return { status: "refused", text: `Only a ${lever.scope.roles.propose.join(" or ")} may propose a ${lever.label.toLowerCase()}, so only they can design its test; you are signed in as ${role}.` };
+export async function designLeverTest(db: AgentDb, role: Role, lever: Lever, country: string, trace: TraceStep[], model: StrategyModel = DEFAULT_STRATEGY, proposer: Role = role): Promise<TestPlan | { status: "refused" | "abstained"; text: string }> {
+  if (!lever.scope.roles.propose.includes(proposer)) return { status: "refused", text: `Only a ${lever.scope.roles.propose.join(" or ")} may propose a ${lever.label.toLowerCase()}, so only they can design its test; you are signed in as ${proposer}.` };
   const code = countryCode(country, activeDataset()) ?? country;
   const cap = lever.scope.constraintsByCountry[code];
   const size = lever.sizing?.unit === "pct" ? Math.min(5, cap?.priceChangeCapPct ?? 5) : Math.min(1, cap?.maxContactsPerMonth ?? 1);
@@ -197,10 +197,10 @@ export async function designLeverTest(db: AgentDb, role: Role, lever: Lever, cou
   return { status: "answered", unit: countMetric ? "count" : "eur", feasible: false, lever: lever.id, label: lever.label, countries: [country, ...sizes.map((x) => x.c)], metric: metricLabel, months: MAX_TEST_MONTHS, holdoutPct: 50, treated: c?.treated ?? 0, holdout: c?.holdout ?? 0, expected: c?.expected ?? perMonth * MAX_TEST_MONTHS, detectable: c?.detectable ?? Infinity, start: addDays(asOf, 1), review: addDays(asOf, 1), ...(c ? { alone: { detectable: c.detectable, expected: c.expected } } : {}), reason: `${tooSmall} Pooling every country where it may run does not get there either. Not enough customers to tell.` };
 }
 
-export async function runTestDesign(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[], model: StrategyModel = DEFAULT_STRATEGY): Promise<Pick<AgentAnswer, "status" | "text" | "label" | "testPlan">> {
+export async function runTestDesign(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[], model: StrategyModel = DEFAULT_STRATEGY, proposer: Role = role): Promise<Pick<AgentAnswer, "status" | "text" | "label" | "testPlan">> {
   const lever = model.levers.find((l) => l.id === plan.lever);
   if (!lever) return { status: "abstained", text: "That lever is not in the strategy model." };
-  const t = await designLeverTest(db, role, lever, plan.country!, trace, model);
+  const t = await designLeverTest(db, role, lever, plan.country!, trace, model, proposer);
   if (t.status !== "answered") return { ...t, label: lever.label };
   const fmt = (v: number) => (t.unit === "count" ? num(v) : `€ ${num(v, 2)}`);
   const plural = (n: number, w: string) => `${n.toLocaleString("nl-NL")} ${w}${n === 1 ? "" : "s"}`;
