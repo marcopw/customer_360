@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { GROUPS, SCREENS, questionById, screenFor } from "@/lib/architecture";
 import type { Role } from "@/lib/ontology/types";
+import { REPO_URL } from "@/lib/site";
 import { useApp } from "./providers";
 
 const ICONS: Record<string, LucideIcon> = {
@@ -31,8 +32,6 @@ const NAV = [
   { group: "", items: SCREENS.filter((s) => s.group === "start") },
   ...GROUPS.map((g) => ({ group: g.label, items: SCREENS.filter((s) => s.group === g.id) })),
 ].map((g) => ({ group: g.group, items: g.items.map((s) => ({ href: s.href, label: s.label, icon: ICONS[s.href] ?? Home })) }));
-
-export const REPO_URL = process.env.NEXT_PUBLIC_REPO_URL ?? "https://github.com";
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
