@@ -13,7 +13,7 @@ export const mistralProvider: Provider = {
   model: MODEL,
   keyEnv: "MISTRAL_API_KEY",
   available: () => !!process.env.MISTRAL_API_KEY,
-  async loop({ system, user, runTool, tool = RUN_PLAN }) {
+  async loop({ system, user, runTool, tool = RUN_PLAN, mustCall }) {
     const client = new Mistral({ apiKey: process.env.MISTRAL_API_KEY });
     const tools = [{ type: "function" as const, function: { name: tool.name, description: tool.description, parameters: tool.parameters as unknown as Record<string, unknown> } }];
     const messages: Msg[] = [
@@ -22,7 +22,7 @@ export const mistralProvider: Provider = {
     ];
     const usage = { input: 0, output: 0 };
     for (let turn = 0; turn < CAPS.maxTurns; turn++) {
-      const res = await client.chat.complete({ model: MODEL, maxTokens: CAPS.maxOutputTokens, temperature: 0, messages, tools, toolChoice: "auto" });
+      const res = await client.chat.complete({ model: MODEL, maxTokens: CAPS.maxOutputTokens, temperature: 0, messages, tools, toolChoice: mustCall && turn === 0 ? "any" : "auto" });
       usage.input += res.usage?.promptTokens ?? 0;
       usage.output += res.usage?.completionTokens ?? 0;
       const msg = res.choices?.[0]?.message;

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { answerWithProvider, CAPS, providerById } from "@/lib/agent/llm";
 import { narrateStrategy } from "@/lib/agent/llm/narrate";
+import { isGoAhead } from "@/lib/agent/follow-up";
 import { answerDeterministic, isStrategyQuestion } from "@/lib/agent/planner";
 import type { AgentAnswer } from "@/lib/agent/types";
 import { reserve, verifyRequest } from "@/lib/server/ai-guard";
@@ -13,7 +14,12 @@ export const maxDuration = 60;
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const question = String(body.question ?? "").slice(0, 500).trim();
+    const typed = String(body.question ?? "").slice(0, 500).trim();
+    // "Yes" after an unanswered question means: answer that question. The browser sends it back; nothing is stored here.
+    const pending = String(body.pending ?? "").slice(0, 500).trim();
+    const question = pending && isGoAhead(typed) ? pending : typed;
+    const reply = <T extends { notice?: string }>(a: T) =>
+      NextResponse.json(question === typed ? a : { ...a, notice: [`Answering your earlier question: “${question}”.`, a.notice].filter(Boolean).join(" ") });
     if (!question) return NextResponse.json({ error: "Question is required" }, { status: 400 });
     const ontology = parseOntology(body.ontology);
     const role = parseRole(body.role);
@@ -28,8 +34,8 @@ export async function POST(req: Request) {
     const engine = String(body.engine ?? "deterministic");
     if (engine === "deterministic") {
       const a = await answerDeterministic(question, ontology, db, role, strategy);
-      if (previous && a.status === "abstained") return NextResponse.json({ ...a, notice: "The ontology parser answers each question on its own. Pick Claude or Mistral to ask follow-up questions." });
-      return NextResponse.json(strategy && isStrategyQuestion(question, strategy) ? { ...a, notice: edited.trim() } : a);
+      if (previous && a.status === "abstained") return reply({ ...a, notice: "The ontology parser answers each question on its own. Pick Claude or Mistral to ask follow-up questions." });
+      return reply(strategy && isStrategyQuestion(question, strategy) ? { ...a, notice: edited.trim() } : a);
     }
 
     // Why, headroom and simulate questions run on the strategy operators, which the language model's
@@ -39,15 +45,15 @@ export async function POST(req: Request) {
       const a = await answerDeterministic(question, ontology, db, role, strategy);
       const fixed = { ...a, notice: `A strategy question: computed by the governed strategy operators.${edited}` };
       // The language model may retell an answered strategy question, never compute it (ADR 0031).
-      if (!provider?.available() || a.status !== "answered" || verifyRequest(req, body)) return NextResponse.json(fixed);
+      if (!provider?.available() || a.status !== "answered" || verifyRequest(req, body)) return reply(fixed);
       const slot = reserve();
-      if (!slot.ok) return NextResponse.json({ ...fixed, notice: `${fixed.notice} ${slot.reason}` });
+      if (!slot.ok) return reply({ ...fixed, notice: `${fixed.notice} ${slot.reason}` });
       let tokens = 0;
       try {
         const n = await narrateStrategy(provider, question, a);
         tokens = n.usage.input + n.usage.output;
         if (n.status === "narrated") {
-          return NextResponse.json({
+          return reply({
             ...a,
             text: n.text,
             fixedText: a.text,
@@ -58,31 +64,31 @@ export async function POST(req: Request) {
           });
         }
         const reason = `${n.reason}, so the operators' own answer is shown instead.`;
-        return NextResponse.json({ ...fixed, notice: `${fixed.notice} ${reason}`, ...(n.text ? { modelText: n.text } : {}), trace: [...a.trace, { step: "Check wording", detail: reason }] });
+        return reply({ ...fixed, notice: `${fixed.notice} ${reason}`, ...(n.text ? { modelText: n.text } : {}), trace: [...a.trace, { step: "Check wording", detail: reason }] });
       } catch (e) {
         console.error(`[ask] ${provider.id} narration failed`, e instanceof Error ? e.message : e);
-        return NextResponse.json({ ...fixed, notice: `${fixed.notice} ${provider.label} could not be reached to retell it.` });
+        return reply({ ...fixed, notice: `${fixed.notice} ${provider.label} could not be reached to retell it.` });
       } finally {
         slot.release(tokens);
       }
     }
 
     if (!provider) return NextResponse.json({ error: `Unknown engine "${engine}"` }, { status: 400 });
-    if (!provider.available()) return NextResponse.json(await fallback(`${provider.label} is not configured on this deployment (no ${provider.keyEnv}). Answered by the ontology parser instead.`));
+    if (!provider.available()) return reply(await fallback(`${provider.label} is not configured on this deployment (no ${provider.keyEnv}). Answered by the ontology parser instead.`));
     if (question.length > CAPS.questionChars) return NextResponse.json({ error: `Keep AI questions under ${CAPS.questionChars} characters.` }, { status: 400 });
     const bot = verifyRequest(req, body);
     if (bot) return NextResponse.json({ error: bot }, { status: 403 });
 
     const slot = reserve();
-    if (!slot.ok) return NextResponse.json(await fallback(slot.reason));
+    if (!slot.ok) return reply(await fallback(slot.reason));
     let tokens = 0;
     try {
       const answer = await answerWithProvider(provider, question, ontology, db, role, previous);
       tokens = answer.usage.input + answer.usage.output;
-      return NextResponse.json(answer);
+      return reply(answer);
     } catch (e) {
       console.error(`[ask] ${provider.id} failed`, e instanceof Error ? e.message : e);
-      return NextResponse.json(await fallback(`${provider.label} could not be reached. Answered by the ontology parser instead.`));
+      return reply(await fallback(`${provider.label} could not be reached. Answered by the ontology parser instead.`));
     } finally {
       slot.release(tokens);
     }
