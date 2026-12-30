@@ -49,7 +49,7 @@ describe("MCP server", () => {
   ])("serves read-only tools to %s", async (_, options) => {
     const client = await connect(options as ConstructorParameters<typeof Client>[1]);
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["explain_change", "find_headroom", "list_concepts", "run_plan", "simulate_lever"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["design_test", "draft_options", "explain_change", "find_headroom", "list_concepts", "run_plan", "simulate_lever"]);
     expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);
     const r = await client.callTool({ name: "run_plan", arguments: { intent: "aggregate", metric: "customer_count" } });
     expect(JSON.parse((r.content as { text: string }[])[0].text)).toMatchObject({ status: "answered", value: 8, role: "analyst" });
@@ -134,6 +134,34 @@ describe("MCP strategy tools", () => {
     expect(ok).toMatchObject({ status: "answered", role: "analyst", evidence: { grade: "Associated" } });
     const over = JSON.parse((await call("simulate_lever", { lever: "price_change", size: 15, country: "Germany" })).text);
     expect(over).toMatchObject({ status: "refused", policies: ["lever-scope"] });
+  });
+
+  it("drafts options for a proposer and never recommends the decoy", async () => {
+    const be = JSON.parse((await call("draft_options", { country: "Belgium", for_role: "marketer" })).text);
+    expect(be).toMatchObject({ status: "answered", role: "analyst", for_role: "marketer", critic: { findings: [] } });
+    expect(be.options[0]).toMatchObject({ leverId: "spring_email", verdict: "test_first" });
+    expect(be.options.find((o: { leverId: string }) => o.leverId === "points_promo")?.verdict).not.toBe("roll_out");
+    expect(be.options[0].leverId).not.toBe("points_promo");
+    const de = JSON.parse((await call("draft_options", { country: "Germany", for_role: "steward" })).text);
+    expect(de.options.every((o: { verdict: string }) => o.verdict === "dont")).toBe(true);
+    expect(JSON.stringify([be, de])).not.toMatch(/@|\+31|K-\d{5}/);
+  });
+
+  it("designs a lever test for its proposer", async () => {
+    const nl = JSON.parse((await call("design_test", { lever: "spring_email", country: "Netherlands" })).text);
+    expect(nl).toMatchObject({ status: "answered", for_role: "marketer", testPlan: { feasible: true, countries: ["Netherlands"], months: 4, holdoutPct: 30 } });
+    const notYours = JSON.parse((await call("design_test", { lever: "spring_email", country: "Netherlands", for_role: "steward" })).text);
+    expect(notYours).toMatchObject({ status: "refused", policies: ["lever-scope"] });
+  });
+
+  it("rejects an analyst memo, an unknown lever and extra fields on the what-next tools", async () => {
+    const bad: [string, Record<string, unknown>][] = [
+      ["draft_options", { country: "Belgium", for_role: "analyst" }],
+      ["draft_options", { country: "Belgium" }],
+      ["draft_options", { country: "Belgium", for_role: "marketer", role: "steward" }],
+      ["design_test", { lever: "made_up", country: "Belgium" }],
+    ];
+    for (const [name, args] of bad) expect((await call(name, args)).isError, JSON.stringify(args)).toBe(true);
   });
 
   it("rejects unknown periods, drivers without a benchmark, a country against itself and extra fields", async () => {

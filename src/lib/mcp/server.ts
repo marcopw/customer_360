@@ -5,6 +5,8 @@
  * values are replaced by placeholders and never put back. Callers are anonymous, so every
  * call runs as the analyst role on the shipped ontology; neither can be chosen by the caller.
  * Plans go through the same validator, policies and role views as the Ask page (ADR 0028).
+ * The what-next tools draft for a named proposer role, since an analyst may propose no lever;
+ * their data is still read as the analyst, and they change and store nothing (ADR 0036).
  */
 import type { McpServer, StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -26,6 +28,7 @@ export const MCP_INFO = { name: "kestrel-customer-360", version: "1.0.0" };
 export const MCP_INSTRUCTIONS = `Governed customer and order metrics of Kestrel Outdoor, a fictional retailer. All data is synthetic.
 Call list_concepts first: it returns the only ids, periods and plan shapes that run_plan accepts. Then send run_plan one complete plan for the whole question.
 Use explain_change for why a number moved and find_headroom for where a country could grow, and simulate_lever for what a price or campaign change would have done. Repeat the evidence grade with any cause, and call headroom and simulations estimates, not forecasts.
+Use draft_options for what a country should do next and design_test for how to test one lever. Keep each option's verdict (roll out, test first, don't do it) and its reason; never turn "test first" into a recommendation to roll out. Nothing is decided or logged here: a person decides in the app.
 If a plan is rejected, fix it using the reason given and keep every part of the question. If a concept is not in the catalogue, say so instead of using a similar one.
 Personal values appear as placeholders such as [[personal_1]] and cannot be revealed. State only figures that are in a result.`;
 
@@ -89,6 +92,17 @@ const headroomInput = z
   .refine((v) => v.country !== v.benchmark_country, { message: "benchmark_country must differ from country.", path: ["benchmark_country"] });
 
 const leverIds = DEFAULT_STRATEGY.levers.filter((l) => l.sizing).map((l) => l.id) as [string, ...string[]];
+/** Roles that may propose at least one lever: the only ones a memo can be drafted for. */
+const proposerRoles = [...new Set(DEFAULT_STRATEGY.levers.flatMap((l) => l.scope.roles.propose))] as [Role, ...Role[]];
+const forRole = z.enum(proposerRoles).describe("Whose options these are: the role that would propose them. Data is still read as an analyst.");
+const optionsInput = z.strictObject({ country: z.enum(countries()), for_role: forRole });
+const allLeverIds = DEFAULT_STRATEGY.levers.map((l) => l.id) as [string, ...string[]];
+const testInput = z.strictObject({
+  lever: z.enum(allLeverIds),
+  country: z.enum(countries()),
+  for_role: forRole.optional().describe("The role that would propose the lever. Left out, the first role that may propose it."),
+});
+
 const simulateInput = z.strictObject({
   lever: z.enum(leverIds),
   size: z.number().min(-100).max(100).describe("In the lever's unit from list_concepts: percent for a price change (negative for a cut), or contacts per customer per month."),
@@ -111,7 +125,7 @@ function strategyText(): string {
   const levers = DEFAULT_STRATEGY.levers.filter((l) => l.sizing).map((l) => {
     const pct = l.sizing!.unit === "pct";
     const limits = l.scope.countries.map((c) => `${countryName(c)} ${pct ? `${l.scope.constraintsByCountry[c]?.priceChangeCapPct}%` : l.scope.constraintsByCountry[c]?.maxContactsPerMonth}`);
-    return `- ${l.id}: ${l.label}. Size in ${pct ? "percent, up or down" : "contacts per customer per month"}. Limits: ${limits.join(", ")}.`;
+    return `- ${l.id}: ${l.label}. Size in ${pct ? "percent, up or down" : "contacts per customer per month"}. Limits: ${limits.join(", ")}. Proposed by: ${l.scope.roles.propose.join(", ")}.`;
   });
   return `REVENUE TREE (for explain_change and find_headroom, not for run_plan)\n${nodes.join("\n")}\nCountries: ${countries().join(", ")}\n\nLEVERS (for simulate_lever)\n${levers.join("\n")}`;
 }
@@ -119,10 +133,12 @@ function strategyText(): string {
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
 /** Runs one plan as the fixed role and shapes the result for a model. */
-async function answer(plan: Plan, source: () => AgentSource) {
+async function answer(plan: Plan, source: () => AgentSource, proposer?: Role) {
   try {
-    const res = await execute(plan, { ontology: DEFAULT_ONTOLOGY, ...sourceCtx(source()), role: MCP_ROLE, engine: "deterministic" });
-    const payload = { ...resultForModel(res, new Redactor()), evidence: res.evidence, role: MCP_ROLE, ontology: DEFAULT_ONTOLOGY.id };
+    const res = await execute(plan, { ontology: DEFAULT_ONTOLOGY, ...sourceCtx(source()), role: MCP_ROLE, engine: "deterministic", proposer });
+    // option lines and test plans hold lever labels, countries and figures only, never a customer
+    const whatNext = proposer ? { options: res.options, testPlan: res.testPlan, critic: res.critic, for_role: proposer } : {};
+    const payload = { ...resultForModel(res, new Redactor()), evidence: res.evidence, ...whatNext, role: MCP_ROLE, ontology: DEFAULT_ONTOLOGY.id };
     // a plan that breaks the contract is the caller's to fix; a policy refusal is an answer
     const isError = res.status === "abstained" && Boolean(res.planProblems?.length);
     return { content: [{ type: "text" as const, text: JSON.stringify(payload) }], isError };
@@ -191,5 +207,30 @@ export function registerTools(server: McpServer, source: () => AgentSource) {
       annotations: READ_ONLY,
     },
     ({ lever, size, country, period }) => answer({ segments: [], filters: [], fields: [], purpose: "analysis", intent: "simulate", lever, size, country, period: period ?? resolvePeriod("last 90 days")! }, source),
+  );
+
+  server.registerTool(
+    "draft_options",
+    {
+      title: "Draft a country's options",
+      description:
+        "Sizes every lever the named role may propose in a country over the next three months, takes off its cost and gives each one verdict: roll out (the low end pays), test first (the central estimate pays and a test can tell), or don't do it (with what evidence is missing). Ranked by the low end of net value. Passes the same what-next check as the app; an answer that fails it is withheld. Decides and stores nothing.",
+      inputSchema: optionsInput,
+      annotations: READ_ONLY,
+    },
+    ({ country, for_role }) => answer({ segments: [], filters: [], fields: [], purpose: "analysis", intent: "options", country }, source, for_role),
+  );
+
+  server.registerTool(
+    "design_test",
+    {
+      title: "Design a test of one lever",
+      description:
+        "Designs a randomised holdout test of a lever in a country: the metric, holdout share, customers per group, duration and review date, pooling countries when one is too small. Says so when no test could tell the expected effect from zero. Decides and stores nothing.",
+      inputSchema: testInput,
+      annotations: READ_ONLY,
+    },
+    ({ lever, country, for_role }) =>
+      answer({ segments: [], filters: [], fields: [], purpose: "analysis", intent: "test_design", lever, country }, source, for_role ?? DEFAULT_STRATEGY.levers.find((l) => l.id === lever)!.scope.roles.propose[0]),
   );
 }

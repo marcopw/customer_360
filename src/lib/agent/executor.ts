@@ -79,6 +79,12 @@ export interface ExecuteContext {
    * passes a visitor's Studio-approved model after validating it (ADR 0029); CI evals and MCP never do.
    */
   strategy?: StrategyModel;
+  /**
+   * Whose options memo or test design this is: the role that may propose the levers. Data is
+   * still read as `role`. Left out, `role`. MCP reads as an analyst and drafts for a named
+   * proposer, since an analyst may propose no lever (ADR 0036).
+   */
+  proposer?: Role;
 }
 
 /** Columns each role's customer view masks (see MASKED_PROFILE_COLUMNS): shown masked, never computed on. */
@@ -200,9 +206,9 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     applied.add("lever");
     applied.add("country");
     const { runTestDesign } = await import("./test-design");
-    const result = await runTestDesign(db, ctx.role, plan, trace, model);
+    const result = await runTestDesign(db, ctx.role, plan, trace, model, ctx.proposer ?? ctx.role);
     if (result.status === "refused") policies.push("lever-scope");
-    return criticGate({ ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 }, ctx.role, plan, trace, model);
+    return criticGate({ ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 }, ctx.proposer ?? ctx.role, plan, trace, model);
   }
 
   if (plan.intent === "options") {
@@ -210,8 +216,8 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     const db = await dbFor(ctx);
     applied.add("country");
     const { runOptions } = await import("./options");
-    const result = await runOptions(db, ctx.role, plan, trace, model);
-    return criticGate({ ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 }, ctx.role, plan, trace, model);
+    const result = await runOptions(db, ctx.role, plan, trace, model, ctx.proposer ?? ctx.role);
+    return criticGate({ ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 }, ctx.proposer ?? ctx.role, plan, trace, model);
   }
 
   if (plan.intent === "headroom") {

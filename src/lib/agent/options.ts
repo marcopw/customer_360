@@ -85,6 +85,8 @@ export async function optionsFor(
   country: string,
   trace: TraceStep[],
   model: StrategyModel = DEFAULT_STRATEGY,
+  /** Whose options these are: the role that may propose them. Left out, the role that reads the data. */
+  proposer: Role = role,
 ): Promise<
   | { lines: OptionLine[]; notYours: string[] }
   | { status: "abstained"; text: string }
@@ -97,9 +99,9 @@ export async function optionsFor(
     };
   const code = countryCode(country, activeDataset()) ?? country;
   const inScope = model.levers.filter((l) => l.scope.countries.includes(code));
-  const mine = inScope.filter((l) => l.scope.roles.propose.includes(role));
+  const mine = inScope.filter((l) => l.scope.roles.propose.includes(proposer));
   const notYours = inScope
-    .filter((l) => !l.scope.roles.propose.includes(role))
+    .filter((l) => !l.scope.roles.propose.includes(proposer))
     .map((l) => l.label);
   const period = resolvePeriod("last 90 days")!;
   const lines: OptionLine[] = [];
@@ -186,7 +188,7 @@ export async function optionsFor(
     };
     if (net.low > 0) {
       // Below Tested, a roll-out keeps a random holdout so it is measured (critic rule, ADR 0034).
-      const t = sim.grade === "Tested" ? null : await designLeverTest(db, role, lever, country, trace, model);
+      const t = sim.grade === "Tested" ? null : await designLeverTest(db, role, lever, country, trace, model, proposer);
       const test = t && t.status === "answered" ? { feasible: t.feasible, holdoutPct: t.holdoutPct, treated: t.treated, holdout: t.holdout, countries: t.countries, months: t.months, metric: t.metric, detectable: t.detectable, expected: t.expected, unit: t.unit } : undefined;
       lines.push({
         ...base,
@@ -204,7 +206,7 @@ export async function optionsFor(
       });
       continue;
     }
-    const t = await designLeverTest(db, role, lever, country, trace, model);
+    const t = await designLeverTest(db, role, lever, country, trace, model, proposer);
     if (t.status !== "answered") {
       lines.push({ ...base, verdict: "dont", reason: `The central estimate pays (${eur(net.point)}), but there is no test to run: ${t.text}` });
       continue;
@@ -245,6 +247,7 @@ export async function runOptions(
   plan: Plan,
   trace: TraceStep[],
   model: StrategyModel = DEFAULT_STRATEGY,
+  proposer: Role = role,
 ): Promise<
   Pick<
     AgentAnswer,
@@ -252,14 +255,14 @@ export async function runOptions(
   >
 > {
   const country = plan.country!;
-  const r = await optionsFor(db, role, country, trace, model);
+  const r = await optionsFor(db, role, country, trace, model, proposer);
   if ("status" in r) return r;
   const { lines, notYours } = r;
   const where = `in ${activeDataset().countries.find((c) => c.name === country)?.inSentence ?? country}`;
   if (!lines.length)
     return {
       status: "abstained",
-      text: `As ${role} you may not propose any lever ${where}${notYours.length ? ` (${notYours.join(", ")} are for other roles)` : ""}, so there is nothing to weigh.`,
+      text: `As ${proposer} you may not propose any lever ${where}${notYours.length ? ` (${notYours.join(", ")} are for other roles)` : ""}, so there is nothing to weigh.`,
     };
   const top = lines[0];
   const pick = top.verdict === "dont" ? null : top;
