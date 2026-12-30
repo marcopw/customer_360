@@ -7,7 +7,7 @@ const memory = () => {
   const m = new Map<string, string>();
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
 };
-const line: OptionLine = { leverId: "spring_email", label: "Seasonal email campaign", size: "1 contact a month", sizeValue: 1, verdict: "test_first", reason: "…", grade: "Associated", net: { low: -1816, point: 1099, high: 7081 }, cost: 1816, reach: 134, confounded: [] };
+const line: OptionLine = { leverId: "spring_email", label: "Seasonal email campaign", size: "1 contact a month", verdict: "test_first", reason: "…", grade: "Associated", net: { low: -1816, point: 1099, high: 7081 }, cost: 1816, reach: 134, confounded: [] };
 const other: OptionLine = { leverId: "points_promo", label: "Loyalty points promotion", verdict: "dont", reason: "No evidence that is not confounded.", confounded: ["BE loyalty points promotion overlapped BE win-back programme"] };
 const design: TestPlan = { status: "answered", unit: "count", feasible: true, lever: "spring_email", label: "Seasonal email campaign", countries: ["Belgium", "Netherlands"], metric: "repeat orders per customer", months: 3, holdoutPct: 25, treated: 418, holdout: 139, expected: 0.264, detectable: 0.254, start: "2026-12-01", review: "2027-03-01", reason: "", audience: [{ country: "Belgium", n: 134 }, { country: "Netherlands", n: 423 }] };
 
