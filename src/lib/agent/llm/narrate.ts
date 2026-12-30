@@ -6,6 +6,7 @@
  * no cause the checks did not support. Otherwise the operators' own text is shown, with a notice
  * that says why and the rejected wording one click away.
  */
+import { critiqueText } from "../critic";
 import type { AgentAnswer } from "../types";
 import { unsupportedNumbers, type Provider, type ToolSpec } from "./shared";
 
@@ -64,6 +65,8 @@ export async function narrateStrategy(p: Provider, question: string, a: AgentAns
   if (invented.length) return { status: "rejected", text, reason: `${p.label}'s wording stated ${invented.map((x) => `"${x}"`).join(", ")}, which is not in the result`, usage: out.usage };
   const missing = (a.keyFindings ?? []).filter((k) => !k.figures.some((f) => keeps(text, f)));
   if (missing.length) return { status: "rejected", text, reason: `${p.label}'s wording left out ${missing.map((k) => k.what).join(" and ")}`, usage: out.usage };
+  const critic = a.options || a.testPlan ? critiqueText(text, a, question) : [];
+  if (critic.length) return { status: "rejected", text, reason: `${p.label}'s wording failed the what-next check: ${critic.join(" ")}`, usage: out.usage };
   if (!a.evidence?.cause && CAUSE_RE.test(text)) return { status: "rejected", text, reason: `${p.label}'s wording named a cause that the checks did not support`, usage: out.usage };
   return { status: "narrated", text, usage: out.usage };
 }
