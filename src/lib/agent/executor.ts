@@ -7,7 +7,7 @@ import { CATEGORIES } from "../data/reference";
 import { eur, num, pct } from "../money";
 import type { Condition, ElementRef, OntProperty, Ontology, Role } from "../ontology/types";
 import { PLANNED } from "../ontology/types";
-import { relationPath } from "../ontology/utils";
+import { baseSegments, relationPath } from "../ontology/utils";
 import { type AgentAnswer, type AgentDb, type DataRow, groupKeys, KEY_SEP, type Plan, type TraceStep } from "./types";
 import { describeWindow, monthsIn, previousPeriod } from "./calendar";
 import { ONLINE } from "../profile/order-facts";
@@ -358,6 +358,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     const s = o.segments.find((x) => x.id === sid);
     if (!s) return abstain(`Segment "${sid}" is not defined in this ontology version.`);
     cite("segment", s.id, s.label);
+    for (const b of baseSegments(s, o)) cite("segment", b.id, b.label);
     for (const c of s.conditions) {
       const p = referenceProp(c.property);
       if (typeof p === "string") return abstain(p);

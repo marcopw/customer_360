@@ -9,6 +9,8 @@ import type { ElementRef, Ontology, Role } from "../../ontology/types";
 import { PLANNED } from "../../ontology/types";
 import { execute } from "../executor";
 import { explainPlan, PLAN_CONTRACT } from "../validate";
+import { disjoint } from "../../ontology/utils";
+import { buildLexicon, linkTokens, tokenize } from "../planner";
 import { AS_OF_DATE, periodWindows } from "../calendar";
 import { Redactor } from "./redact";
 import { loosenedAfterRejection, pickHeadline, type PlanRun } from "./retries";
@@ -122,7 +124,13 @@ export function catalogue(o: Ontology): string {
   lines.push("\nMETRICS");
   for (const m of o.metrics) lines.push(`- ${m.id}: ${m.label} (${m.unit}). ${m.description} Synonyms: ${m.synonyms.join(", ") || "none"}`);
   lines.push("\nSEGMENTS");
-  for (const s of o.segments) lines.push(`- ${s.id}: ${s.label}. ${s.definition} Synonyms: ${s.synonyms.join(", ") || "none"}`);
+  const segmentLine = (s: Ontology["segments"][number]) => `- ${s.id}: ${s.label}. ${s.definition} Synonyms: ${s.synonyms.join(", ") || "none"}`;
+  for (const s of o.segments.filter((x) => !x.campaign)) lines.push(segmentLine(s));
+  const campaigns = o.segments.filter((x) => x.campaign);
+  if (campaigns.length) {
+    lines.push("\nCAMPAIGN AUDIENCES (segment ids: who each campaign is for. A question about a campaign uses its id in segments)");
+    for (const s of campaigns) lines.push(segmentLine(s));
+  }
   lines.push("\nRANKINGS");
   for (const r of o.rankings) lines.push(`- ${r.id}: ${r.label}, by ${r.property} ${r.order}. Synonyms: ${r.synonyms.join(", ")}`);
   lines.push("\nGRAIN. Properties bound to order.* are on the order grain (one row per order): only order-grain metrics can filter or group by them. Questions with a period, channel, store, order category or order status use the order-grain metric (each customer metric names its order-grain equivalent below). Customer attributes (segment, country, region, city, tier, consent) can still filter or group order metrics.");
@@ -141,6 +149,7 @@ You answer questions about customers only through the run_plan tool, whose plans
 
 How to work:
 - Map the user's words to catalogue ids (labels and synonyms). Prefer segments and metrics over raw property filters when they match.
+- Who a campaign or offer is for is defined in the catalogue, under CAMPAIGN AUDIENCES. Use that id in segments; never work out the audience from the campaign's name. If the campaign is not listed, say it is not defined.
 - Each intent has a fixed contract. Fill only the slots it lists: the tool rejects a plan with a slot its intent does not use, and never ignores part of a plan.
 ${Object.entries(PLAN_CONTRACT).map(([k, c]) => `  - ${k}: ${c.meaning}. Required: ${c.required.join(", ") || "nothing"}. Optional: ${c.optional.join(", ")}.`).join("\n")}
 - Rank limits are at most ${CAPS.maxCustomers}. For top_per_group the limit applies within each group.
@@ -261,7 +270,7 @@ export async function answerWithProvider(
     const parsed = PlanSchema.safeParse(input);
     if (!parsed.success) return `Invalid plan: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
     const plan = parsed.data as Plan;
-    const mismatch = orderCountMismatch(question, plan, o);
+    const mismatch = orderCountMismatch(question, plan, o) ?? campaignMismatch(question, plan, o);
     if (mismatch) {
       trace.push({ step: "Tool run_plan (rejected)", detail: `${JSON.stringify(plan)}: ${mismatch}` });
       return `Rejected before execution: ${mismatch}`;
@@ -367,4 +376,21 @@ export function orderCountMismatch(question: string, plan: Plan, o: Ontology): s
   if (plan.metric !== "customer_count" || !ORDER_COUNT_RE.test(question) || COUNTS_PEOPLE_RE.test(question)) return null;
   const orderMetric = o.metrics.find((m) => m.calc.kind === "sum" && m.calc.property === "order_count");
   return `the question counts orders, but the plan counts customers (customer_count).${orderMetric ? ` Use the metric ${orderMetric.id}.` : " The ontology has no metric for counting orders, so say that instead of counting customers."}`;
+}
+
+/**
+ * A question that names a campaign is about that campaign's audience in the ontology. A model may
+ * otherwise infer one from the name ("welcome offer" sounds like new customers), so a plan that
+ * leaves the audience out, or adds a segment that excludes it, is sent back (ADR 0034).
+ */
+export function campaignMismatch(question: string, plan: Plan, o: Ontology): string | null {
+  const { links } = linkTokens(tokenize(question), buildLexicon(o));
+  const named = new Set(links.flatMap((l) => (l.ref.kind === "segment" ? [l.ref.id] : [])));
+  const planned = o.segments.filter((s) => (plan.segments ?? []).includes(s.id));
+  for (const c of o.segments.filter((s) => s.campaign && named.has(s.id))) {
+    if (!planned.includes(c)) return `the question names the campaign "${c.label}", whose audience is defined in the ontology (${c.definition.replace(/\.$/, "")}). Use the segment ${c.id}.`;
+    const clash = planned.find((s) => !named.has(s.id) && disjoint(c, s));
+    if (clash) return `nobody in "${clash.label}" is in the audience of "${c.label}" (${c.definition.replace(/\.$/, "")}). Leave out the segment ${clash.id}.`;
+  }
+  return null;
 }

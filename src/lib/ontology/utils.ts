@@ -1,4 +1,4 @@
-import type { ElementKind, Ontology } from "./types";
+import type { ElementKind, Ontology, OntSegment } from "./types";
 import { ALL_BINDINGS, PLANNED } from "./types";
 
 export interface ValidationIssue {
@@ -68,6 +68,18 @@ export function validateOntology(o: Ontology): ValidationIssue[] {
   if (!o.policies.some((p) => p.kind === "mask_pii") && o.properties.some((p) => p.pii !== "none"))
     issues.push({ level: "warning", element: "policies", message: "PII properties exist but no masking policy is defined" });
   return issues;
+}
+
+/** The lifecycle and other plain segments a campaign audience sits inside ("Welcome offer" is inside "Prospects"). */
+export function baseSegments(s: OntSegment, o: Ontology): OntSegment[] {
+  if (!s.campaign) return [];
+  const has = new Set(s.conditions.map((c) => JSON.stringify([c.property, c.op, c.value])));
+  return o.segments.filter((x) => !x.campaign && x.conditions.length > 0 && x.conditions.every((c) => has.has(JSON.stringify([c.property, c.op, c.value]))));
+}
+
+/** Two segments that can never share a customer: each fixes the same single-valued property to a different value. */
+export function disjoint(a: OntSegment, b: OntSegment): boolean {
+  return a.conditions.some((x) => x.op === "=" && b.conditions.some((y) => y.op === "=" && y.property === x.property && y.value !== x.value));
 }
 
 export interface DiffEntry {

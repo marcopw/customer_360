@@ -257,7 +257,11 @@ export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): strin
   const metric = plan.metric && used("metric") ? (o.metrics.find((m) => m.id === plan.metric)?.label ?? plan.metric) : null;
   const parts: string[] = [];
   const scope: string[] = [];
-  if (used("segments")) for (const s of plan.segments ?? []) scope.push(o.segments.find((x) => x.id === s)?.label ?? s);
+  if (used("segments")) for (const id of plan.segments ?? []) {
+    const s = o.segments.find((x) => x.id === id);
+    // a campaign says who it is for, so the reader sees the segment behind it
+    scope.push(s?.campaign ? `${s.label} (${s.definition.replace(/\.$/, "").toLowerCase()})` : (s?.label ?? id));
+  }
   if (used("filters")) for (const f of plan.filters ?? []) scope.push(`${prop(f.property)} ${f.op} ${f.value}`);
   const share = plan.share && used("share") ? `the ${shareWords(plan.share)}${plan.share.count !== undefined ? " customers" : ""} by ${prop(plan.share.property)}${plan.share.perGroup ? " within each group" : ""}` : null;
   const group = used("groupBy") && groupKeys(plan).length ? groupKeys(plan).map(prop).join(" and ") : null;

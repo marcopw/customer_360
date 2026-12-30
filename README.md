@@ -12,7 +12,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 | Identity records → golden profiles | 5,084 → 1,643 (1,500 real people in the answer key) |
 | Matching quality | F1 96.1%, precision 99.4%, unsupervised, on Dutch, Flemish and German names |
 | Warehouse | One DuckDB file: raw, staging, core, marts and masked role views (33 tables, 30 views) |
-| Agent eval score | 26% → 81% → 99% as the ontology matures (same agent, same data, 68 golden questions) |
+| Agent eval score | 43% → 84% → 99% as the ontology matures (same agent, same data, 92 golden questions) |
 | Full rebuild | about 3 seconds, including the DuckDB file |
 
 ## What's inside
@@ -30,7 +30,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 | **Ontology studio** | Edit synonyms, definitions, conditions, PII classes and policies; validate, diff, save a version and see which eval cases it fixes or breaks |
 | **Knowledge graph** | Ego networks and whole-graph counts that change with the ontology version |
 | **Ask the agent** | Plain-English questions answered with a plan, trace, citations and policy decisions. Deterministic engine by default, Claude optional |
-| **Evals** | 68 golden questions in eight capability areas, per version, with a live re-run; breakdowns are also checked for the right metric and grouping, and every answer for the expected chart (or no chart) |
+| **Evals** | 92 golden questions in eight capability areas, per version, with a live re-run; breakdowns are also checked for the right metric and grouping, and every answer for the expected chart (or no chart) |
 | **Governance** | Role matrix, policies, PII catalogue, data card, model card and the controls a production deployment would add |
 
 ## Architecture
@@ -41,7 +41,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
  loyalty, support,        failures, monitor         names, dates         Bayes factors          first-name guardrails
  email, web events        30 daily loads                                 in bits                        │
                                                                                                          ▼
-   evals (68 golden)  ◄──  agent (parser or Claude) ◄──  ontology v1/v2/v3  ◄──  golden profiles + survivorship lineage
+   evals (92 golden)  ◄──  agent (parser or Claude) ◄──  ontology v1/v2/v3  ◄──  golden profiles + survivorship lineage
    CI gate at 90%          plan → validate → policy        classes, metrics,       RFM, CLV, churn, NBA,
                            → execute → cite                segments, policies      consent, households
 ```

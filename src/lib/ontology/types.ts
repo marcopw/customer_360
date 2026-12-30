@@ -11,7 +11,7 @@ export type Op = "=" | "!=" | ">" | ">=" | "<" | "<=" | "contains";
 export const BINDINGS = [
   "id", "name", "email", "phone", "postcode", "city", "region", "country", "segment", "orders", "fulfilledOrders", "returns", "revenue", "aov", "clv",
   "churnRisk", "churnBand", "recencyDays", "topCategory", "categories", "emailConsent", "loyaltyTier", "tickets",
-  "avgCsat", "emailSent", "emailOpens", "records", "householdSize", "sessions30d", "age",
+  "avgCsat", "emailSent", "emailOpens", "records", "householdSize", "sessions30d", "age", "nbaRule",
 ] as const;
 /**
  * Columns of the order facts mart (one row per order). A property bound to one of these is on
@@ -99,6 +99,8 @@ export interface OntSegment {
   synonyms: string[];
   definition: string;
   conditions: Condition[];
+  /** Set on a campaign audience: the next best action rule that decides who gets this campaign (ADR 0034). */
+  campaign?: string;
 }
 
 export interface OntRanking {

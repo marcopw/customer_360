@@ -25,7 +25,7 @@ const STRUCTURAL = new Set(
     "how many much what whats which who whom whose is are was were be been being the a an of in on at to for from with by per each across our we us you " +
     "do does did have has had there their them they me my i show list give tell about all top best highest most lowest least largest biggest smallest " +
     "number count total average avg mean more than over above under below less fewer greater and or that this these those any some it its " +
-    "live lives living based located can could please into build create make find get audience target send export activate " +
+    "live lives living based located can could should get gets please into build create make find get audience target send export activate " +
     "overall currently now today right sum leads lead largest compare breakdown split rank ranked one ones between bottom determine determines account accounts drive drives represent represents generate generates contribute contributes responsible up share hold holds proportion percentage compared"
   ).split(" "),
 );
@@ -33,7 +33,7 @@ const STRUCTURAL = new Set(
 const RANK_WORDS = new Set(["top", "best", "highest", "most", "largest", "biggest", "lowest", "least", "smallest", "bottom"]);
 const ASC_WORDS = new Set(["lowest", "least", "smallest", "bottom"]);
 const ACTIVATION_WORDS = new Set(["audience", "target", "send", "export", "activate", "build"]);
-const LIST_WORDS = new Set(["list", "show", "who", "give"]);
+const LIST_WORDS = new Set(["list", "show", "who", "whom", "give"]);
 const GROUP_WORDS = new Set(["by", "per", "each", "across", "between"]);
 const QUESTION_GROUP_WORDS = new Set(["which", "what"]);
 const COMPARE_WORDS = new Set(["difference", "differences", "differ", "gap", "spread", "versus", "vs"]);
