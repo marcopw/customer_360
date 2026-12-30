@@ -20,6 +20,7 @@ import type { AgentAnswer, TestPlan } from "../src/lib/agent/types";
 import { critique } from "../src/lib/agent/critic";
 import type { Role } from "../src/lib/ontology/types";
 import { countryCodes } from "../src/lib/dataset/config";
+import { campaignReadings, learnAnswerKey } from "../src/lib/strategy/learn-key";
 import { runImport } from "../src/lib/dataset/run-import";
 import KESTREL_BENCHMARKS from "../benchmarks/kestrel.json";
 import { runPipeline } from "../src/lib/pipeline";
@@ -192,6 +193,23 @@ console.log(`${designOk ? "✓" : "✗"} test design vs answer key  ${designRows
 if (!designOk) failed = true;
 console.log(`${memoOk ? "✓" : "✗"} options memo vs answer key  ${memoRows.join("; ")}; decoy ${memoOk ? "not recommended" : "check"}`);
 if (!memoOk) failed = true;
+
+// Phase 4 answer key: both planted campaigns, the German one at zero; its naive before-and-after
+// reading rises while treated and holdout stay level.
+const learnKey = learnAnswerKey(pipeline.causal, DEFAULT_STRATEGY);
+const readings = learnKey.map((k) => ({ k, r: campaignReadings(k.campaignId, k.from, k.to, orderFacts, pipeline.campaignExposures) }));
+const nlKey = readings.find((x) => x.k.country === "NL");
+const deKey = readings.find((x) => x.k.country === "DE");
+const learnOk =
+  Boolean(nlKey && deKey) &&
+  nlKey!.k.upliftPerTreated > 0 && nlKey!.r.low <= nlKey!.k.upliftPerTreated && nlKey!.k.upliftPerTreated <= nlKey!.r.high &&
+  deKey!.k.upliftPerTreated === 0 && deKey!.r.treatedAfter > deKey!.r.treatedBefore * 1.2 && deKey!.r.low <= 0 && deKey!.r.high >= 0;
+console.log(
+  `${learnOk ? "✓" : "✗"} learn answer key  ${readings
+    .map(({ k, r }) => `${k.campaignId}: planted ${k.upliftPerTreated.toFixed(3)}/treated, ROI ${(k.roi * 100).toFixed(0)}%; before ${r.treatedBefore.toFixed(2)} → after ${r.treatedAfter.toFixed(2)}, holdout ${r.holdoutAfter.toFixed(2)}, diff ${r.diff.toFixed(3)} (${r.low.toFixed(3)} to ${r.high.toFixed(3)})`)
+    .join("; ")}`,
+);
+if (!learnOk) failed = true;
 
 // A second dataset gets an options memo from the levers in its own import config (issue #41).
 const alder = await runImport("examples/alder/dataset.json");

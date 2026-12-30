@@ -18,6 +18,20 @@ export const BE_WINBACK_FROM = "2026-03-01";
 export const BE_WINBACK_TO = "2026-08-31";
 export const BE_PAUSE_FROM = "2026-09-01";
 export const BE_RESPONSE_P = 0.35;
+
+/**
+ * Phase 4 answer key (issue #56, slice 4.1): a second run of the seasonal email, in Germany, with a
+ * random holdout and a true uplift of zero. It was sent to customers who would have bought anyway:
+ * the audience leans towards people who order in the weeks after the send, so the treated group's
+ * orders rise against the weeks before, but the holdout rises just as much.
+ */
+export const DE_CAMPAIGN_ID = "CMP-DE-AUTUMN-26";
+export const DE_CAMPAIGN_SEND = "2026-09-28";
+export const DE_CAMPAIGN_READ_TO = "2026-11-27";
+/** Share of German subscribers without an order in the read window who were also sent the email. */
+export const DE_CAMPAIGN_OTHERS_SHARE = 0.5;
+/** A bigger holdout than the Dutch one: Germany has few subscribers, and the test must be able to show "no effect". */
+export const DE_HOLDOUT_SHARE = 0.4;
 export const REACTIVATION_GAP_DAYS = 180;
 
 export const DE_PRICE_FROM = "2026-07-01";
@@ -64,9 +78,21 @@ export interface HoldoutRow {
   holdout: boolean;
 }
 
+/** What a planted campaign truly did, for the phase 4 answer key. */
+export interface PlantedCampaign {
+  id: string;
+  country: "NL" | "DE";
+  treated: number;
+  heldOut: number;
+  /** Orders that exist only because of the email. */
+  extraOrders: number;
+  extraRevenueEur: number;
+}
+
 export interface CausalTruth {
   stories: CausalStory[];
   holdout: HoldoutRow[];
+  campaigns: PlantedCampaign[];
   withheldOrders: ShopOrder[];
   /** Headroom answer key: German repeat orders that were never placed (DE_REPEAT_GAP of them, over the whole history). */
   withheldRepeats: ShopOrder[];
@@ -164,6 +190,7 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
   const holdout: HoldoutRow[] = shuffled.map((p, i) => ({ personId: p.id, campaignId: NL_CAMPAIGN_ID, holdout: i < holdoutCount }));
   const holdoutIds = new Set(holdout.filter((h) => h.holdout).map((h) => h.personId));
   let extraNl = 0;
+  let extraNlEur = 0;
   let treatedNl = 0;
   for (const p of shuffled) {
     if (holdoutIds.has(p.id)) continue;
@@ -171,8 +198,10 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
     tables.email_events.push({ subscriber_id: espOf.get(p.id)!, campaign_id: NL_CAMPAIGN_ID, type: "sent", ts: `${NL_CAMPAIGN_SEND}T09:00:00Z` } satisfies EmailEvent);
     if (!rng.chance(NL_RESPONSE_P)) continue;
     const month = rng.chance(0.5) ? "04" : "05";
-    tables.shop_orders.push(makeOrder(++seq, shopsOf.get(p.id)![0], `2026-${month}-${String(rng.int(2, 28)).padStart(2, "0")}`, rng));
+    const extra = makeOrder(++seq, shopsOf.get(p.id)![0], `2026-${month}-${String(rng.int(2, 28)).padStart(2, "0")}`, rng);
+    tables.shop_orders.push(extra);
     extraNl += 1;
+    extraNlEur += extra.total_eur;
   }
 
   // BE win-back: probabilistic reactivation for customers with a prior order; none after the pause.
@@ -223,6 +252,22 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
   }
   tables.shop_orders = kept;
 
+  // DE autumn email: zero true effect. Its own random stream keeps the other stories' draws unchanged.
+  const deRng = new Rng(seed ^ 0xde5e);
+  const byPerson = ordersByPerson();
+  const ordersIn = (pid: string, from: string, to: string) => (byPerson.get(pid) ?? []).some((o) => o.total_eur > 0 && inRange(o.order_date, from, to));
+  const audienceDe = truth.persons.filter((p) => {
+    if (p.country !== "DE" || !espOf.has(p.id) || !(shopsOf.get(p.id)?.length ?? 0)) return false;
+    if (!(byPerson.get(p.id) ?? []).some((o) => day(o.order_date) < DE_CAMPAIGN_SEND)) return false;
+    return ordersIn(p.id, DE_CAMPAIGN_SEND, DE_CAMPAIGN_READ_TO) || deRng.chance(DE_CAMPAIGN_OTHERS_SHARE);
+  });
+  const shuffledDe = deRng.shuffle(audienceDe);
+  const heldDe = Math.max(1, Math.round(shuffledDe.length * DE_HOLDOUT_SHARE));
+  shuffledDe.forEach((p, i) => {
+    holdout.push({ personId: p.id, campaignId: DE_CAMPAIGN_ID, holdout: i < heldDe });
+    if (i >= heldDe) tables.email_events.push({ subscriber_id: espOf.get(p.id)!, campaign_id: DE_CAMPAIGN_ID, type: "sent", ts: `${DE_CAMPAIGN_SEND}T09:00:00Z` } satisfies EmailEvent);
+  });
+
   // Partial shop feed outage: three days of orders never arrive. Truth keeps the withheld rows.
   const withheldOrders = tables.shop_orders.filter((o) => inRange(o.order_date, OUTAGE_FROM, OUTAGE_TO));
   tables.shop_orders = tables.shop_orders.filter((o) => !inRange(o.order_date, OUTAGE_FROM, OUTAGE_TO));
@@ -256,13 +301,22 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
       "withheld_orders",
     ),
     story(
+      { id: "de-autumn-email-null", cause: "DE autumn email campaign", country: "DE", metric: "repeat_orders", from: DE_CAMPAIGN_SEND, to: DE_CAMPAIGN_READ_TO, expected: "Treated German customers order more after the send than before it, but no more than the random holdout: the email had no effect." },
+      0,
+      "extra_orders_per_treated_customer",
+    ),
+    story(
       { id: "noise-control", cause: null, country: null, metric: "orders", from: NOISE_FROM, to: NOISE_TO, expected: "January 2026 is ordinary variation. No cause should be named." },
       0,
       "none",
     ),
   ];
 
-  return { stories, holdout, withheldOrders, withheldRepeats };
+  const campaigns: PlantedCampaign[] = [
+    { id: NL_CAMPAIGN_ID, country: "NL", treated: treatedNl, heldOut: holdoutCount, extraOrders: extraNl, extraRevenueEur: Math.round(extraNlEur * 100) / 100 },
+    { id: DE_CAMPAIGN_ID, country: "DE", treated: shuffledDe.length - heldDe, heldOut: heldDe, extraOrders: 0, extraRevenueEur: 0 },
+  ];
+  return { stories, holdout, campaigns, withheldOrders, withheldRepeats };
 }
 
 export function eventCalendarRows() {
@@ -271,6 +325,7 @@ export function eventCalendarRows() {
     { event_id: "EVT-BE-WINBACK", name: "BE win-back programme", kind: "campaign", country: "BE", start_date: BE_WINBACK_FROM, end_date: BE_WINBACK_TO, detail: "Win-back programme for inactive Belgian customers." },
     { event_id: "EVT-BE-WINBACK-PAUSE", name: "BE win-back programme paused", kind: "programme_pause", country: "BE", start_date: BE_PAUSE_FROM, end_date: "2026-11-30", detail: "Belgian win-back programme paused." },
     { event_id: "EVT-DE-PRICE", name: "DE price change", kind: "price_change", country: "DE", start_date: DE_PRICE_FROM, end_date: DE_PRICE_FROM, detail: "Price change in Germany." },
+    { event_id: DE_CAMPAIGN_ID, name: "DE autumn email campaign", kind: "campaign", country: "DE", start_date: DE_CAMPAIGN_SEND, end_date: DE_CAMPAIGN_SEND, detail: "Seasonal email sent to subscribed German customers. A random holdout was recorded." },
     { event_id: BE_POINTS_ID, name: "BE loyalty points promotion", kind: "promotion", country: "BE", start_date: BE_POINTS_FROM, end_date: BE_POINTS_TO, detail: "Double loyalty points for Belgian members who opened the mailing." },
   ];
   const existing = CAMPAIGNS.map((c) => ({
