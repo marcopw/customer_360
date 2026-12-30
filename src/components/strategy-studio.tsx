@@ -14,6 +14,8 @@ import type { TreeArtifact } from "@/lib/strategy/tree";
 import type { Lever, LeverConstraint, StrategyModel, TreeNode } from "@/lib/strategy/types";
 import { DriverTree } from "./driver-tree";
 import { OptionsMemo } from "./options-memo";
+import { DecisionLog } from "./decision-log";
+import { type DecisionLog as Log, loadLog } from "@/lib/strategy/decisions";
 import { useApp } from "./providers";
 
 const INPUT = "rounded-xl border-2 border-fg/30 bg-panel px-2.5 py-1.5 text-[13px] text-fg outline-none focus:border-fg";
@@ -33,11 +35,15 @@ export function StrategyWorkspace({ shipped, shippedModel, initial }: { shipped:
   const { role } = useApp();
   const [drafts, setDrafts] = useState<DraftStore>({ drafts: [], activeId: null });
   const [editing, setEditing] = useState(false);
-  const [tab, setTab] = useState<"tree" | "options">("tree");
+  const [tab, setTab] = useState<"tree" | "options" | "decisions">("tree");
+  const [log, setLog] = useState<Log>({ decisions: [] });
   const [activeTree, setActiveTree] = useState<TreeArtifact | null>(null);
   useEffect(() => {
     const kv = store();
-    if (kv) setDrafts(loadStore(kv));
+    if (kv) {
+      setDrafts(loadStore(kv));
+      setLog(loadLog(kv));
+    }
   }, []);
   const active = activeModel(drafts);
   useEffect(() => {
@@ -53,13 +59,14 @@ export function StrategyWorkspace({ shipped, shippedModel, initial }: { shipped:
   return (
     <div className="flex flex-col gap-5">
       <div role="tablist" aria-label="Strategy views" className="flex gap-1.5 border-b-2 border-fg/15">
-        {(["tree", "options"] as const).map((t) => (
+        {(["tree", "options", "decisions"] as const).map((t) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={clsx("-mb-[2px] border-b-[3px] px-3 py-2 text-[14px]", tab === t ? "border-fg font-bold text-fg" : "border-transparent text-muted hover:text-fg")}>
-            {t === "tree" ? "Tree" : "Options"}
+            {t === "tree" ? "Tree" : t === "options" ? "Options" : `Decisions${log.decisions.some((d) => d.status === "proposed") ? ` (${log.decisions.filter((d) => d.status === "proposed").length})` : ""}`}
           </button>
         ))}
       </div>
-      {tab === "options" && <OptionsMemo countries={tree.countries} />}
+      {tab === "options" && <OptionsMemo countries={tree.countries} model={active ?? shippedModel} asOf={tree.asOf} onLogged={setLog} />}
+      {tab === "decisions" && <DecisionLog log={log} model={active ?? shippedModel} onChange={setLog} />}
       {tab === "tree" && (
         <>
       <div className="flex flex-wrap items-center gap-2 text-[13.5px]">

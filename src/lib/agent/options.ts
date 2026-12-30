@@ -209,7 +209,7 @@ export async function optionsFor(
       lines.push({ ...base, verdict: "dont", test, reason: `The central estimate pays (${eur(net.point)}), but no test could tell its effect from zero. ${t.reason}` });
       continue;
     }
-    const pooled = t.countries.length > 1 ? ` together with ${t.countries.slice(1).join(" and ")}` : "";
+    const pooled = t.countries.length > 1 ? ` together with ${t.countries.slice(1).map((c) => activeDataset().countries.find((x) => x.name === c)?.inSentence ?? c).join(" and ")}` : "";
     lines.push({
       ...base,
       verdict: "test_first",

@@ -211,4 +211,6 @@ export interface TestPlan {
   start: string;
   review: string;
   reason: string;
+  /** Customers the lever reaches per country in the test, before the holdout. */
+  audience?: { country: string; n: number }[];
 }

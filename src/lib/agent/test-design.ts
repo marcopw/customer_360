@@ -160,7 +160,8 @@ export async function designLeverTest(db: AgentDb, role: Role, lever: Lever, cou
   if (!(perMonth > 0)) return { status: "answered", unit: countMetric ? "count" : "eur", feasible: false, lever: lever.id, label: lever.label, countries: [country], metric: metricLabel, months: 0, holdoutPct: 0, treated: 0, holdout: 0, expected: perMonth, detectable: Infinity, start: addDays(asOf, 1), review: addDays(asOf, 1), reason: `The central estimate does not move ${metricLabel} up, so a test has nothing to find.` };
 
   const alone = await search(perMonth, spreadIn(country));
-  const pick = (r: Design, countries: string[], reason: string): TestPlan => ({
+  const sizeOf = async (c: string) => (await spreadIn(c)(1)).n;
+  const pick = async (r: Design, countries: string[], reason: string): Promise<TestPlan> => ({
     status: "answered",
     unit: countMetric ? "count" : "eur",
     feasible: true,
@@ -177,6 +178,7 @@ export async function designLeverTest(db: AgentDb, role: Role, lever: Lever, cou
     start: addDays(asOf, 1),
     review: addDays(asOf, r.months * MONTH_DAYS + 1),
     reason,
+    audience: await Promise.all(countries.map(async (c) => ({ country: c, n: await sizeOf(c) }))),
   });
   if (alone.best) return pick(alone.best, [country], "");
   const others = lever.scope.countries.map((c) => countryName(c)).filter((c): c is string => Boolean(c) && c !== country);
