@@ -211,6 +211,8 @@ export interface CampaignMeasure {
   to: string;
   /** The read window is cut at the as-of date. */
   running: boolean;
+  /** The last day of the full read window: when a running campaign can be reviewed. */
+  review: string;
   metric: string;
   treated: number;
   heldOut: number;

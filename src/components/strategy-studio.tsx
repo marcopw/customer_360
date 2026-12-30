@@ -15,6 +15,7 @@ import type { Lever, LeverConstraint, StrategyModel, TreeNode } from "@/lib/stra
 import { DriverTree } from "./driver-tree";
 import { OptionsMemo } from "./options-memo";
 import { DecisionLog } from "./decision-log";
+import { CampaignsView } from "./campaigns-view";
 import { type DecisionLog as Log, loadLog } from "@/lib/strategy/decisions";
 import { useApp } from "./providers";
 
@@ -35,7 +36,7 @@ export function StrategyWorkspace({ shipped, shippedModel, initial }: { shipped:
   const { role } = useApp();
   const [drafts, setDrafts] = useState<DraftStore>({ drafts: [], activeId: null });
   const [editing, setEditing] = useState(false);
-  const [tab, setTab] = useState<"tree" | "options" | "decisions">("tree");
+  const [tab, setTab] = useState<"tree" | "options" | "decisions" | "campaigns">("tree");
   const [log, setLog] = useState<Log>({ decisions: [] });
   const [activeTree, setActiveTree] = useState<TreeArtifact | null>(null);
   useEffect(() => {
@@ -59,13 +60,14 @@ export function StrategyWorkspace({ shipped, shippedModel, initial }: { shipped:
   return (
     <div className="flex flex-col gap-5">
       <div role="tablist" aria-label="Strategy views" className="flex gap-1.5 border-b-2 border-fg/15">
-        {(["tree", "options", "decisions"] as const).map((t) => (
+        {(["tree", "options", "decisions", "campaigns"] as const).map((t) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={clsx("-mb-[2px] border-b-[3px] px-3 py-2 text-[14px]", tab === t ? "border-fg font-bold text-fg" : "border-transparent text-muted hover:text-fg")}>
-            {t === "tree" ? "Tree" : t === "options" ? "Options" : `Decisions${log.decisions.some((d) => d.status === "proposed") ? ` (${log.decisions.filter((d) => d.status === "proposed").length})` : ""}`}
+            {t === "tree" ? "Tree" : t === "options" ? "Options" : t === "campaigns" ? "Campaigns" : `Decisions${log.decisions.some((d) => d.status === "proposed") ? ` (${log.decisions.filter((d) => d.status === "proposed").length})` : ""}`}
           </button>
         ))}
       </div>
       {tab === "options" && <OptionsMemo countries={tree.countries} model={active ?? shippedModel} asOf={tree.asOf} onLogged={setLog} />}
+      {tab === "campaigns" && <CampaignsView />}
       {tab === "decisions" && <DecisionLog log={log} model={active ?? shippedModel} onChange={setLog} />}
       {tab === "tree" && (
         <>

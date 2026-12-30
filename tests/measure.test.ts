@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { answerDeterministic, planQuestion } from "../src/lib/agent/planner";
+import { listCampaigns } from "../src/lib/agent/measure";
 import { DEFAULT_ONTOLOGY } from "../src/lib/ontology/versions";
 import { runPipeline } from "../src/lib/pipeline";
 import { agentDbFor } from "../src/lib/warehouse/agent-db";
@@ -54,5 +55,12 @@ describe("measure operator", () => {
     expect(a.status).toBe("abstained");
     expect(a.measure).toBeUndefined();
     expect(a.text).toMatch(/no random holdout/);
+  });
+
+  it("lists measured campaigns first and the rest without an uplift claim", async () => {
+    const rows = await listCampaigns(db, "analyst");
+    expect(rows.slice(0, 2).map((r) => r.id).sort()).toEqual(["CMP-DE-AUTUMN-26", "CMP-NL-SPRING-26"]);
+    expect(rows.filter((r) => r.measured).length).toBe(2);
+    expect(rows.find((r) => r.id === "CMP-SINT-26")).toMatchObject({ measured: null, note: expect.stringMatching(/no random holdout/) });
   });
 });
