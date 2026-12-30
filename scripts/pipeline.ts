@@ -16,6 +16,7 @@ import { DEFAULT_ONTOLOGY } from "../src/lib/ontology/versions";
 import { DEFAULT_STRATEGY } from "../src/lib/strategy/versions";
 import { buildTreeArtifact, leverEvidenceQuestion } from "../src/lib/strategy/tree";
 import { buildWeeklyBrief } from "../src/lib/strategy/brief";
+import { whatWeLearned } from "../src/lib/strategy/learned";
 import { AS_OF } from "../src/lib/data/random";
 import { runImport, writeImport } from "../src/lib/dataset/run-import";
 
@@ -41,6 +42,8 @@ for (const view of tree.levers) {
   const a = await answerDeterministic(question, DEFAULT_ONTOLOGY, agentDb, "analyst");
   if (a.status === "answered" && a.evidence) view.evidence = { grade: a.evidence.grade, question, text: a.text };
 }
+// What we learned (issue #56, slice 4.5): campaigns that reached their review date, and what changed.
+brief.learned = await whatWeLearned(agentDb, DEFAULT_STRATEGY, brief.weekEnd);
 agent.close();
 
 const write = (name: string, data: unknown) => {

@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { eur, fixed, num } from "@/lib/money";
 import type { BriefItem, WeeklyBrief } from "@/lib/strategy/brief";
+import type { LearnedItem } from "@/lib/strategy/learned";
 import { DATASET, countrySentence } from "@/lib/dataset/config";
 
 const fmt = (unit: BriefItem["unit"], v: number) => (unit === "eur" ? (Math.abs(v) >= 10000 ? eur(v) : eur(v, 2)) : unit === "ratio" ? fixed(v, 2) : num(v, 0));
@@ -59,6 +60,38 @@ export function WeeklyBriefCard({ brief }: { brief: WeeklyBrief }) {
           })}
         </ol>
       )}
+      {brief.learned && brief.learned.length > 0 && <Learned items={brief.learned} />}
     </section>
+  );
+}
+
+const VERDICT: Record<string, string> = { roll_out: "roll out", test_first: "test first", dont: "don't do it" };
+const RESULT: Record<LearnedItem["verdict"], string> = { worked: "It worked", no_effect: "No effect", inconclusive: "Inconclusive", hurt: "It hurt" };
+const range = (r: { low: number; point: number; high: number }) => `${eur(r.point)} (${eur(r.low)} to ${eur(r.high)})`;
+
+/** What we learned (issue #56, slice 4.5): campaigns that reached their review date, and what changed in the options. */
+function Learned({ items }: { items: LearnedItem[] }) {
+  return (
+    <div className="mt-6 border-t-2 border-line pt-5">
+      <h3 className="text-[12px] font-bold uppercase tracking-[0.12em] text-muted">What we learned</h3>
+      <ul className="mt-3 grid gap-3">
+        {items.map((i) => (
+          <li key={i.campaignId} className="rounded-[16px] border-2 border-fg bg-paper p-5 text-[15px] leading-snug text-fg">
+            <p>
+              <b>{RESULT[i.verdict]}:</b> the {i.name}{i.country ? "" : " in every country"} reached its review date on {dateLabel(i.review)}. Against a {i.heldOutPct}% random holdout it moved {i.metric} by {fixed(i.diff, 3)} ({fixed(i.low, 3)} to {fixed(i.high, 3)})
+              {i.net ? `, a net margin after cost of ${range(i.net)}` : ""}.
+            </p>
+            {i.change && i.change.before && i.change.after && (
+              <p className="mt-2 text-[14px] text-muted">
+                {i.change.before.verdict === i.change.after.verdict
+                  ? `The options memo still says ${VERDICT[i.change.after.verdict]} for the ${i.change.label.toLowerCase()}${i.country ? ` in ${i.country}` : ""}.`
+                  : `The options memo for ${i.country ?? "every country"} moved the ${i.change.label.toLowerCase()} from ${VERDICT[i.change.before.verdict]}${i.change.before.net ? ` (central ${eur(i.change.before.net.point)}, from past uses elsewhere)` : ""} to ${VERDICT[i.change.after.verdict]}${i.change.after.net ? ` (central ${eur(i.change.after.net.point)}, from this test)` : ""}.`}{" "}
+                <Link href="/strategy" className="font-bold text-fg underline decoration-2 underline-offset-4 hover:text-pink">Open the options</Link>
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

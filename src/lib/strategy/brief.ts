@@ -11,6 +11,8 @@ import { activeDataset, countryCodes, countryName, type DatasetConfig } from "..
 import { completeWeeks, computable, treeOrder, type TreeScope } from "./tree";
 import type { StrategyCountry, StrategyModel, TreeNode } from "./types";
 
+import type { LearnedItem } from "./learned";
+
 export const BRIEF_MAX = 3;
 
 export interface BriefItem {
@@ -37,6 +39,8 @@ export interface WeeklyBrief {
   checks: number;
   outside: number;
   items: BriefItem[];
+  /** Campaigns that reached their review date in the last four weeks (slice 4.5). Added at build time. */
+  learned?: LearnedItem[];
 }
 
 const addDays = (d: string, n: number) => {

@@ -23,6 +23,9 @@ import { activeDataset, countryCodes } from "../src/lib/dataset/config";
 import { campaignReadings, learnAnswerKey } from "../src/lib/strategy/learn-key";
 import { runImport } from "../src/lib/dataset/run-import";
 import { optionsFor } from "../src/lib/agent/options";
+import { buildWeeklyBrief } from "../src/lib/strategy/brief";
+import { whatWeLearned } from "../src/lib/strategy/learned";
+import { AS_OF } from "../src/lib/data/random";
 import { EVIDENCE_LIBRARY } from "../src/lib/strategy/evidence-library";
 import KESTREL_BENCHMARKS from "../benchmarks/kestrel.json";
 import { runPipeline } from "../src/lib/pipeline";
@@ -247,6 +250,12 @@ for (const entry of EVIDENCE_LIBRARY) {
   if (!ok) libraryOk = false;
   libraryRows.push(`${entry.leverId} in ${name}: ${line ? line.verdict : "missing"} after ${entry.eventId}`);
 }
+// What we learned (slice 4.5): the German email reached its review date in the brief's last four
+// weeks, reads as no effect, and the memo shows the seasonal email moving off "test first" there.
+const briefWeek = buildWeeklyBrief(pipeline.measureFacts, DEFAULT_STRATEGY, AS_OF.toISOString().slice(0, 10), pipeline.sourceDailyVolume);
+const learned = await whatWeLearned(measureDb, DEFAULT_STRATEGY, briefWeek.weekEnd);
+const deLearned = learned.find((l) => l.campaignId === "CMP-DE-AUTUMN-26");
+const learnedOk = Boolean(deLearned && deLearned.verdict === "no_effect" && deLearned.change?.before?.verdict === "test_first" && deLearned.change?.after?.verdict === "dont") && !learned.some((l) => l.campaignId === "CMP-NL-SPRING-26");
 measureAgent.close();
 if (noHoldout.status === "answered" || noHoldout.measure) measureOk = false;
 measureRows.push(`no holdout: ${noHoldout.status === "answered" ? "claimed an uplift" : "no uplift claimed"}`);
@@ -254,5 +263,7 @@ console.log(`${measureOk ? "✓" : "✗"} measure vs learn answer key  ${measure
 if (!measureOk) failed = true;
 console.log(`${libraryOk ? "✓" : "✗"} evidence library  ${libraryRows.join("; ")}`);
 if (!libraryOk) failed = true;
+console.log(`${learnedOk ? "✓" : "✗"} what we learned  ${learned.map((l) => `${l.campaignId} reviewed ${l.review}: ${l.verdict}${l.change ? `, ${l.change.leverId} ${l.change.before?.verdict ?? "-"} → ${l.change.after?.verdict ?? "-"}` : ""}`).join("; ") || "nothing reviewed"} (week to ${briefWeek.weekEnd})`);
+if (!learnedOk) failed = true;
 
 process.exit(failed ? 1 : 0);
