@@ -1,4 +1,4 @@
-/** Where requirement proposals go: a prefilled GitHub issue, so the site itself stores nothing. */
+/** The public repository: the menu link, and where requirement proposals go (a prefilled GitHub issue, so the site itself stores nothing). */
 export const REPO_URL = "https://github.com/marcopw/customer_360";
 
 export function requirementIssueUrl(input: { question: string; ontology: string; engine: string; reason: string; missing: string[] }): string {

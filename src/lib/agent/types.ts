@@ -106,6 +106,8 @@ export interface AgentAnswer {
   options?: OptionLine[];
   /** A designed test (intent test_design). */
   testPlan?: TestPlan;
+  /** The what-next critic (slice 3.4): the rules it ran and what it found. */
+  critic?: { rules: string[]; findings: string[] };
   /** Findings a retelling must keep (ADR 0031): each is shown, and at least one of its figures must appear. */
   keyFindings?: { what: string; figures: string[] }[];
   /** When the number check rejected a language model's retelling: what the model wrote, shown on request. */
@@ -182,6 +184,8 @@ export interface OptionLine {
   leverId: string;
   label: string;
   size?: string;
+  /** The size simulated: contacts per customer per month, or a price change in percent. */
+  sizeValue?: number;
   verdict: "roll_out" | "test_first" | "dont";
   reason: string;
   grade?: "Associated" | "Tested";
@@ -190,7 +194,7 @@ export interface OptionLine {
   net?: { low: number; point: number; high: number };
   reach?: number;
   confounded?: string[];
-  test?: { feasible: boolean; holdoutPct: number; treated: number; holdout: number; countries: string[]; months: number; metric: string; detectable: number; expected: number; unit: "count" | "eur" };
+  test?: { feasible: boolean; holdoutPct: number; treated: number; holdout: number; countries: string[]; months: number; metric: string; detectable: number; expected: number; unit: "count" | "eur"; alone?: { detectable: number; expected: number } };
 }
 
 /** A randomised test of a lever (slice 3.3). Expected and detectable are changes in the metric per customer over the test. */
@@ -213,4 +217,6 @@ export interface TestPlan {
   reason: string;
   /** Customers the lever reaches per country in the test, before the holdout. */
   audience?: { country: string; n: number }[];
+  /** The country alone: the best design's detectable change against the expected one, when it could not tell. */
+  alone?: { detectable: number; expected: number };
 }

@@ -176,6 +176,7 @@ export async function optionsFor(
       leverId: lever.id,
       label: lever.label,
       size: sizeText,
+      sizeValue: size,
       grade: sim.grade,
       revenue: { low: sim.low, point: sim.point, high: sim.high },
       cost,
@@ -184,10 +185,14 @@ export async function optionsFor(
       confounded: [...bad.values()],
     };
     if (net.low > 0) {
+      // Below Tested, a roll-out keeps a random holdout so it is measured (critic rule, ADR 0034).
+      const t = sim.grade === "Tested" ? null : await designLeverTest(db, role, lever, country, trace, model);
+      const test = t && t.status === "answered" ? { feasible: t.feasible, holdoutPct: t.holdoutPct, treated: t.treated, holdout: t.holdout, countries: t.countries, months: t.months, metric: t.metric, detectable: t.detectable, expected: t.expected, unit: t.unit } : undefined;
       lines.push({
         ...base,
         verdict: "roll_out",
-        reason: `Even the low end, ${eur(net.low)} after its cost of ${eur(cost)}, pays.`,
+        ...(test ? { test } : {}),
+        reason: `Even the low end, ${eur(net.low)} after its cost of ${eur(cost)}, pays.${test?.feasible ? ` The evidence is ${sim.grade}, so keep ${test.holdoutPct}% of customers as a random holdout for ${test.months} month${test.months === 1 ? "" : "s"} to measure it.` : ""}`,
       });
       continue;
     }
@@ -204,7 +209,7 @@ export async function optionsFor(
       lines.push({ ...base, verdict: "dont", reason: `The central estimate pays (${eur(net.point)}), but there is no test to run: ${t.text}` });
       continue;
     }
-    const test = { feasible: t.feasible, holdoutPct: t.holdoutPct, treated: t.treated, holdout: t.holdout, countries: t.countries, months: t.months, metric: t.metric, detectable: t.detectable, expected: t.expected, unit: t.unit };
+    const test = { feasible: t.feasible, holdoutPct: t.holdoutPct, treated: t.treated, holdout: t.holdout, countries: t.countries, months: t.months, metric: t.metric, detectable: t.detectable, expected: t.expected, unit: t.unit, ...(t.alone ? { alone: t.alone } : {}) };
     if (!t.feasible) {
       lines.push({ ...base, verdict: "dont", test, reason: `The central estimate pays (${eur(net.point)}), but no test could tell its effect from zero. ${t.reason}` });
       continue;

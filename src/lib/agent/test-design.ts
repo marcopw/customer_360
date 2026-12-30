@@ -179,6 +179,7 @@ export async function designLeverTest(db: AgentDb, role: Role, lever: Lever, cou
     review: addDays(asOf, r.months * MONTH_DAYS + 1),
     reason,
     audience: await Promise.all(countries.map(async (c) => ({ country: c, n: await sizeOf(c) }))),
+    ...(alone.closest && countries.length > 1 ? { alone: { detectable: alone.closest.detectable, expected: alone.closest.expected } } : {}),
   });
   if (alone.best) return pick(alone.best, [country], "");
   const others = lever.scope.countries.map((c) => countryName(c)).filter((c): c is string => Boolean(c) && c !== country);
@@ -193,7 +194,7 @@ export async function designLeverTest(db: AgentDb, role: Role, lever: Lever, cou
     if (pooled.best) return pick(pooled.best, cs, tooSmall);
   }
   const c = alone.closest;
-  return { status: "answered", unit: countMetric ? "count" : "eur", feasible: false, lever: lever.id, label: lever.label, countries: [country, ...sizes.map((x) => x.c)], metric: metricLabel, months: MAX_TEST_MONTHS, holdoutPct: 50, treated: c?.treated ?? 0, holdout: c?.holdout ?? 0, expected: c?.expected ?? perMonth * MAX_TEST_MONTHS, detectable: c?.detectable ?? Infinity, start: addDays(asOf, 1), review: addDays(asOf, 1), reason: `${tooSmall} Pooling every country where it may run does not get there either. Not enough customers to tell.` };
+  return { status: "answered", unit: countMetric ? "count" : "eur", feasible: false, lever: lever.id, label: lever.label, countries: [country, ...sizes.map((x) => x.c)], metric: metricLabel, months: MAX_TEST_MONTHS, holdoutPct: 50, treated: c?.treated ?? 0, holdout: c?.holdout ?? 0, expected: c?.expected ?? perMonth * MAX_TEST_MONTHS, detectable: c?.detectable ?? Infinity, start: addDays(asOf, 1), review: addDays(asOf, 1), ...(c ? { alone: { detectable: c.detectable, expected: c.expected } } : {}), reason: `${tooSmall} Pooling every country where it may run does not get there either. Not enough customers to tell.` };
 }
 
 export async function runTestDesign(db: AgentDb, role: Role, plan: Plan, trace: TraceStep[], model: StrategyModel = DEFAULT_STRATEGY): Promise<Pick<AgentAnswer, "status" | "text" | "label" | "testPlan">> {
