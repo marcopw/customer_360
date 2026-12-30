@@ -1,5 +1,6 @@
 "use client";
 
+import { viewsOf } from "@/lib/ontology/views";
 import Link from "next/link";
 import { useState } from "react";
 import { LOGICAL_ENTITIES } from "@/lib/models/logical";
@@ -135,6 +136,22 @@ export function DataModels({ schema, catalog }: { schema: TableProfile[]; catalo
               <span key="t">{p.datatype}</span>,
               p.pii === "none" ? <span key="p" className="text-muted">No</span> : <Badge key="p" tone="warn">{p.pii}</Badge>,
               p.binding === "planned" ? <Badge key="b" tone="warn">planned, no column yet</Badge> : code(p.binding.startsWith("order.") ? `order_facts.${p.binding.slice(6)}` : `profile_summary.${p.binding}`),
+            ])}
+          />
+        </details>
+        <details className="mt-2 text-[13px]">
+          <summary className="cursor-pointer font-bold">Show the {viewsOf(ontology).length} dated views and how each connects to the customer</summary>
+          <Table
+            className="mt-2"
+            dense
+            columns={["View", "What one row is", "Connected by", "Columns"]}
+            rows={viewsOf(ontology).map((v) => [
+              <span key="l" className="font-bold">
+                {v.label}
+              </span>,
+              <span key="d" className="text-muted">{v.description}</span>,
+              <span key="r">{v.relation ? `Customer ${ontology.relations.find((r) => r.id === v.relation)?.label ?? ""} · ${v.key}` : "The customer itself"}</span>,
+              <span key="c">{v.columns.map((c) => c.id).join(", ")}</span>,
             ])}
           />
         </details>

@@ -20,6 +20,7 @@ import { eventCalendarRows, shopOrderDailyVolume } from "./data/causal";
 import { buildMeasureFacts, type MeasureFact } from "./strategy/measures";
 import { DEFAULT_STRATEGY } from "./strategy/versions";
 import { buildOrderFacts, type OrderFact } from "./profile/order-facts";
+import { buildEventFacts, type EventFacts } from "./profile/event-facts";
 import { personToProfile } from "./profile/person-map";
 import type { Profile, ProfileLite } from "./profile/types";
 import { buildWeeklyFacts, type CampaignExposure, type WeeklyFact } from "./profile/weekly-facts";
@@ -79,6 +80,8 @@ export interface PipelineOutput {
   lite: ProfileLite[];
   /** One row per linked, non-quarantined order: the agent's order grain. */
   orderFacts: OrderFact[];
+  /** Email events, support tickets and web events with their dates, linked to profiles. No personal data. */
+  eventFacts: EventFacts;
   weeklyFacts: WeeklyFact[];
   /** Weekly base measures of the default strategy model: the strategy layer's fact rows. */
   measureFacts: MeasureFact[];
@@ -136,6 +139,7 @@ export function runPipeline(seed = 20261214): PipelineOutput {
   const profiles = timed("profile", "Survive golden records and build 360 profiles", clustered.clusterCount, () => buildProfiles(clean, records, clustered.clusterOf, truth.recordToPerson), (r) => r.length);
   const lite = profiles.map(toLite);
   const orderFacts = buildOrderFacts(clean.shop_orders, profiles, lite);
+  const eventFacts = buildEventFacts(clean, profiles);
   const weeklyFacts = buildWeeklyFacts(orderFacts);
   const measureFacts = buildMeasureFacts(orderFacts, DEFAULT_STRATEGY.measures);
   const eventCalendar = eventCalendarRows();
@@ -208,6 +212,7 @@ export function runPipeline(seed = 20261214): PipelineOutput {
     profiles,
     lite,
     orderFacts,
+    eventFacts,
     weeklyFacts,
     measureFacts,
     eventCalendar,
