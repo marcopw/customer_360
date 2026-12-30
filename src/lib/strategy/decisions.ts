@@ -5,7 +5,7 @@
  * the lever lets propose may log it, and only a role it lets approve may approve it. Plan and approve
  * only: nothing is sent. The log stays in this browser, with JSON export and import.
  */
-import type { OptionLine, TestPlan } from "../agent/types";
+import type { CampaignMeasure, OptionLine, TestPlan } from "../agent/types";
 import type { Role } from "../ontology/types";
 import type { KeyValue } from "./drafts";
 import type { StrategyModel } from "./types";
@@ -153,4 +153,31 @@ export function importLog(kv: KeyValue, log: DecisionLog, json: string): { log: 
   } catch {
     return { log, error: "That is not valid JSON.", added: 0 };
   }
+}
+
+/**
+ * Prediction against outcome (issue #56, slice 4.4). A decision's outcome is a campaign of the same
+ * lever, in the same country, sent on or after the plan's start and measured against its holdout.
+ * - "outcome": the review date has passed and such a campaign was measured.
+ * - "due": the review date has passed but nothing was measured yet.
+ * - "earlier": not reviewable yet, but this lever was measured here before: what the library knows.
+ * - null: nothing to show.
+ */
+export type DecisionOutcome =
+  | { state: "outcome"; measure: CampaignMeasure; net: { low: number; point: number; high: number } | null; inRange: boolean | null }
+  | { state: "due" }
+  | { state: "earlier"; measure: CampaignMeasure }
+  | null;
+
+export function decisionOutcome(d: Decision, measures: CampaignMeasure[], today: string): DecisionOutcome {
+  // The event calendar names a campaign's country the way the decision does ("Germany").
+  const here = measures.filter((m) => m.lever === d.option.leverId && m.country === d.country && !m.running);
+  if (d.plan.review <= today) {
+    const m = here.filter((x) => x.from >= d.plan.start).sort((a, b) => b.from.localeCompare(a.from))[0];
+    if (!m) return d.status === "approved" ? { state: "due" } : null;
+    const net = m.euros && m.costEur !== null ? { low: m.euros.low - m.costEur, point: m.euros.point - m.costEur, high: m.euros.high - m.costEur } : null;
+    return { state: "outcome", measure: m, net, inRange: net ? net.point >= d.prediction.low && net.point <= d.prediction.high : null };
+  }
+  const before = here.filter((x) => x.from < d.plan.start).sort((a, b) => b.from.localeCompare(a.from))[0];
+  return before ? { state: "earlier", measure: before } : null;
 }

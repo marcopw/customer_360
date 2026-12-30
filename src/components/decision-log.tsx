@@ -6,8 +6,10 @@
  * lever's roles) approves or rejects. Kept in this browser, with JSON export and import. Nothing is sent.
  */
 import clsx from "clsx";
-import { useRef, useState } from "react";
-import { decide, type DecisionLog as Log, exportLog, importLog, roleProblem } from "@/lib/strategy/decisions";
+import { useEffect, useRef, useState } from "react";
+import type { CampaignRow } from "@/lib/agent/measure";
+import type { CampaignMeasure } from "@/lib/agent/types";
+import { decide, type Decision, decisionOutcome, type DecisionLog as Log, exportLog, importLog, roleProblem } from "@/lib/strategy/decisions";
 import type { StrategyModel } from "@/lib/strategy/types";
 import { PlanView } from "./options-memo";
 import { useApp } from "./providers";
@@ -18,7 +20,20 @@ const BTN = "rounded-xl border border-line px-3.5 py-2 text-[13.5px] text-muted 
 const STATUS = { proposed: "warn", approved: "brand", rejected: "neutral" } as const;
 
 export function DecisionLog({ log, model, onChange }: { log: Log; model: StrategyModel; onChange: (log: Log) => void }) {
-  const { role } = useApp();
+  const { role, post } = useApp();
+  // Measured campaigns, to set each decision's prediction against its outcome (slice 4.4).
+  const [measures, setMeasures] = useState<CampaignMeasure[]>([]);
+  useEffect(() => {
+    if (!log.decisions.length) return;
+    let live = true;
+    post<{ campaigns: CampaignRow[] }>("/api/strategy/campaigns", {})
+      .then((r) => live && setMeasures(r.campaigns.flatMap((c) => (c.measured ? [c.measured] : []))))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [post, role, log.decisions.length]);
+  const today = new Date().toISOString().slice(0, 10);
   const [message, setMessage] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const kv = () => window.localStorage;
@@ -81,6 +96,7 @@ export function DecisionLog({ log, model, onChange }: { log: Log; model: Strateg
                 {d.alternatives.length ? `Alternatives: ${d.alternatives.map((a) => `${a.label} (${a.verdict === "dont" ? "don't do it" : a.verdict === "test_first" ? "test first" : "roll out"})`).join(", ")}.` : ""}
                 {d.evidence.confounded.length ? ` Left out as confounded: ${d.evidence.confounded.join("; ")}.` : ""}
               </p>
+              <Outcome d={d} measures={measures} today={today} />
               <div className="mt-3">
                 <PlanView plan={d.plan} />
               </div>
@@ -109,5 +125,20 @@ export function DecisionLog({ log, model, onChange }: { log: Log; model: Strateg
         })}
       </ol>
     </div>
+  );
+}
+
+function Outcome({ d, measures, today }: { d: Decision; measures: CampaignMeasure[]; today: string }) {
+  const o = decisionOutcome(d, measures, today);
+  if (!o) return null;
+  if (o.state === "due") return <p className="mt-2 text-[13px] font-bold text-fg">Review due since {d.plan.review}: no campaign of this lever was measured here yet.</p>;
+  const m = o.measure;
+  const read = `${m.name} (${m.from} to ${m.to}): ${m.diff.toFixed(3)} ${m.metric} (${m.low.toFixed(3)} to ${m.high.toFixed(3)}) against a ${Math.round((100 * m.heldOut) / (m.treated + m.heldOut))}% holdout, ${m.verdict.replace("_", " ")}.`;
+  if (o.state === "earlier") return <p className="mt-2 rounded-xl border-2 border-line p-2.5 text-[13px] text-fg/90"><b>Measured here before:</b> {read}</p>;
+  return (
+    <p className="mt-2 rounded-xl border-2 border-fg p-2.5 text-[13px] text-fg/90">
+      <b>Outcome against prediction:</b> {read}
+      {o.net ? ` Net ${eur(o.net.point)} (${eur(o.net.low)} to ${eur(o.net.high)}) against a predicted ${eur(d.prediction.point)}, ${o.inRange ? "inside" : "outside"} the predicted range.` : ""}
+    </p>
   );
 }

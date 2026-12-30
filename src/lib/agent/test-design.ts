@@ -142,7 +142,9 @@ export async function designLeverTest(db: AgentDb, role: Role, lever: Lever, cou
   if (limit) return { status: "refused", text: `${limit} No test was designed.` };
   const bad = await confounded(db, role, lever, trace);
   const clean = (lever.eventIds ?? []).filter((id) => !bad.has(id));
-  const evidence = (await leverEvidence(db, role, { ...lever, eventIds: clean }, trace, model)).flatMap((e) => e.effects.filter((x) => x.nodeId === lever.nodeId));
+  const all = await leverEvidence(db, role, { ...lever, eventIds: clean }, trace, model, country);
+  const own = all.filter((e) => e.method === "holdout" && (e.country === code || e.country === country));
+  const evidence = (own.length ? own : all).flatMap((e) => e.effects.filter((x) => x.nodeId === lever.nodeId));
   if (!evidence.length)
     return { status: "abstained", text: `${lever.label} has no past use that is not confounded${bad.size ? ` (${[...bad.values()].join("; ")})` : ""}, so there is no expected effect to size a test for. Run a first test with a large holdout, or record a clean past use.` };
 

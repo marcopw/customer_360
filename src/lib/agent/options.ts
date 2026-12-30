@@ -158,6 +158,8 @@ export async function optionsFor(
         l.id === lever.id ? { ...l, eventIds: clean } : l,
       ),
     });
+    // A measured campaign from the evidence library that this estimate now rests on (slice 4.4).
+    const learned = "status" in sim ? undefined : sim.evidence.find((e) => e.fromLibrary && e.method === "holdout");
     if ("status" in sim) {
       lines.push({
         leverId: lever.id,
@@ -218,7 +220,7 @@ export async function optionsFor(
       lines.push({
         ...base,
         verdict: "dont",
-        reason: `Even the central estimate, ${eur(net.point)} after its cost of ${eur(cost)}, does not pay.`,
+        reason: `Even the central estimate, ${eur(net.point)} after its cost of ${eur(cost)}, does not pay.${learned ? ` It rests on its own test here: the ${learned.eventName} was measured against a random holdout and showed no effect worth its cost.` : ""}`,
       });
       continue;
     }
