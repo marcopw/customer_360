@@ -105,6 +105,7 @@ export async function measureCampaign(db: AgentDb, role: Role, eventId: string, 
     from: start,
     to,
     running,
+    review: full,
     metric: "repeat orders per customer",
     treated: treated.n,
     heldOut: holdout.n,
@@ -154,4 +155,32 @@ export async function runMeasure(db: AgentDb, role: Role, plan: Plan, trace: Tra
     text,
     keyFindings: [{ what: "the uplift against the holdout and its interval", figures: [n3(m.diff), n3(m.low), n3(m.high)] }],
   };
+}
+
+/** A calendar campaign for the Campaigns tab: measured when it has a random holdout, otherwise why not. */
+export interface CampaignRow {
+  id: string;
+  name: string;
+  country: string | null;
+  start: string;
+  measured: CampaignMeasure | null;
+  note: string | null;
+}
+
+export async function listCampaigns(db: AgentDb, role: Role, model: StrategyModel = DEFAULT_STRATEGY): Promise<CampaignRow[]> {
+  const cal = compileCalendar(role);
+  const ds = activeDataset();
+  const asOf = isoDate(AS_OF);
+  const rows: CampaignRow[] = [];
+  for (const e of await db.query(cal.sql, cal.params, role)) {
+    if (String(e.kind) !== "campaign") continue;
+    const id = String(e.event_id);
+    const start = String(e.start_date).slice(0, 10);
+    if (start > asOf) continue;
+    const code = e.country ? String(e.country) : null;
+    const base = { id, name: String(e.name), country: code ? (ds.countries.find((c) => c.code === code)?.name ?? code) : null, start };
+    const m = await measureCampaign(db, role, id, [], model);
+    rows.push(m.status === "answered" ? { ...base, measured: m, note: null } : { ...base, measured: null, note: m.text });
+  }
+  return rows.sort((a, b) => Number(Boolean(b.measured)) - Number(Boolean(a.measured)) || b.start.localeCompare(a.start));
 }
