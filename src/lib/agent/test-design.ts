@@ -44,9 +44,15 @@ interface Spread {
 async function spread(db: AgentDb, role: Role, lever: Lever, metricNode: string, country: string, from: string, to: string, model: StrategyModel, trace: TraceStep[]): Promise<Spread> {
   const code = countryCode(country, activeDataset()) ?? country;
   const consent = lever.sizing?.unit !== "pct" && lever.scope.constraintsByCountry[code]?.consentRequired;
-  const sql = `WITH per AS (SELECT profile_id, ${nodeSql(metricNode, model)} AS v FROM ${role}.order_facts WHERE order_date >= $from AND order_date <= $to GROUP BY profile_id)
+  // An imported dataset may have orders only, with no customer list: then the customers are those
+  // who ever ordered in the country. Without a customer list nobody's consent is known, so a lever
+  // that needs consent reaches no one.
+  const sql = `WITH per AS (SELECT profile_id, ${nodeSql(metricNode, model)} AS v FROM ${role}.order_facts WHERE order_date >= $from AND order_date <= $to GROUP BY profile_id),
+    listed AS (SELECT c.id FROM ${role}.customers c WHERE c.country = $country${consent ? " AND c.email_consent" : ""}),
+    base AS (SELECT id FROM listed UNION ALL
+      SELECT DISTINCT o.profile_id AS id FROM ${role}.order_facts o WHERE o.country = $country AND o.order_date <= $to${consent ? " AND false" : ""} AND NOT EXISTS (SELECT 1 FROM ${role}.customers))
     SELECT count(*) AS n, coalesce(avg(coalesce(per.v, 0)), 0) AS mean, coalesce(var_samp(coalesce(per.v, 0)), 0) AS variance
-    FROM ${role}.customers c LEFT JOIN per ON per.profile_id = c.id WHERE c.country = $country${consent ? " AND c.email_consent" : ""}`;
+    FROM base LEFT JOIN per ON per.profile_id = base.id`;
   trace.push({ step: "SQL", detail: sql.replace(/\n\s*/g, " ") });
   const r = (await db.query(sql, { from, to, country }, role))[0] ?? {};
   return { n: Number(r.n ?? 0), mean: Number(r.mean ?? 0), variance: Number(r.variance ?? 0) };

@@ -73,6 +73,20 @@ export default function ImportPage() {
                   ))}
                 </div>
               )}
+              {(r.options ?? []).length > 0 && (
+                <div className="flex flex-col gap-2 border-t border-line pt-3">
+                  <h4 className="text-[13px] font-bold uppercase tracking-[0.08em] text-muted">Options memo from its own levers</h4>
+                  {(r.options ?? []).map((o) => (
+                    <p key={`${o.country}-${o.role}`} className="text-[13px] leading-snug">
+                      <b>
+                        {(r.countries.find((c) => c.name === o.country)?.inSentence ?? o.country).replace(/^the /, "")}, as {o.role}
+                      </b>{" "}
+                      <Badge tone={o.top ? "good" : "neutral"}>{o.top ? (o.top.verdict === "roll_out" ? "roll out" : "test first") : o.status === "answered" ? "nothing pays" : o.status}</Badge>
+                      <span className="block text-muted">{o.text}</span>
+                    </p>
+                  ))}
+                </div>
+              )}
               {r.ok && (
                 <Link href={`/strategy?dataset=${r.id}`} className="mt-auto text-[14px] font-bold underline decoration-2 underline-offset-4 hover:text-pink">
                   Open its driver tree →

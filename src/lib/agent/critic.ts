@@ -5,7 +5,7 @@
  *
  * 1. Figures trace: every number in the text is a computed value (or a fixed setting such as 80% power).
  * 2. No overclaim: below Tested evidence, the wording may not promise an outcome ("will grow", "proven").
- * 3. Tested or tested: a recommendation on evidence below Tested comes with a test that can tell.
+ * 3. Tested or tested: "test first" comes with a test that can tell; a roll-out below Tested keeps a random holdout (ADR 0037).
  * 4. Limits: the recommended lever is in scope for the country and the role, within its size limit,
  *    and a pooled test only uses countries where the lever may run.
  */
@@ -82,7 +82,11 @@ export function critique(a: AgentAnswer, question: string, role: Role, country: 
   const ds = activeDataset();
   const top = a.options?.[0];
   if (top && top.verdict !== "dont") {
-    if (top.grade !== "Tested" && !top.test?.feasible) out.push(`It recommends ${top.label.toLowerCase()} on ${top.grade ?? "no"} evidence without a test that can tell its effect.`);
+    // "Test first" needs a test that can tell. A roll-out below Tested pays even at its low end, so it
+    // needs a random holdout of at least the minimum, not a test that can tell (ADR 0034, amended).
+    if (top.verdict === "test_first" && !top.test?.feasible) out.push(`It recommends testing ${top.label.toLowerCase()} without a test that can tell its effect.`);
+    if (top.verdict === "roll_out" && top.grade !== "Tested" && !(top.test && top.test.holdoutPct >= 10 && top.test.holdout >= MIN_ARM))
+      out.push(`It recommends ${top.label.toLowerCase()} on ${top.grade ?? "no"} evidence without a random holdout to measure it.`);
     const lever = model.levers.find((l) => l.id === top.leverId);
     if (!lever) out.push(`It recommends ${top.label}, which is not a lever in the strategy model.`);
     else {
