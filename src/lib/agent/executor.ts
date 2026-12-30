@@ -92,7 +92,7 @@ const VIEW_MASKED: Record<Role, string[]> = { analyst: ["name", "email", "phone"
 
 const memoryDbs = new WeakMap<DataRow[], Promise<AgentDb>>();
 /** The database a plan runs against: the given one, or an in-memory agent database built from test rows. */
-async function dbFor(ctx: ExecuteContext): Promise<AgentDb> {
+export async function dbFor(ctx: Pick<ExecuteContext, "db" | "rows">): Promise<AgentDb> {
   if (ctx.db) return ctx.db;
   const rows = ctx.rows ?? [];
   let db = memoryDbs.get(rows);

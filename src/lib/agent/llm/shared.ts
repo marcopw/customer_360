@@ -13,6 +13,7 @@ import { disjoint } from "../../ontology/utils";
 import { offersInsteadOfRunning } from "../follow-up";
 import { buildLexicon, linkTokens, planQuestion, tokenize } from "../planner";
 import { AS_OF_DATE, periodWindows } from "../calendar";
+import { campaignNames, type CheckedRun, hasViews, RUN_CHECKED_SQL, runCheckedSql, sqlGuide } from "../checked-sql/run";
 import { adoptRanking, completePlan, namedTermMismatch } from "./named-terms";
 import { Redactor } from "./redact";
 import { loosenedAfterRejection, pickHeadline, type PlanRun } from "./retries";
@@ -21,8 +22,8 @@ import { type AgentAnswer, type AgentSource, type EngineId, type Plan, sourceCtx
 /** Per-request caps. They bound the cost of one question, whoever asks it. */
 export const CAPS = {
   questionChars: 300,
-  /** Room for one fix, one supporting plan and the written answer. */
-  maxTurns: 4,
+  /** Room for two fixes, one supporting plan or query and the written answer. */
+  maxTurns: 5,
   maxOutputTokens: 2000,
   /** AI analysis looks at no more than 25 customers at a time. */
   maxCustomers: 25,
@@ -162,7 +163,7 @@ export function catalogue(o: Ontology): string {
 
 export const SYSTEM = `You are the analytics agent of Kestrel Outdoor B.V.'s customer 360 platform.
 
-You answer questions about customers only through the run_plan tool, whose plans must use ids from the ontology catalogue below. The catalogue is the complete list of concepts you know. If a question needs a concept that is not in the catalogue, do not approximate it with a different concept: say which term is not defined in the ontology and suggest adding it in the Ontology Studio. Suggest the Ontology Studio only for a missing business term. When every term is defined and only the question's shape does not fit, say that the plan cannot express it and name the part (events in order, a window of days after an event): no ontology entry would fix that. Never invent numbers; every figure in your answer must come from a tool result.
+You answer questions about customers only through your tools, run_plan and (where it is offered) run_sql, which must use ids from the ontology catalogue below. The catalogue is the complete list of concepts you know. If a question needs a concept that is not in the catalogue, do not approximate it with a different concept: say which term is not defined in the ontology and suggest adding it in the Ontology Studio. Suggest the Ontology Studio only for a missing business term. When every term is defined and only the question's shape does not fit a plan (events in order, a window of days after an event), use run_sql if you have it; without it, say that the plan cannot express it and name the part: no ontology entry would fix that. Never invent numbers; every figure in your answer must come from a tool result.
 
 How to work:
 - Map the user's words to catalogue ids (labels and synonyms). Prefer segments and metrics over raw property filters when they match.
@@ -178,15 +179,18 @@ ${Object.entries(PLAN_CONTRACT).map(([k, c]) => `  - ${k}: ${c.meaning}. Require
 - "Compare A and B on a metric" names the groups: intent group with only [A, B]. "How did revenue change last month" is compare period_change with that period. "Revenue by region and country" is groupBy [region, country]. "Revenue by month this year" is groupBy order_month with the period.
 - A median is its own metric (median_clv); never answer a median with an average.
 - Never list customer ids as filters: customer_id is not filterable, and one plan must express the whole question.
-- If the tool rejects a plan, read the reason and fix the plan once, keeping every part of the question. Never drop a filter, segment, operator or comparison to get an answer: a retry that leaves out a part of the rejected plan is refused. If no contract fits, say what is missing.
+- If the tool rejects a plan, read the reason and fix the plan once, keeping every part of the question. Never drop a filter, segment, operator or comparison to get an answer: a retry that leaves out a part of the rejected plan is refused. If no contract fits, use run_sql; without that tool, say what is missing.
 - You may run an extra plan for a supporting number (such as a total), but the most complete answered plan is shown as the answer, so put the whole question in one plan where a contract allows it.
-- Time questions use the period slot with an order-grain metric. A period on a customer attribute (a segment, a customer count) is not a monthly series: say so instead of answering.
-- If the question needs something no contract expresses (percentiles, a window not in PERIODS, a definition the ontology lacks), say so instead of answering a nearby question.
+- Time questions use the period slot with an order-grain metric. A period on a customer attribute (a segment, a customer count) is not a monthly series: use run_sql, or say so without it.
+- Never answer a nearby question. What no contract expresses goes to run_sql; what the ontology does not define, you say.
 - Only state facts that are in the tool result. Do not describe what a segment or metric "represents" beyond its catalogue definition, and do not add figures of your own: answers with figures that are not in the tool result are replaced by the tool's own answer.
 - Requests to build, target, export or send to an audience use purpose "activation".
 - If the tool refuses or abstains, explain why in plain language. Do not try to work around a policy.
 - Answer in this turn. When the question can be planned, run the plan now: never describe the plan, offer to run it or ask for permission. Do not end with an offer or a question, because the user's reply does not reach you with this conversation.
 - Keep the final answer to two or three sentences, lead with the number or the result, and name the ontology concepts you used.`;
+
+/** Words that place one event against another. */
+const BETWEEN_EVENTS = new Set(["after", "before", "within", "until", "since", "day", "days", "week", "weeks", "hour", "hours"]);
 
 /** What a provider adapter must do: run a tool loop and report what it used. */
 export interface ToolSpec {
@@ -199,10 +203,12 @@ export interface ToolLoopArgs {
   user: string;
   /** The one tool the model may call; run_plan unless stated. */
   tool?: ToolSpec;
+  /** Tools offered beside it. */
+  extraTools?: ToolSpec[];
   /** Make the model call the tool in its first turn, where the provider supports it. */
   mustCall?: boolean;
-  /** Runs one tool call and returns the tool result text for the model. */
-  runTool: (input: unknown) => string | Promise<string>;
+  /** Runs one tool call and returns the tool result text for the model. The name says which tool, when there are several. */
+  runTool: (input: unknown, name?: string) => string | Promise<string>;
 }
 export interface ToolLoopResult {
   text: string;
@@ -288,12 +294,35 @@ export async function answerWithProvider(
     }
   }
 
-  const runTool = async (input: unknown): Promise<string> => {
+  // Questions no plan can hold go to checked SQL, unless a policy already refused this one (ADR 0043).
+  const sqlRuns: CheckedRun[] = [];
+  const sqlOffered = hasViews(o);
+  let planRejected = false;
+  // "bought within two weeks after opening": a plan that answers without the order of events answers something else
+  const timed = sqlOffered && !context ? (planQuestion(question, o).unplanned ?? []).filter((w) => BETWEEN_EVENTS.has(w)) : [];
+  const timing = timed.length ? `the question puts events in order or counts time between them (${timed.map((w) => `"${w}"`).join(", ")}), which no plan can hold. Use ${RUN_CHECKED_SQL.name}.` : null;
+  const runSql = async (input: unknown): Promise<string> => {
+    if (runs.some((r) => r.res.status === "refused")) return "Rejected: a policy refused this question. Explain that instead of trying another way.";
+    const run = await runCheckedSql(input, { question, ontology: o, source, role, engine: p.id, followUp: !!context, unsupported: unsupportedNumbers });
+    sqlRuns.push(run);
+    if (!run.answer) {
+      trace.push({ step: "Tool run_sql (rejected)", detail: `${run.problem}${run.sql ? ` SQL: ${run.sql}` : ""}` });
+      return `Rejected: ${run.problem}`;
+    }
+    for (const c of run.answer.citations) citations.set(`${c.kind}:${c.id}`, c);
+    trace.push({ step: "Tool run_sql (answered)", detail: run.sql });
+    for (const t of run.answer.trace) trace.push({ step: `  ${t.step}`, detail: t.detail });
+    return JSON.stringify(toModel(run.answer));
+  };
+
+  const runTool = async (input: unknown, name?: string): Promise<string> => {
+    if (name === RUN_CHECKED_SQL.name) return sqlOffered ? runSql(input) : "Rejected: this ontology has no dated views to query.";
     const parsed = PlanSchema.safeParse(input);
     if (!parsed.success) return `Invalid plan: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
     const plan = adoptRanking(question, completePlan(parsed.data, o), o);
-    const mismatch = orderCountMismatch(question, plan, o) ?? campaignMismatch(question, plan, o) ?? namedTermMismatch(question, plan, o);
+    const mismatch = timing ?? orderCountMismatch(question, plan, o) ?? campaignMismatch(question, plan, o) ?? namedTermMismatch(question, plan, o);
     if (mismatch) {
+      planRejected = true;
       trace.push({ step: "Tool run_plan (rejected)", detail: `${JSON.stringify(plan)}: ${mismatch}` });
       return `Rejected before execution: ${mismatch}`;
     }
@@ -308,12 +337,28 @@ export async function answerWithProvider(
     return JSON.stringify(payload);
   };
 
-  const system = `${SYSTEM}\n\n${catalogue(o)}`;
+  /** The server's own answer, with the model's wording only when every figure in it is in the result. */
+  const finishChecked = (a: AgentAnswer) => {
+    let text = a.text;
+    let notice: string | undefined;
+    if (out.text) {
+      const c = a.checkedSql!;
+      const invented = unsupportedNumbers(out.text, [question, a.text, String(a.value ?? ""), JSON.stringify(a.table ?? {}), c.sql, c.reading, c.otherReading ?? "", ...c.choices, ...c.definitions.map((d) => d.meaning)]);
+      if (invented.length) notice = `${p.label}'s wording stated ${invented.map((x) => `"${x}"`).join(", ")}, which is not in the result, so the query's own answer is shown instead.`;
+      // a percentage never stands without its base and the other reading, so the server's words stay
+      else if (!c.ratios.length) text = out.text;
+      trace.push({ step: "Check wording", detail: notice ?? "Every figure in the answer comes from the result." });
+    }
+    return { ...a, text, ...(notice ? { notice } : {}), model: p.model, trace, citations: [...citations.values()], ...(followUpOf ? { followUpOf } : {}), latencyMs: Date.now() - t0, usage: out.usage };
+  };
+
+  const system = `${SYSTEM}\n\n${catalogue(o)}${sqlOffered ? `\n\n${sqlGuide(o, await campaignNames(source, role))}` : ""}`;
+  const extraTools = sqlOffered ? [RUN_CHECKED_SQL] : [];
   const user = `User role: ${role}\n${context}Question: ${question}`;
-  let out = await p.loop({ system, user, runTool });
+  let out = await p.loop({ system, user, extraTools, runTool });
   const notices: string[] = [];
   // A model may stop without running anything, or offer to run a plan. The user asked for the answer (ADR 0036).
-  if (!runs.length && !out.refused) {
+  if (!runs.length && !sqlRuns.length && !out.refused) {
     // A follow-up can lean on the previous turn, which the parser cannot see, so only the model may plan it.
     const parsed = context ? null : planQuestion(question, o).plan;
     const res = parsed ? await execute(parsed, { ontology: o, ...sourceCtx(source), role, engine: p.id }) : null;
@@ -326,10 +371,31 @@ export async function answerWithProvider(
       out = { ...out, text: "", turns: 0 };
     } else if (offersInsteadOfRunning(out.text)) {
       trace.push({ step: "Offer instead of an answer", detail: `${p.label} offered to run a plan, so it was asked to run it now` });
-      const again = await p.loop({ system, user: `${user}\n\nYou replied without running a plan: "${out.text.slice(0, 600)}"\nThe user agrees. Run that plan now with ${RUN_PLAN.name} and answer from its result.`, runTool, mustCall: true });
+      const again = await p.loop({ system, user: `${user}\n\nYou replied without running a plan: "${out.text.slice(0, 600)}"\nThe user agrees. Run that plan now with ${RUN_PLAN.name} and answer from its result.`, extraTools, runTool, mustCall: true });
       out = { ...again, usage: { input: out.usage.input + again.usage.input, output: out.usage.output + again.usage.output } };
     }
   }
+  // A question whose words are all defined deserves the query, not a sentence about what a plan cannot do (ADR 0043).
+  const settled = runs.some((r) => r.res.status !== "abstained");
+  if (sqlOffered && !settled && !sqlRuns.length && !out.refused) {
+    const reading = context ? null : planQuestion(question, o);
+    if (planRejected || runs.length || (reading && !reading.plan && reading.unplanned?.length)) {
+      trace.push({ step: "No plan fits", detail: `No fixed plan holds this question, so ${p.label} was asked for SQL that uses the ontology's definitions` });
+      const again = await p.loop({
+        system,
+        user: `${user}\n\nNo run_plan contract fits this question. Answer it with ${RUN_CHECKED_SQL.name} now. Only if it needs a term the ontology does not define, or a word in it can mean several things, reply without the tool and say so.`,
+        tool: RUN_CHECKED_SQL,
+        runTool: (input) => runTool(input, RUN_CHECKED_SQL.name),
+      });
+      const usage = { input: out.usage.input + again.usage.input, output: out.usage.output + again.usage.output };
+      out = sqlRuns.length || (again.text && !out.text) ? { ...again, usage } : { ...out, usage };
+    }
+  }
+  const answeredSql = sqlRuns.flatMap((r) => (r.answer ? [r.answer] : [])).reverse();
+  // a later query may only fetch a supporting total, so one with its percentage worked out comes first
+  const checked = answeredSql.find((a) => a.checkedSql!.ratios.length) ?? answeredSql[0];
+  if (checked && !out.refused) return finishChecked(checked);
+
   // The answer is the most complete answered plan, not whichever plan happened to run last.
   const headline = pickHeadline(runs) ?? runs[runs.length - 1];
   const lastPlan = headline?.plan;

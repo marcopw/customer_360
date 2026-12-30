@@ -12,7 +12,9 @@ customer. The dated events sat in staging, next to names, addresses and phone nu
 * Three marts, `email_events`, `support_tickets` and `web_events`, with a view for every role. One row per source event
   that passed the contract checks, linked to the golden profile.
 * **Personal columns are left out, not masked**, for every role: contact details, and the source systems' own ids of a
-  person (subscriber, requester, device). Dates are days, without the time.
+  person (subscriber, requester, device).
+* **A date and a moment.** Each row has a day for filters and a moment (`event_at`, `ordered_at`, `opened_at`), because a
+  customer can open an email and order on the same day, and only the time says which came first.
 * **Every row is kept.** An event nobody can be linked to has no `profile_id`, so totals match the source.
 * **The ontology describes them** (`ontology/views.ts`): what a row is, each column and its values, and the relation that
   connects it to Customer. Taking that relation out of an ontology takes the view away from questions.

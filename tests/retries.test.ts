@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerWithProvider, type Provider } from "../src/lib/agent/llm/shared";
+import { answerWithProvider, CAPS, type Provider } from "../src/lib/agent/llm/shared";
 import { droppedParts, isLooser } from "../src/lib/agent/llm/retries";
 import type { DataRow, Plan } from "../src/lib/agent/types";
 import { V3 } from "../src/lib/ontology/versions";
@@ -14,7 +14,7 @@ const QUESTION = "How many customers in percentage vs the total comprise 20 perc
 const NH = [{ property: "region", op: "=", value: "Noord-Holland" }];
 
 /** Replays a model that sends these plans in order and then writes `text` (empty = ran out of rounds). */
-function replay(plans: unknown[], text = "", turns = 4): Provider {
+function replay(plans: unknown[], text = "", turns: number = CAPS.maxTurns): Provider {
   return {
     id: "mistral",
     label: "Mistral",

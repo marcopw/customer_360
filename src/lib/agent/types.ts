@@ -123,8 +123,30 @@ export interface AgentAnswer {
   latencyMs?: number;
   /** The chart chosen from the executed plan (see chart-spec.ts). Absent means no chart; the trace says why. */
   chart?: ChartSpec;
+  /** The answer came from checked SQL, not from a fixed plan (ADR 0043): the query and everything it rests on. */
+  checkedSql?: CheckedSql;
   /** Evidence grade on a why or refute answer. Absent on descriptive answers. */
   evidence?: { grade: "Observed" | "Associated" | "Supported" | "Tested"; cause: string | null; checks: { dataQuality: boolean; placebo: boolean; comparison: boolean } };
+}
+
+/** What a checked SQL answer rests on, shown with it (ADR 0043). */
+export interface CheckedSql {
+  /** The SQL as the model wrote it, with placeholders for defined terms. */
+  sql: string;
+  /** How the model read the question, in its words. */
+  reading: string;
+  /** Each placeholder and what the ontology says it means. */
+  definitions: { term: string; label: string; meaning: string }[];
+  /** Choices the model made that the question and the ontology leave open. */
+  choices: string[];
+  /** Percentages and averages the server computed from two counts or sums, with the group they are of. Totals only. */
+  ratios: { label: string; numerator: number; base: number; baseLabel: string; value: number; as: "percent" | "per_one"; reading: "main" | "other" }[];
+  /** Dates written in the SQL. */
+  dates: string[];
+  /** The other way to read the question, when there is one. */
+  otherReading?: string;
+  /** Groups hidden by the minimum group size policy. */
+  hiddenRows: number;
 }
 
 /** Chart kinds the Ask page can draw. Each serves one kind of analysis; see docs/adr/0011. */

@@ -32,7 +32,7 @@ const STRUCTURAL = new Set(
 
 const RANK_WORDS = new Set(["top", "best", "highest", "most", "largest", "biggest", "lowest", "least", "smallest", "bottom"]);
 const ASC_WORDS = new Set(["lowest", "least", "smallest", "bottom"]);
-const ACTIVATION_WORDS = new Set(["audience", "target", "send", "export", "activate", "build"]);
+export const ACTIVATION_WORDS = new Set(["audience", "target", "send", "export", "activate", "build"]);
 const LIST_WORDS = new Set(["list", "show", "who", "whom", "give"]);
 const GROUP_WORDS = new Set(["by", "per", "each", "across", "between"]);
 const QUESTION_GROUP_WORDS = new Set(["which", "what"]);

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { pendingQuestion } from "@/lib/agent/follow-up";
 import type { UnverifiedAnswer } from "@/lib/agent/llm/unverified";
-import type { AgentAnswer, EngineId } from "@/lib/agent/types";
+import type { AgentAnswer, CheckedSql, EngineId } from "@/lib/agent/types";
 import { requirementIssueUrl } from "@/lib/site";
 import { eur, num, pct } from "@/lib/money";
 import { canRender, ChartOrTable } from "./answer-chart";
@@ -249,6 +249,54 @@ function UnverifiedBox({ u }: { u: UnverifiedAnswer }) {
   );
 }
 
+/** What a checked SQL answer rests on: the reading, the definitions, the model's choices and the query (ADR 0043). */
+function CheckedSqlBox({ c }: { c: CheckedSql }) {
+  return (
+    <div className="mt-3 space-y-2 rounded-xl border-[1.5px] border-fg/40 bg-panel px-3.5 py-3 text-[12.5px] text-muted">
+      <p>
+        <span className="font-medium text-fg">Read as:</span> {c.reading}
+      </p>
+      {c.otherReading && (
+        <p>
+          <span className="font-medium text-fg">It could also mean:</span> {c.otherReading}
+        </p>
+      )}
+      {c.definitions.length > 0 && (
+        <div>
+          <p className="font-medium text-fg">Definitions from the ontology</p>
+          <ul className="list-disc pl-4">
+            {c.definitions.map((d) => (
+              <li key={d.term}>
+                <span className="text-fg">{d.label}:</span> {d.meaning}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {c.choices.length > 0 && (
+        <div>
+          <p className="font-medium text-fg">Choices the model made</p>
+          <ul className="list-disc pl-4">
+            {c.choices.map((x) => (
+              <li key={x}>{x}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {c.dates.length > 0 && (
+        <p>
+          <span className="font-medium text-fg">Dates used:</span> {c.dates.join(", ")}
+        </p>
+      )}
+      <details>
+        <summary className="cursor-pointer underline">Show the SQL</summary>
+        <pre className="mt-1.5 overflow-x-auto rounded-lg border border-line bg-paper/70 p-2 font-mono text-[11px] text-fg scrollbar-thin">{c.sql}</pre>
+      </details>
+      <p className="text-[11.5px] text-faint">A model wrote this SQL. The server filled in the definitions, checked the joins and columns, and worked out the percentages. It is less certain than a fixed plan, so check the reading and the choices.</p>
+    </div>
+  );
+}
+
 function AbstainActions({ a, question, ontologyLabel, unverified }: { a: AgentAnswer; question: string; ontologyLabel: string; unverified?: () => Promise<UnverifiedAnswer> }) {
   const [u, setU] = useState<UnverifiedAnswer | null>(null);
   const [state, setState] = useState<"idle" | "busy" | "error">("idle");
@@ -316,6 +364,7 @@ function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer
     <div className={`rounded-2xl rounded-tl-md border px-4 py-3 ${a.status === "refused" ? "border-warn/40 bg-warn/5" : a.status === "abstained" ? "border-line-2 bg-panel-2/50" : "border-line bg-panel-2/40"}`}>
       <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
         {a.status === "answered" && <Badge tone="good">✓ Answered</Badge>}
+        {a.checkedSql && <Badge tone="violet">Checked SQL</Badge>}
         {a.evidence && <Badge tone="neutral">{a.evidence.grade}</Badge>}
         {a.status === "abstained" && <Badge>? Abstained</Badge>}
         {a.status === "refused" && (
@@ -360,6 +409,7 @@ function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer
       ) : (
         tableNode && <div className="mt-3">{tableNode}</div>
       )}
+      {a.checkedSql && <CheckedSqlBox c={a.checkedSql} />}
       {a.status === "abstained" && a.unknownTerms && a.unknownTerms.length > 0 && (
         <p className="mt-2 text-[13px] text-muted">
           Unknown to the ontology: {a.unknownTerms.map((u) => `“${u}”`).join(", ")}.{" "}
@@ -405,7 +455,7 @@ function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer
             ))}
           </ol>
           {a.plan && <pre className="overflow-x-auto rounded-lg border border-line bg-ink/60 p-3 font-mono text-[11.5px] text-muted scrollbar-thin">{JSON.stringify(a.plan, null, 2)}</pre>}
-          <p className="text-[11.5px] text-faint">Confidence {Math.round(a.confidence * 100)}%. The whole plan is checked against the ontology before any data is read, and an answer that leaves out part of the plan is refused.</p>
+          <p className="text-[11.5px] text-faint">Confidence {Math.round(a.confidence * 100)}%. {a.checkedSql ? "The SQL is checked against the ontology before any data is read." : "The whole plan is checked against the ontology before any data is read, and an answer that leaves out part of the plan is refused."}</p>
         </div>
       )}
     </div>

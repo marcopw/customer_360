@@ -16,11 +16,13 @@ export interface EmailEventFact {
   campaignName: string | null;
   eventType: string;
   eventDate: string;
+  eventAt: string;
 }
 export interface TicketFact {
   ticketId: string;
   profileId: string | null;
   openedDate: string;
+  openedAt: string;
   channel: string;
   category: string;
   status: string;
@@ -31,6 +33,7 @@ export interface WebEventFact {
   eventId: string;
   profileId: string | null;
   eventDate: string;
+  eventAt: string;
   eventType: string;
   category: string | null;
   device: string;
@@ -49,17 +52,18 @@ export function buildEventFacts(tables: Pick<SourceTables, "email_events" | "sup
   for (const p of profiles) for (const r of p.records) owner.set(r.key, p.id);
   const names = new Map<string, string>([...CAMPAIGNS.map((c): [string, string] => [c.id, c.name]), ...eventCalendarRows().map((e): [string, string] => [e.event_id, e.name])]);
   return {
-    email: tables.email_events.map((e) => ({ profileId: owner.get(`esp:${e.subscriber_id}`) ?? null, campaignId: e.campaign_id, campaignName: names.get(e.campaign_id) ?? null, eventType: e.type, eventDate: day(e.ts) })),
+    email: tables.email_events.map((e) => ({ profileId: owner.get(`esp:${e.subscriber_id}`) ?? null, campaignId: e.campaign_id, campaignName: names.get(e.campaign_id) ?? null, eventType: e.type, eventDate: day(e.ts), eventAt: e.ts })),
     tickets: tables.support_tickets.map((t) => ({
       ticketId: t.ticket_id,
       profileId: owner.get(`support:${t.requester_id}`) ?? null,
       openedDate: day(t.created_at),
+      openedAt: t.created_at,
       channel: t.channel,
       category: t.category,
       status: t.status,
       csat: t.csat,
       firstResponseHours: t.first_response_hours,
     })),
-    web: tables.web_events.map((e) => ({ eventId: e.event_id, profileId: e.user_id ? (owner.get(`shop:${e.user_id}`) ?? null) : null, eventDate: day(e.ts), eventType: e.event, category: e.category, device: e.device })),
+    web: tables.web_events.map((e) => ({ eventId: e.event_id, profileId: e.user_id ? (owner.get(`shop:${e.user_id}`) ?? null) : null, eventDate: day(e.ts), eventAt: e.ts, eventType: e.event, category: e.category, device: e.device })),
   };
 }

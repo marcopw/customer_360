@@ -13,6 +13,8 @@ export interface OrderFact {
   profileId: string;
   /** YYYY-MM-DD */
   orderDate: string;
+  /** Moment of the order, to put it before or after another event on the same day. Absent when the source has days only. */
+  orderedAt?: string;
   /** YYYY-MM, for monthly series. */
   orderMonth: string;
   channel: ShopOrder["channel"];
@@ -64,6 +66,7 @@ export function buildOrderFacts(orders: ShopOrder[], profiles: Profile[], lite: 
       orderId: o.order_id,
       profileId,
       orderDate: o.order_date.slice(0, 10),
+      orderedAt: o.order_date,
       orderMonth: o.order_date.slice(0, 7),
       channel: o.channel,
       storeId: o.channel === "store" ? o.store_id : null,

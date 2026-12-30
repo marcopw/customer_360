@@ -65,7 +65,7 @@ export async function createAgentLayer(con: DuckDBConnection, lite: object[], or
     for (const role of AGENT_ROLES) {
       await con.run(`CREATE VIEW ${role}.customers AS SELECT ${role === "steward" ? "*" : MASKED_PROFILE_COLUMNS} FROM marts.profile_summary`);
       // order facts carry no personal data, so every role sees the same columns
-      await con.run(`CREATE VIEW ${role}.order_facts AS SELECT * FROM marts.order_facts`);
+      await con.run(`CREATE VIEW ${role}.order_facts AS SELECT * REPLACE (coalesce(ordered_at, CAST(order_date AS TIMESTAMP)) AS ordered_at) FROM marts.order_facts`);
     }
     await load(con, dir, "marts.weekly_facts", WEEKLY_FACT_COLUMNS, weeklyFacts);
     await con.run(`COMMENT ON TABLE marts.weekly_facts IS 'One row per Monday-start week, country and segment. Detect and decompose read this table.'`);
