@@ -9,13 +9,16 @@ export interface Plan {
   groupBy?: string | string[];
   /** Named comparison: keep only these values of the (single) grouping, in this order ("compare champions and lapsed"). */
   only?: string[];
+  /** `ranking` names an ontology ranking: its property, order and conditions then come from the ontology (ADR 0041). */
   rank?: { property: string; order: "asc" | "desc"; limit: number; ranking?: string };
   entity?: string;
   fields: string[];
   /** Operator: keep only the top (or bottom) percent of customers by a numeric property, overall or within each group. */
-  share?: { property: string; order: "asc" | "desc"; percent?: number; count?: number; perGroup: boolean };
+  share?: { property: string; order: "asc" | "desc"; percent?: number; count?: number; perGroup: boolean; ranking?: string };
   /** Operator: compare groups with each other and the overall value (spread), or a filtered value with the value for all customers (share_of_total). */
   compare?: "spread" | "share_of_total" | "period_change";
+  /** share_of_total only: the group the percentage is of ("percentage of champions ..."). Absent: all customers. */
+  base?: { segments: string[]; filters: Condition[] };
   /** Operator: the fewest customers whose combined measure reaches a percent of the total (a Pareto question). */
   pareto?: { property: string; percent: number };
   /** Order date window (inclusive, YYYY-MM-DD) from the calendar module, for order-grain metrics only. */
@@ -65,8 +68,8 @@ export interface AgentAnswer {
   pair?: { first: string; second: string; firstValue: number; secondValue: number; difference: number };
   /** The metric in the plan's period and in the period before it (period_change). Percent is null when the baseline is 0. */
   periodChange?: { current: number; previous: number; change: number; percent: number | null; window: { from: string; to: string; label: string }; previousWindow: { from: string; to: string; label: string } };
-  /** Value of the selection against the value for all customers (share_of_total). */
-  shareOfTotal?: { value: number; total: number; share: number };
+  /** Value of the selection against the value for its base group (share_of_total): `of` names the group, absent for all customers. */
+  shareOfTotal?: { value: number; total: number; share: number; of?: string };
   /** Result of a Pareto question. */
   pareto?: {
     customers: number;
@@ -94,6 +97,8 @@ export interface AgentAnswer {
   executed?: string;
   trace: TraceStep[];
   unknownTerms?: string[];
+  /** Words the ontology does know, but the fixed plan had no place for: a limit of the plan, not of the ontology. */
+  unplannedTerms?: string[];
   confidence: number;
   engine: EngineId;
   /** Model that wrote the answer, for language-model engines. */

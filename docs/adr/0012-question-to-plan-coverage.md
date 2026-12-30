@@ -1,6 +1,6 @@
 # 12. Every grounded term is applied or refused
 
-**Status:** accepted
+**Status:** accepted; the last point is extended by ADR 0041
 
 ## Context
 ADR 0006 made the executor apply every slot of a plan or refuse. That checks the plan against itself, not the question against the plan. The deterministic planner could still build a plan that left out a word the question grounded: "revenue by region and country" became revenue by region, "how many orders were placed in Germany" became a count of customers, "how many customers have email consent" counted every customer, and "who is our most valuable customer" returned ten. Each answer passed validation because the dropped word never reached the plan.

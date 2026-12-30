@@ -10,12 +10,12 @@ describe("question-to-plan coverage (R-FID-1)", () => {
   it("never answers revenue by region alone when the question also names country", async () => {
     const r = planQuestion("Show revenue by region and country", V3);
     if (r.plan) expect(r.plan.groupBy).not.toBe("region");
-    else expect(r.unknown).toContain("country");
+    else expect(r.unplanned).toContain("country");
   });
   it("abstains on a property the plan has no place for, instead of counting everyone", async () => {
     const r = planQuestion("How many customers have email consent?", V3);
     expect(r.plan).toBeNull();
-    expect(r.unknown).toContain("email consent");
+    expect(r.unplanned).toContain("email consent");
     expect(r.reason).toMatch(/asks for more than this plan can hold/);
   });
   it("lets a relation word that only connects other words through", async () => {

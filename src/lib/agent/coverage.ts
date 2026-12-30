@@ -26,14 +26,14 @@ export interface Link {
 export function planProperties(plan: Plan, o: Ontology): Set<string> {
   const props = new Set<string>(plan.fields ?? []);
   for (const g of groupKeys(plan)) props.add(g);
-  for (const f of plan.filters ?? []) props.add(f.property);
+  for (const f of [...(plan.filters ?? []), ...(plan.base?.filters ?? [])]) props.add(f.property);
   if (plan.rank) props.add(plan.rank.property);
   if (plan.share) props.add(plan.share.property);
   if (plan.pareto) props.add(plan.pareto.property);
   const m = plan.metric ? o.metrics.find((x) => x.id === plan.metric) : undefined;
   if (m && (m.calc.kind === "sum" || m.calc.kind === "avg" || m.calc.kind === "median")) props.add(m.calc.property);
   if (m && m.calc.kind === "ratio") [m.calc.numerator, m.calc.denominator].forEach((x) => props.add(x));
-  for (const sid of plan.segments ?? []) for (const c of o.segments.find((s) => s.id === sid)?.conditions ?? []) props.add(c.property);
+  for (const sid of [...(plan.segments ?? []), ...(plan.base?.segments ?? [])]) for (const c of o.segments.find((s) => s.id === sid)?.conditions ?? []) props.add(c.property);
   return props;
 }
 
@@ -69,6 +69,11 @@ export function represented(l: Link, plan: Plan, o: Ontology, props = planProper
   switch (r.kind) {
     case "metric": {
       if (plan.metric === r.id) return true;
+      // "average orders" links the total and runs the ontology's average of the same property
+      {
+        const [asked, used] = [r.id, plan.metric].map((id) => o.metrics.find((x) => x.id === id)?.calc);
+        if (asked?.kind === "sum" && used?.kind === "avg" && asked.property === used.property) return true;
+      }
       // the same measure on the order grain ("revenue last month" runs as order revenue)
       if (o.metrics.find((x) => x.id === r.id)?.orderGrain?.metric === plan.metric) return true;
       // a metric named in a lookup ("lifetime value of K-00001") or a Pareto question is read through its property
@@ -79,20 +84,19 @@ export function represented(l: Link, plan: Plan, o: Ontology, props = planProper
       return ((plan.intent === "lookup" || plan.intent === "pareto") && props.has(via)) || (m.calc.kind === "sum" && (plan.filters ?? []).some((f) => f.property === via && f.op !== "=" && f.op !== "contains"));
     }
     case "segment": {
-      if ((plan.segments ?? []).includes(r.id)) return true;
+      if ((plan.segments ?? []).includes(r.id) || plan.base?.segments.includes(r.id)) return true;
       // a segment named in a comparison ("compare champions and lapsed") is one of the named groups
       const conds = o.segments.find((s) => s.id === r.id)?.conditions ?? [];
       return conds.length === 1 && conds[0].op === "=" && groupKeys(plan)[0] === conds[0].property && (plan.only ?? []).some((v) => v.toLowerCase() === String(conds[0].value).toLowerCase());
     }
     case "ranking": {
       if (plan.rank?.ranking === r.id) return true;
-      const rk = o.rankings.find((x) => x.id === r.id);
-      return !!rk && plan.share?.property === rk.property;
+      return plan.share?.ranking === r.id;
     }
     case "value":
       if (groupKeys(plan)[0] === r.property && (plan.only ?? []).some((v) => v.toLowerCase() === r.value.toLowerCase())) return true;
       // a value can be applied on another property with the same values (a category of the customer or of the order)
-      return (plan.filters ?? []).some(
+      return [...(plan.filters ?? []), ...(plan.base?.filters ?? [])].some(
         (f) => String(f.value).toLowerCase() === r.value.toLowerCase() && (f.property === r.property || !!o.properties.find((p) => p.id === f.property)?.values?.some((v) => v.toLowerCase() === r.value.toLowerCase())),
       );
     case "property":

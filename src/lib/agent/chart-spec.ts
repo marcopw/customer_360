@@ -100,15 +100,15 @@ export function decideChart(plan: Plan, a: AgentAnswer, o: Ontology): ChartDecis
         specVersion: 1,
         kind: "part_of_whole",
         title,
-        unit: a.unit,
+        unit: metric?.unit,
         measure,
         rows: [
           { key: "selection", label: "This selection", value: s.value },
-          { key: "rest", label: "All other customers", value: Math.round((s.total - s.value) * 10000) / 10000, muted: true },
+          { key: "rest", label: s.of ? `Other ${s.of}` : "All other customers", value: Math.round((s.total - s.value) * 10000) / 10000, muted: true },
         ],
         highlight: ["selection"],
         notes: [],
-        summary: `Part-of-whole bar: this selection has ${pct(s.share)} of ${measure.toLowerCase()} (${formatValue(s.value, a.unit)} of ${formatValue(s.total, a.unit)}).`,
+        summary: `Part-of-whole bar: this selection has ${pct(s.share)} of ${measure.toLowerCase()} (${formatValue(s.value, metric?.unit)} of ${formatValue(s.total, metric?.unit)}).`,
       },
     };
   }

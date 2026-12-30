@@ -34,6 +34,7 @@ export function planParts(p: Plan, known: (id: string) => boolean = () => true):
   if (p.period) parts.set("period", `the period ${p.period.label}`);
   if (p.share) parts.set("share", "the top/bottom operator");
   if (p.compare) parts.set("compare", "the comparison");
+  if (p.base) parts.set("base", "the base group of the percentage");
   if (p.pareto) parts.set("pareto", "the Pareto operator");
   if (p.rank) parts.set("rank", "the ranking");
   if (p.entity) parts.set("entity", "the customer");

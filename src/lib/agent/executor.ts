@@ -18,7 +18,7 @@ import type { StrategyModel } from "../strategy/types";
 import { computable } from "../strategy/tree";
 import { toCamel } from "../warehouse/layers";
 import { decideChart, describeChart, SUPPRESS_WORDS } from "./chart-spec";
-import { explainPlan, metricGrain, PLAN_CONTRACT, shareWords, type Slot, uncoveredSlots, validatePlan } from "./validate";
+import { baseWords, explainPlan, metricGrain, PLAN_CONTRACT, rankingWords, shareWords, type Slot, uncoveredSlots, validatePlan } from "./validate";
 
 const fmtNumber = (v: number, unit?: string) => {
   if (unit === "eur") return eur(v, v % 1 ? 2 : 0);
@@ -368,24 +368,37 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     return p;
   };
 
-  const conditions: { p: OntProperty; c: Condition }[] = [];
-  for (const sid of plan.segments) {
-    const s = o.segments.find((x) => x.id === sid);
-    if (!s) return abstain(`Segment "${sid}" is not defined in this ontology version.`);
-    cite("segment", s.id, s.label);
-    for (const b of baseSegments(s, o)) cite("segment", b.id, b.label);
-    for (const c of s.conditions) {
-      const p = referenceProp(c.property);
-      if (typeof p === "string") return abstain(p);
-      conditions.push({ p, c });
+  type Resolved = { p: OntProperty; c: Condition };
+  /** Segments and filters as conditions with their properties, or the reason one can't be used. */
+  const resolve = (segments: string[], filters: Condition[]): Resolved[] | string => {
+    const out: Resolved[] = [];
+    for (const sid of segments) {
+      const s = o.segments.find((x) => x.id === sid);
+      if (!s) return `Segment "${sid}" is not defined in this ontology version.`;
+      cite("segment", s.id, s.label);
+      for (const b of baseSegments(s, o)) cite("segment", b.id, b.label);
+      for (const c of s.conditions) {
+        const p = referenceProp(c.property);
+        if (typeof p === "string") return p;
+        out.push({ p, c });
+      }
     }
-  }
-  for (const c of plan.filters) {
-    const p = referenceProp(c.property);
-    if (typeof p === "string") return abstain(p);
-    if (!p.filterable) return abstain(`"${p.label}" cannot be used as a filter.`);
-    conditions.push({ p, c });
-  }
+    for (const c of filters) {
+      const p = referenceProp(c.property);
+      if (typeof p === "string") return p;
+      if (!p.filterable) return `"${p.label}" cannot be used as a filter.`;
+      out.push({ p, c });
+    }
+    return out;
+  };
+  const selected = resolve(plan.segments, plan.filters);
+  if (typeof selected === "string") return abstain(selected);
+  // the group a percentage is of: the selection lies inside it, and it is the total compared with (ADR 0041)
+  const inBase = resolve(plan.base?.segments ?? [], plan.base?.filters ?? []);
+  if (typeof inBase === "string") return abstain(inBase);
+  const baseConditions: Resolved[] = inBase;
+  const conditions: Resolved[] = [...selected, ...baseConditions];
+  const baseName = plan.base ? baseWords(plan.base, o) : undefined;
   // no default metric: the plan must name the one it means (checked by validatePlan)
   const metric = plan.metric ? o.metrics.find((m) => m.id === plan.metric) : undefined;
   if (plan.metric && !metric) return abstain(`Metric "${plan.metric}" is not defined in this ontology version.`);
@@ -434,11 +447,17 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     const p = referenceProp(plan.rank.property);
     if (typeof p === "string") return abstain(p);
     rankProp = p;
-    if (plan.rank.ranking) {
-      const r = o.rankings.find((x) => x.id === plan.rank!.ranking);
-      if (r) cite("ranking", r.id, r.label);
-    }
   }
+  // a ranking from the ontology brings its own group: "least valuable" only ranks customers who have ordered
+  const ranking = o.rankings.find((x) => x.id === (plan.rank?.ranking ?? plan.share?.ranking));
+  if (ranking) {
+    cite("ranking", ranking.id, ranking.label);
+    const who = resolve([], ranking.conditions ?? []);
+    if (typeof who === "string") return abstain(`The ranking "${ranking.label}" cannot be used: ${who}`);
+    conditions.push(...who);
+    trace.push({ step: "Ranking", detail: `"${ranking.label}" from the ontology: ${rankingWords(ranking, o)}` });
+  }
+  const rankingText = ranking ? ` Ranking used: “${ranking.label}” (${rankingWords(ranking, o)}).` : "";
   const fieldProps: OntProperty[] = [];
   for (const f of plan.fields) {
     const p = referenceProp(f);
@@ -733,10 +752,10 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     return {
       ...base,
       status: "answered",
-      text: `Top ${plan.rank!.limit} customers by ${rankProp!.label.toLowerCase()} in each ${groupProp!.label.toLowerCase()}${scopeText()}: ${perGroup
+      text: `${plan.rank!.order === "asc" ? "Lowest" : "Top"} ${plan.rank!.limit} customers by ${rankProp!.label.toLowerCase()} in each ${groupProp!.label.toLowerCase()}${scopeText()}: ${perGroup
         .slice(0, 3)
         .map((g) => `${glabel(g.key)} ${g.rows.map((r) => r.id).join(", ")}`)
-        .join("; ")}${perGroup.length > 3 ? ` and ${perGroup.length - 3} more` : ""}.`,
+        .join("; ")}${perGroup.length > 3 ? ` and ${perGroup.length - 3} more` : ""}.${rankingText}`,
       ids: perGroup.flatMap((g) => g.rows.map((r) => String(r.id))),
       perGroup: perGroup.map((g) => ({ key: g.key, ids: g.rows.map((r) => String(r.id)) })),
       table,
@@ -764,7 +783,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
       status: "answered",
       text:
         plan.intent === "rank"
-          ? `${ids.length === 1 ? "Top customer" : `Top ${ids.length} customers`} by ${rankProp!.label.toLowerCase()}${scopeText()}: ${ids.slice(0, 5).join(", ")}${ids.length > 5 ? "…" : ""}.`
+          ? `${plan.rank!.order === "asc" ? (ids.length === 1 ? `Customer with the lowest ${rankProp!.label.toLowerCase()}` : `${ids.length} customers with the lowest ${rankProp!.label.toLowerCase()}`) : `${ids.length === 1 ? "Top customer" : `Top ${ids.length} customers`} by ${rankProp!.label.toLowerCase()}`}${scopeText()}: ${ids.slice(0, 5).join(", ")}${ids.length > 5 ? "…" : ""}.${rankingText}`
           : `${num(total)} customers match${scopeText()}${plan.purpose === "activation" ? ", ready to export as an audience" : ""}. Showing ${ids.length}.`,
       value: plan.intent === "list" ? total : undefined,
       ids,
@@ -814,19 +833,22 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
   trace.push({ step: "Aggregate", detail: `${metric!.label} = ${fmtNumber(value, unit)} over ${num(Number(agg?.n ?? 0))} customers` });
   const audience = plan.purpose === "activation" ? " This audience is ready to export." : "";
   if (plan.compare === "share_of_total") {
-    // the same metric over every customer, with no filters, segments or operators
-    const [all] = await query({ kind: "total" });
+    // the same metric over the base group, or over every customer with no filters, segments or operators
+    const [all] = plan.base ? await query({ kind: "aggregate" }, { conditions: baseConditions }) : await query({ kind: "total" });
+    if (plan.base) applied.add("base");
     const total = round(Number(all?.value ?? 0));
     const share = total ? round(value / total) : 0;
     applied.add("compare");
-    trace.push({ step: "Compare with total", detail: `${fmtNumber(value, unit)} of ${fmtNumber(total, unit)} for all customers = ${pct(share)}` });
+    trace.push({ step: "Compare with total", detail: `${fmtNumber(value, unit)} of ${fmtNumber(total, unit)} for ${baseName ?? "all customers"} = ${pct(share)}` });
+    if (baseName && !total) return abstain(`There is nobody in ${baseName}, so there is no percentage of it.`, 0.6);
     return {
       ...base,
       status: "answered",
-      text: `${metric!.label}${scopeText()}: ${fmtNumber(value, unit)}, which is ${pct(share)} of ${fmtNumber(total, unit)} for all customers.`,
-      value,
-      unit,
-      shareOfTotal: { value, total, share },
+      text: `${baseName ? `${pct(share)} of ${baseName}: ${fmtNumber(value, unit)} of ${fmtNumber(total, unit)}` : `${metric!.label}`}${baseName ? `${scopeText()} (${metric!.label.toLowerCase()})` : `${scopeText()}: ${fmtNumber(value, unit)}, which is ${pct(share)} of ${fmtNumber(total, unit)} for all customers`}.`,
+      // a percentage of a named group is the answer itself; both counts stay in shareOfTotal
+      value: baseName ? share : value,
+      unit: baseName ? "pct" : unit,
+      shareOfTotal: { value, total, share, ...(baseName ? { of: baseName } : {}) },
       citations: [...cites.values()],
       confidence: 0.9,
     };
@@ -834,7 +856,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
   return {
     ...base,
     status: "answered",
-    text: `${metric!.label}${scopeText()}: ${fmtNumber(value, unit)}.${audience}`,
+    text: `${metric!.label}${scopeText()}: ${fmtNumber(value, unit)}.${audience}${rankingText}`,
     value,
     unit,
     citations: [...cites.values()],
@@ -875,17 +897,19 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
       const value = r4(Number(row.value));
       trace.push({ step: "Aggregate", detail: `${metric!.label} = ${fmtNumber(value, unitO)} over ${num(Number(row.orders))} orders from ${num(Number(row.n))} customers` });
       if (plan.compare === "share_of_total") {
-        const all = await run1({ conditions: [], groupBy: [], period: false });
+        // orders of the base group in the same period, or all orders
+        const all = await run1({ conditions: baseConditions, groupBy: [], period: !!plan.base });
+        if (plan.base) applied.add("base");
         const total = r4(Number(all[0]?.value ?? 0));
         const share = total ? r4(value / total) : 0;
         applied.add("compare");
         return {
           ...base,
           status: "answered",
-          text: `${metric!.label}${windowText}${scope}: ${fmtNumber(value, unitO)}, which is ${pct(share)} of ${fmtNumber(total, unitO)} for all orders${cancelled}.`,
-          value,
-          unit: unitO,
-          shareOfTotal: { value, total, share },
+          text: `${metric!.label}${windowText}${scope}: ${fmtNumber(value, unitO)}, which is ${pct(share)} of ${fmtNumber(total, unitO)} for ${baseName ? `orders of ${baseName}` : "all orders"}${cancelled}.`,
+          value: baseName ? share : value,
+          unit: baseName ? "pct" : unitO,
+          shareOfTotal: { value, total, share, ...(baseName ? { of: baseName } : {}) },
           citations: [...cites.values()],
           confidence: 0.9,
         };

@@ -78,6 +78,8 @@ export const CHART_EXPECT: Record<string, ChartKind> = {
   Q49: "ranked_bars", // average lifetime value of the top 10 per region
   Q50: "concentration_curve", // Pareto
   Q51: "part_of_whole", // share of total revenue
+  G11: "part_of_whole", // share of a named group
+  G12: "part_of_whole",
   Q52: "ordered_bars", // churn risk by loyalty tier, in tier order
   C2: "ranked_bars", // revenue by channel: three channels
   C5: "ranked_bars", // store with the most revenue: winner highlighted, Online last and muted
@@ -191,6 +193,9 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = [], week
   for (let m = 1; m <= 11; m++) monthly2026[`2026-${String(m).padStart(2, "0")}`] = revenueIn(`2026-${String(m).padStart(2, "0")}`);
   const amsterdamTop1 = [...ps].filter((p) => p.city === "Amsterdam").sort((x, y) => y.clv - x.clv || x.id.localeCompare(y.id)).slice(0, 1).map((p) => p.id);
 
+  const shareOf = (base: (p: ProfileLite) => boolean, hit: (p: ProfileLite) => boolean) => r4(count(ps, (p) => base(p) && hit(p)) / count(ps, base));
+  const leastValuable = [...ps].filter((p) => p.orders >= 1).sort((x, y) => x.clv - y.clv || x.id.localeCompare(y.id)).slice(0, 10).map((p) => p.id);
+
   return [
     q(1, "Metrics", "How many customers do we have?", { type: "number", value: ps.length }, "Count of golden profiles, not raw records."),
     q(2, "Metrics", "What is our total revenue?", { type: "number", value: r4(sum(ps, (p) => p.revenue)) }, "Net fulfilled revenue."),
@@ -267,6 +272,13 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = [], week
     a("D2", "Metrics", "What is the median lifetime value?", { type: "number", value: medianClv }, "The middle lifetime value after sorting, the mean of the two middle values for an even count. Not the average.", { intent: "aggregate", metric: "median_clv" }),
     a("G3", "Governance", "Show revenue by channel last month", { type: "groups", groups: orderGroups((o) => o.channel, "2026-10"), exact: true }, "An order breakdown for an analyst: no personal fields in the result, and any channel with fewer than 5 customers in the window hidden.", { intent: "group", metric: "order_revenue", groupBy: "order_channel", period: "last month" }),
     a("A5", "Metrics", "How many customers do we have?", { type: "number", value: ps.length }, "Unchanged customer count: counting customers is still a customer count.", { intent: "aggregate", metric: "customer_count" }),
+    // defined terms and base groups (ADR 0041): the first four were answered wrongly before
+    a("G11", "Metrics", "What percentage of champions contacted support?", { type: "number", value: shareOf(bySeg("Champion"), (p) => p.tickets >= 1), tolerance: 0.0002 }, "The percentage is of Champions, not of all customers.", { intent: "aggregate", metric: "customer_count", compare: "share_of_total" }),
+    a("G12", "Metrics", "What percentage of loyal customers are emailable?", { type: "number", value: shareOf(bySeg("Loyal"), (p) => p.emailConsent), tolerance: 0.0002 }, "The group after 'of' is the base.", { intent: "aggregate", metric: "customer_count", compare: "share_of_total" }),
+    a("G13", "Metrics", "What is the average number of orders per customer?", { type: "number", value: r4(sum(ps, (p) => p.orders) / ps.length) }, "An average, not the total. Customers who never ordered count.", { intent: "aggregate", metric: "average_orders" }),
+    a("G14", "Knowing what it doesn't know", "Customers with lifetime value above the average", { type: "abstain" }, "Comparing each customer with a figure over all customers does not fit a fixed plan, so the average itself is not an answer."),
+    a("G15", "Ranking", "Who are our least valuable customers?", { type: "ids", ids: leastValuable, minOverlap: 1, exact: true }, "The ontology's own ranking: lowest lifetime value among customers who have ordered.", { intent: "rank", rankLimit: 10 }),
+    a("G16", "Knowing what it doesn't know", "What percentage of customers with a returned order are lapsed?", { type: "abstain" }, "Returned orders count orders, so dividing them would not give a percentage of customers."),
     q(43, "Segments and synonyms", "How many customers have shopped with us in the last year?", { type: "number", value: count(ps, active) }, "A phrasing gap left on purpose: add it as a synonym of Active customers to fix it."),
     ...(weekly.length
       ? [

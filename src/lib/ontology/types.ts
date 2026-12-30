@@ -111,6 +111,8 @@ export interface OntRanking {
   property: string;
   order: "desc" | "asc";
   defaultLimit: number;
+  /** Who may be ranked, all must hold ("only customers who have ordered"). Absent: every customer. */
+  conditions?: Condition[];
 }
 
 export type Role = "analyst" | "marketer" | "steward";

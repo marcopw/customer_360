@@ -135,12 +135,13 @@ const metrics: OntMetric[] = [
   { id: "total_revenue", label: "Total revenue", synonyms: ["revenue", "total revenue", "sales", "total sales", "turnover"], description: "Sum of fulfilled order value net of discounts.", calc: { kind: "sum", property: "customer_revenue" }, unit: "eur", orderGrain: { metric: "order_revenue" } },
   { id: "average_order_value", label: "Average order value", synonyms: ["average order value", "aov", "average basket", "basket size"], description: "Net revenue divided by fulfilled orders.", calc: { kind: "ratio", numerator: "customer_revenue", denominator: "fulfilled_order_count" }, unit: "eur", orderGrain: { metric: "order_average_value" } },
   { id: "orders_placed", label: "Orders placed", synonyms: ["orders", "orders placed", "number of orders", "purchases", "order volume"], description: "Total orders across customers, excluding cancelled orders (returned orders count). Same population as each profile's order count.", calc: { kind: "sum", property: "order_count" }, unit: "count", orderGrain: { metric: "orders" } },
+  { id: "average_orders", label: "Average orders per customer", synonyms: ["average orders per customer", "average number of orders per customer", "average number of orders", "orders per customer", "mean orders per customer"], description: "Orders placed divided by customers. Every customer counts, also those who never ordered; cancelled orders do not.", calc: { kind: "avg", property: "order_count" }, unit: "number" },
   { id: "fulfilled_orders", label: "Fulfilled orders", synonyms: ["fulfilled orders", "delivered orders"], description: "Total orders with status fulfilled: delivered and not returned.", calc: { kind: "sum", property: "fulfilled_order_count" }, unit: "count", orderGrain: { metric: "orders", status: "fulfilled" } },
   { id: "returned_orders", label: "Returned orders", synonyms: ["returned orders", "returns", "orders returned", "orders were returned", "orders have been returned"], description: "Total orders with status returned.", calc: { kind: "sum", property: "returned_order_count" }, unit: "count", orderGrain: { metric: "orders", status: "returned" } },
   {
     id: "return_rate",
     label: "Return rate",
-    synonyms: ["return rate", "returns rate", "rate of returns", "share of orders returned"],
+    synonyms: ["return rate", "returns rate", "rate of returns", "share of orders returned", "percentage of orders returned", "percentage of orders were returned", "percentage of orders that were returned"],
     description: "Returned orders divided by orders placed. Cancelled orders are excluded from both sides; a return is an order with status returned. No answer when there are no orders.",
     calc: { kind: "ratio", numerator: "returned_order_count", denominator: "order_count" },
     unit: "pct",
@@ -211,6 +212,8 @@ const campaignAudiences: OntSegment[] = NBA_RULES.map((r) => {
 
 const rankings: OntRanking[] = [
   { id: "most_valuable", label: "Most valuable customers", synonyms: ["best customers", "most valuable customers"], description: "Ranked by lifetime value.", property: "lifetime_value", order: "desc", defaultLimit: 10 },
+  // a customer who never ordered is a prospect, not a customer of little value (ADR 0041)
+  { id: "least_valuable", label: "Least valuable customers", synonyms: ["lowest value customers", "worst customers"], description: "Ranked by lifetime value, lowest first, among customers who have ordered.", property: "lifetime_value", order: "asc", defaultLimit: 10, conditions: [{ property: "order_count", op: ">=", value: 1 }] },
   { id: "most_at_risk", label: "Highest churn risk", synonyms: ["highest churn risk", "most likely to churn"], description: "Ranked by churn probability.", property: "churn_risk", order: "desc", defaultLimit: 10 },
 ];
 
@@ -248,7 +251,7 @@ function deriveV2(): Ontology {
   o.createdAt = "2026-10-14";
   o.parent = "v1-schema";
   o.policies = [];
-  o.rankings = o.rankings.filter((r) => r.id !== "most_valuable");
+  o.rankings = o.rankings.filter((r) => r.id === "most_at_risk");
   o.relations = o.relations.filter((r) => r.id !== "order_contains_category");
   o.segments = o.segments.filter((s) => s.id !== "emailable" && !s.campaign);
   o.properties = o.properties.filter((x) => x.id !== "next_best_action");

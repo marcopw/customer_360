@@ -31,7 +31,7 @@ const KIND_TONE: Record<string, "brand" | "violet" | "good" | "warn" | "neutral"
 };
 
 const fmtValue = (a: AgentAnswer) =>
-  a.value === undefined ? null : a.unit === "eur" ? eur(a.value, a.value % 1 ? 2 : 0) : a.unit === "pct" ? pct(a.value) : num(a.value);
+  a.value === undefined ? null : a.unit === "eur" ? eur(a.value, a.value % 1 ? 2 : 0) : a.unit === "pct" ? pct(a.value) : a.unit === "number" ? a.value.toFixed(2) : num(a.value);
 
 export function AgentChat({ suggestions }: { suggestions: { group: string; questions: string[] }[] }) {
   const { post, ontology, role } = useApp();
@@ -258,7 +258,7 @@ function AbstainActions({ a, question, ontologyLabel, unverified }: { a: AgentAn
     ontology: ontologyLabel,
     engine: a.engine,
     reason: a.text,
-    missing: [...(a.unknownTerms ?? []), ...(a.planProblems ?? [])],
+    missing: [...(a.unknownTerms ?? []), ...(a.unplannedTerms ?? []), ...(a.planProblems ?? [])],
   });
   const run = async () => {
     if (!unverified) return;
@@ -367,6 +367,11 @@ function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer
             Teach it in the Ontology Studio
           </Link>
           .
+        </p>
+      )}
+      {a.status === "abstained" && a.unplannedTerms && a.unplannedTerms.length > 0 && (
+        <p className="mt-2 text-[13px] text-muted">
+          The limit is the fixed plan, not your ontology: it has no place for {a.unplannedTerms.map((u) => `“${u}”`).join(", ")} in this question.
         </p>
       )}
 
