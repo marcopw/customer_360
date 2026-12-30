@@ -91,5 +91,138 @@
         "end_date": "Until"
       }
     }
-  }
+  },
+  "economics": {
+    "grossMarginPct": 38,
+    "source": {
+      "name": "Alder Bikes planning figures (synthetic)",
+      "date": "2026-11-30"
+    }
+  },
+  "levers": [
+    {
+      "id": "newsletter",
+      "label": "Newsletter",
+      "actionType": "email_campaign",
+      "nodeId": "repeat_orders",
+      "sideEffects": [],
+      "costModel": "Cost per send, consent required",
+      "owner": "Marketing",
+      "eventIds": [
+        "EV-SPRING-25",
+        "EV-FI-WINTER"
+      ],
+      "sizing": {
+        "unit": "contacts_per_month",
+        "testedSize": 1
+      },
+      "cost": {
+        "perContactEur": 0.03,
+        "fixedEurPerMonth": 300,
+        "source": {
+          "name": "Alder Bikes planning figures (synthetic)",
+          "date": "2026-11-30"
+        }
+      },
+      "scope": {
+        "countries": [
+          "FI",
+          "IE",
+          "AT"
+        ],
+        "constraintsByCountry": {
+          "FI": {
+            "consentRequired": true,
+            "maxContactsPerMonth": 2,
+            "priceChangeCapPct": 0
+          },
+          "IE": {
+            "consentRequired": true,
+            "maxContactsPerMonth": 2,
+            "priceChangeCapPct": 0
+          },
+          "AT": {
+            "consentRequired": true,
+            "maxContactsPerMonth": 2,
+            "priceChangeCapPct": 0
+          }
+        },
+        "roles": {
+          "propose": [
+            "marketer"
+          ],
+          "approve": [
+            "steward"
+          ],
+          "simulate": [
+            "analyst"
+          ]
+        }
+      }
+    },
+    {
+      "id": "price_change",
+      "label": "Price change",
+      "actionType": "price_change",
+      "nodeId": "average_order_value",
+      "sideEffects": [
+        {
+          "nodeId": "orders_per_customer",
+          "direction": "down"
+        }
+      ],
+      "costModel": "Margin effect of the price change",
+      "owner": "Commercial lead",
+      "eventIds": [
+        "EV-AT-PRICE"
+      ],
+      "sizing": {
+        "unit": "pct",
+        "testedSize": 20
+      },
+      "cost": {
+        "perContactEur": 0,
+        "fixedEurPerMonth": 200,
+        "source": {
+          "name": "Alder Bikes planning figures (synthetic)",
+          "date": "2026-11-30"
+        }
+      },
+      "scope": {
+        "countries": [
+          "FI",
+          "IE",
+          "AT"
+        ],
+        "constraintsByCountry": {
+          "FI": {
+            "consentRequired": false,
+            "maxContactsPerMonth": 0,
+            "priceChangeCapPct": 5
+          },
+          "IE": {
+            "consentRequired": false,
+            "maxContactsPerMonth": 0,
+            "priceChangeCapPct": 5
+          },
+          "AT": {
+            "consentRequired": false,
+            "maxContactsPerMonth": 0,
+            "priceChangeCapPct": 5
+          }
+        },
+        "roles": {
+          "propose": [
+            "steward"
+          ],
+          "approve": [
+            "steward"
+          ],
+          "simulate": [
+            "analyst"
+          ]
+        }
+      }
+    }
+  ]
 }

@@ -47,6 +47,10 @@ What a company's data must provide for the co-pilot (driver tree, weekly brief, 
 * `countries`: `code` (used in the model and the UI), `name` (the value in your country column), optional `inSentence` ("the Netherlands") and `words` ("dutch") for questions.
 * `eventKinds`: each kind and the tree nodes it can move. The why playbook only names an event for those nodes.
 * `tables`: per table, the file and a map from contract column to your column. For orders, `status` maps your status words to fulfilled, cancelled and returned.
+* `levers` (optional): your own levers, in the strategy model's shape (`src/lib/strategy/types.ts`): the node each one moves, the `eventIds` of its past uses in your events file, its sizing, its cost with a source and a date, and per country its limits and the roles that may propose and approve it. They are checked with the rest of the model.
+* `economics` (optional): `grossMarginPct` with a source and a date. Without it, and without levers, there is no options memo.
+
+The contract has no customer list, so the test design counts as customers everyone who ever ordered in the country, and nobody's email consent is known: a lever that needs consent reaches no one until consent data is added.
 
 See `examples/alder` for a complete example with Finnish status words, semicolons, decimal commas and day-first dates.
 
@@ -71,4 +75,4 @@ An **error** stops the import. A **warning** is shown and the rows it names are 
 | Tree formulas multiply back to their parent in every week and country | error |
 
 ## What the import gives you
-The same artifacts as the Kestrel pipeline: a driver tree (`/strategy?dataset=<id>`), a weekly brief, and the why playbook's answer for each calendar event, all listed on `/import`.
+The same artifacts as the Kestrel pipeline: a driver tree (`/strategy?dataset=<id>`), a weekly brief, the why playbook's answer for each calendar event, and, when the config has levers and a margin, an options memo per country for each role that may propose a lever. All are listed on `/import`.

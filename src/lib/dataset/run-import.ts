@@ -5,7 +5,9 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { execute } from "../agent/executor";
 import { answerDeterministic } from "../agent/planner";
+import type { Plan } from "../agent/types";
 import { DEFAULT_ONTOLOGY } from "../ontology/versions";
 import { buildWeeklyBrief, type WeeklyBrief } from "../strategy/brief";
 import { identityGaps } from "../strategy/measure";
@@ -26,6 +28,15 @@ export interface WhyRun {
   text: string;
 }
 
+export interface OptionsRun {
+  country: string;
+  role: string;
+  status: string;
+  /** The top option and its verdict, or null when nothing is recommended. */
+  top: { lever: string; verdict: string } | null;
+  text: string;
+}
+
 export interface ImportReport {
   id: string;
   label: string;
@@ -36,10 +47,21 @@ export interface ImportReport {
   events: number;
   checks: ImportCheck[];
   why: WhyRun[];
+  /** An options memo per country a lever covers, for each role that may propose one. */
+  options: OptionsRun[];
 }
 
-/** The model for imported data: the shipped tree and measures, without Kestrel's levers (they name Kestrel's events and countries). */
-export const importModel = (base: StrategyModel = DEFAULT_STRATEGY): StrategyModel => ({ ...base, id: `${base.id}-import`, levers: [] });
+/**
+ * The model for imported data: the shipped tree and measures, with the company's own levers and
+ * margin from its import config. Kestrel's levers and margin are never used: they name Kestrel's
+ * events and countries.
+ */
+export const importModel = (base: StrategyModel = DEFAULT_STRATEGY, config?: Pick<ImportConfig, "levers" | "economics">): StrategyModel => ({
+  ...base,
+  id: `${base.id}-import`,
+  levers: config?.levers ?? [],
+  economics: config?.economics,
+});
 
 const addMonth = (d: string) => {
   const t = new Date(`${d.slice(0, 7)}-01T00:00:00Z`);
@@ -59,11 +81,11 @@ export async function runImport(configPath: string): Promise<{ report: ImportRep
   const files: Record<string, string> = {};
   for (const t of Object.values(config.tables)) if (t && existsSync(path.join(dir, t.file))) files[t.file] = readFileSync(path.join(dir, t.file), "utf8");
   const result = importDataset(config, files);
-  const report: ImportReport = { id: config.id, label: config.label, asOf: config.asOf, ok: result.ok, rows: result.rows, countries: config.countries, events: result.calendar.length, checks: result.checks, why: [] };
+  const report: ImportReport = { id: config.id, label: config.label, asOf: config.asOf, ok: result.ok, rows: result.rows, countries: config.countries, events: result.calendar.length, checks: result.checks, why: [], options: [] };
   if (!result.ok) return { report };
 
   return withDataset(result.dataset, async () => {
-    const model = importModel();
+    const model = importModel(DEFAULT_STRATEGY, config);
     const modelIssues = validateStrategy(model, result.dataset);
     const facts = buildMeasureFacts(result.orders, model.measures);
     const gaps = identityGaps(facts, model);
@@ -89,6 +111,16 @@ export async function runImport(configPath: string): Promise<{ report: ImportRep
         const question = `Why did ${adjective}${node.label.toLowerCase()} change in ${months(e.start_date)}?`;
         const a = await answerDeterministic(question, DEFAULT_ONTOLOGY, db, "analyst");
         report.why.push({ question, status: a.status, grade: a.evidence?.grade ?? null, text: a.text });
+      }
+      // Options memos, read as an analyst and drafted for each role that may propose a lever there.
+      for (const c of result.dataset.countries) {
+        const here = model.levers.filter((l) => l.scope.countries.includes(c.code));
+        for (const proposer of [...new Set(here.flatMap((l) => l.scope.roles.propose))]) {
+          const plan: Plan = { intent: "options", segments: [], filters: [], fields: [], purpose: "analysis", country: c.name };
+          const a = await execute(plan, { ontology: DEFAULT_ONTOLOGY, db, role: "analyst", proposer, engine: "deterministic", strategy: model });
+          const top = a.options?.[0];
+          report.options.push({ country: c.name, role: proposer, status: a.status, top: top && top.verdict !== "dont" ? { lever: top.leverId, verdict: top.verdict } : null, text: a.text });
+        }
       }
     } finally {
       agent.close();

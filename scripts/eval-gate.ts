@@ -21,6 +21,7 @@ import { critique } from "../src/lib/agent/critic";
 import type { Role } from "../src/lib/ontology/types";
 import { countryCodes } from "../src/lib/dataset/config";
 import { campaignReadings, learnAnswerKey } from "../src/lib/strategy/learn-key";
+import { runImport } from "../src/lib/dataset/run-import";
 import KESTREL_BENCHMARKS from "../benchmarks/kestrel.json";
 import { runPipeline } from "../src/lib/pipeline";
 import { openAgentDb } from "../src/lib/warehouse/agent-layer";
@@ -209,5 +210,12 @@ console.log(
     .join("; ")}`,
 );
 if (!learnOk) failed = true;
+
+// A second dataset gets an options memo from the levers in its own import config (issue #41).
+const alder = await runImport("examples/alder/dataset.json");
+const alderMemos = alder.report.options;
+const alderOk = alder.report.ok && alderMemos.length > 0 && alderMemos.every((o) => o.status === "answered") && alderMemos.some((o) => o.top);
+console.log(`${alderOk ? "✓" : "✗"} options memo on examples/alder  ${alderMemos.filter((o) => o.status === "answered").length}/${alderMemos.length} memos shown, ${alderMemos.filter((o) => o.top).length} with a recommendation`);
+if (!alderOk) failed = true;
 
 process.exit(failed ? 1 : 0);

@@ -9,6 +9,7 @@ import { markHistory, type OrderFact } from "../profile/order-facts";
 import type { SourceDailyVolume } from "../data/causal";
 import { CONTRACT, ORDER_STATUSES, type ContractTable, type OrderStatus } from "./contract";
 import type { DatasetConfig, DatasetCountry, EventKind } from "./config";
+import type { Economics, Lever } from "../strategy/types";
 
 export interface CsvOptions {
   delimiter?: string;
@@ -36,6 +37,13 @@ export interface ImportConfig {
     events?: TableMapping;
     campaign_exposures?: TableMapping & { holdoutValues?: string[] };
   };
+  /**
+   * The company's own levers, in the strategy model's shape (issue #41: an options memo without
+   * code changes). Their countries and event ids are this dataset's. Left out, there is nothing to weigh.
+   */
+  levers?: Lever[];
+  /** The company's gross margin, so an option can be set against its cost. Left out, no memo. */
+  economics?: Economics;
 }
 
 export interface ImportCheck {

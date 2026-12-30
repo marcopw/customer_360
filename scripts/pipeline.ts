@@ -75,7 +75,7 @@ for (const dir of existsSync(examples) ? readdirSync(examples) : []) {
   if (!existsSync(config)) continue;
   const run = await runImport(config);
   writeImport(path.join(out, "imports"), run);
-  console.log(`Import ${run.report.id}: ${run.report.rows.used}/${run.report.rows.read} rows, ${run.report.ok ? "checks passed" : "checks failed"}, ${run.report.why.length} why answers`);
+  console.log(`Import ${run.report.id}: ${run.report.rows.used}/${run.report.rows.read} rows, ${run.report.ok ? "checks passed" : "checks failed"}, ${run.report.why.length} why answers, ${run.report.options.length} options memos`);
 }
 
 console.log(`Pipeline finished in ${Date.now() - t0} ms`);
