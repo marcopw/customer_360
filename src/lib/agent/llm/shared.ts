@@ -10,7 +10,8 @@ import { PLANNED } from "../../ontology/types";
 import { execute } from "../executor";
 import { explainPlan, PLAN_CONTRACT } from "../validate";
 import { disjoint } from "../../ontology/utils";
-import { buildLexicon, linkTokens, tokenize } from "../planner";
+import { offersInsteadOfRunning } from "../follow-up";
+import { buildLexicon, linkTokens, planQuestion, tokenize } from "../planner";
 import { AS_OF_DATE, periodWindows } from "../calendar";
 import { Redactor } from "./redact";
 import { loosenedAfterRejection, pickHeadline, type PlanRun } from "./retries";
@@ -166,6 +167,7 @@ ${Object.entries(PLAN_CONTRACT).map(([k, c]) => `  - ${k}: ${c.meaning}. Require
 - Only state facts that are in the tool result. Do not describe what a segment or metric "represents" beyond its catalogue definition, and do not add figures of your own: answers with figures that are not in the tool result are replaced by the tool's own answer.
 - Requests to build, target, export or send to an audience use purpose "activation".
 - If the tool refuses or abstains, explain why in plain language. Do not try to work around a policy.
+- Answer in this turn. When the question can be planned, run the plan now: never describe the plan, offer to run it or ask for permission. Do not end with an offer or a question, because the user's reply does not reach you with this conversation.
 - Keep the final answer to two or three sentences, lead with the number or the result, and name the ontology concepts you used.`;
 
 /** What a provider adapter must do: run a tool loop and report what it used. */
@@ -179,6 +181,8 @@ export interface ToolLoopArgs {
   user: string;
   /** The one tool the model may call; run_plan unless stated. */
   tool?: ToolSpec;
+  /** Make the model call the tool in its first turn, where the provider supports it. */
+  mustCall?: boolean;
   /** Runs one tool call and returns the tool result text for the model. */
   runTool: (input: unknown) => string | Promise<string>;
 }
@@ -286,7 +290,28 @@ export async function answerWithProvider(
     return JSON.stringify(payload);
   };
 
-  const out = await p.loop({ system: `${SYSTEM}\n\n${catalogue(o)}`, user: `User role: ${role}\n${context}Question: ${question}`, runTool });
+  const system = `${SYSTEM}\n\n${catalogue(o)}`;
+  const user = `User role: ${role}\n${context}Question: ${question}`;
+  let out = await p.loop({ system, user, runTool });
+  const notices: string[] = [];
+  // A model may stop without running anything, or offer to run a plan. The user asked for the answer (ADR 0036).
+  if (!runs.length && !out.refused) {
+    // A follow-up can lean on the previous turn, which the parser cannot see, so only the model may plan it.
+    const parsed = context ? null : planQuestion(question, o).plan;
+    const res = parsed ? await execute(parsed, { ontology: o, ...sourceCtx(source), role, engine: p.id }) : null;
+    if (parsed && res && res.status !== "abstained") {
+      runs.push({ plan: parsed, res });
+      for (const c of res.citations) citations.set(`${c.kind}:${c.id}`, c);
+      trace.push({ step: "No plan from the model", detail: `${p.label} replied without running a plan. Every word of the question is in the ontology, so the ontology parser's plan was run: ${JSON.stringify(parsed)}` });
+      for (const t of res.trace) trace.push({ step: `  ${t.step}`, detail: t.detail });
+      notices.push(`${p.label} did not run a plan, so the ontology parser planned this answer.`);
+      out = { ...out, text: "", turns: 0 };
+    } else if (offersInsteadOfRunning(out.text)) {
+      trace.push({ step: "Offer instead of an answer", detail: `${p.label} offered to run a plan, so it was asked to run it now` });
+      const again = await p.loop({ system, user: `${user}\n\nYou replied without running a plan: "${out.text.slice(0, 600)}"\nThe user agrees. Run that plan now with ${RUN_PLAN.name} and answer from its result.`, runTool, mustCall: true });
+      out = { ...again, usage: { input: out.usage.input + again.usage.input, output: out.usage.output + again.usage.output } };
+    }
+  }
   // The answer is the most complete answered plan, not whichever plan happened to run last.
   const headline = pickHeadline(runs) ?? runs[runs.length - 1];
   const lastPlan = headline?.plan;
@@ -295,7 +320,6 @@ export async function answerWithProvider(
   const outOfRounds = !out.text && out.turns >= CAPS.maxTurns;
   trace.push({ step: "Answer", detail: outOfRounds ? `${p.label} used all ${CAPS.maxTurns} rounds without writing an answer, so the executor's own answer is shown` : `${p.label} wrote the final answer after ${out.turns} round(s)` });
   let answer: AgentAnswer | null = headline?.res ?? null;
-  const notices: string[] = [];
   if (headline && headline !== runs[runs.length - 1]) {
     const n = runs.indexOf(headline) + 1;
     trace.push({ step: "Pick answer", detail: `Showing plan ${n} of ${runs.length}: later plans were looser versions of it (supporting numbers), not the answer.` });

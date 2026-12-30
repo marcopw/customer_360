@@ -3,6 +3,7 @@
 import { ArrowUp, Bot, ChevronDown, Cpu, ShieldAlert, Sparkles, User } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { pendingQuestion } from "@/lib/agent/follow-up";
 import type { UnverifiedAnswer } from "@/lib/agent/llm/unverified";
 import type { AgentAnswer, EngineId } from "@/lib/agent/types";
 import { requirementIssueUrl } from "@/lib/site";
@@ -80,7 +81,9 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
     setBusy(true);
     try {
       const previous = context ? { question: context.question, plan: context.answer!.plan } : undefined;
-      const answer = await post<AgentAnswer>("/api/ask", { question: q, engine, challenge: ai?.challenge, website: honeypot, previous });
+      // an unanswered question goes back too, so "yes" has something to refer to
+      const pending = pendingQuestion(turns.map((t) => ({ question: t.question, status: t.answer?.status })));
+      const answer = await post<AgentAnswer>("/api/ask", { question: q, engine, challenge: ai?.challenge, website: honeypot, previous, pending });
       setDetached(false);
       setTurns((t) => t.map((x) => (x.id === id ? { ...x, answer } : x)));
       if (engine !== "deterministic") void refreshAi();
