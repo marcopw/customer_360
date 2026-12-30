@@ -202,7 +202,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     const { runTestDesign } = await import("./test-design");
     const result = await runTestDesign(db, ctx.role, plan, trace, model);
     if (result.status === "refused") policies.push("lever-scope");
-    return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 };
+    return criticGate({ ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 }, ctx.role, plan, trace, model);
   }
 
   if (plan.intent === "options") {
@@ -211,7 +211,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     applied.add("country");
     const { runOptions } = await import("./options");
     const result = await runOptions(db, ctx.role, plan, trace, model);
-    return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 };
+    return criticGate({ ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 }, ctx.role, plan, trace, model);
   }
 
   if (plan.intent === "headroom") {
@@ -1034,3 +1034,15 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     };
   }
 }
+
+/** The what-next critic (slice 3.4, ADR 0034): an answer that breaks a rule is not shown. */
+async function criticGate(a: AgentAnswer, role: Role, plan: Plan, trace: TraceStep[], model: StrategyModel): Promise<AgentAnswer> {
+  if (a.status !== "answered") return a;
+  const { critique, CRITIC_RULES } = await import("./critic");
+  const findings = critique(a, "", role, plan.country, model);
+  trace.push({ step: "Critic", detail: findings.length ? findings.join(" ") : `Passed: ${CRITIC_RULES.join("; ")}` });
+  const critic = { rules: [...CRITIC_RULES], findings };
+  if (!findings.length) return { ...a, critic };
+  return { ...a, status: "abstained", text: `The what-next check stopped this answer, so it is not shown. ${findings.join(" ")}`, critic, options: undefined, testPlan: undefined, value: undefined, confidence: 0.1 };
+}
+

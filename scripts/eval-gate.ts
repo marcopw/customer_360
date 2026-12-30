@@ -16,7 +16,9 @@ import { answerDeterministic } from "../src/lib/agent/planner";
 import { simulateLever } from "../src/lib/agent/simulate";
 import { DE_PRICE_FACTOR } from "../src/lib/data/causal";
 import { decisionAnswerKey, DECOY } from "../src/lib/strategy/decision-key";
-import type { TestPlan } from "../src/lib/agent/types";
+import type { AgentAnswer, TestPlan } from "../src/lib/agent/types";
+import { critique } from "../src/lib/agent/critic";
+import type { Role } from "../src/lib/ontology/types";
 import { countryCodes } from "../src/lib/dataset/config";
 import KESTREL_BENCHMARKS from "../benchmarks/kestrel.json";
 import { runPipeline } from "../src/lib/pipeline";
@@ -165,6 +167,25 @@ for (const [q, role, ok] of designs) {
   if (!ok(t)) designOk = false;
   designRows.push(`${ok(t) ? "" : "✗ "}${q.replace("Design a test for ", "")}: ${t ? (t.feasible ? `${t.months} months, ${t.holdoutPct}% held out${t.countries.length > 1 ? `, with ${t.countries.slice(1).join(", ")}` : ""}` : "not enough customers") : "no clean evidence"}`);
 }
+// Critic (slice 3.4): real what-next answers pass, and every seeded overclaim is caught.
+const realMemo = await answerDeterministic(decisionKey[0].scenario.question, DEFAULT_ONTOLOGY, memoDb, decisionKey[0].scenario.role);
+const realDesign = await answerDeterministic(designs[0][0], DEFAULT_ONTOLOGY, memoDb, "marketer");
+const top = realMemo.options?.[0];
+const seeded: [string, AgentAnswer, Role][] = top
+  ? [
+      ["invented figure", { ...realMemo, text: `${realMemo.text} That adds € 9.999 a month.` }, "marketer"],
+      ["promise on Associated", { ...realMemo, text: `${realMemo.text} It will grow revenue.` }, "marketer"],
+      ["no test below Tested", { ...realMemo, options: [{ ...top, verdict: "roll_out", test: undefined }] }, "marketer"],
+      ["beyond the contact limit", { ...realMemo, options: [{ ...top, sizeValue: 9 }] }, "marketer"],
+      ["role may not propose", realMemo, "analyst"],
+      ["holdout below minimum", { ...realDesign, testPlan: realDesign.testPlan && { ...realDesign.testPlan, holdoutPct: 5 } }, "marketer"],
+    ]
+  : [];
+const missed = seeded.filter(([, a, role]) => critique(a, "", role, decisionKey[0].scenario.country).length === 0).map(([n]) => n);
+const realPass = [realMemo, realDesign].every((a) => a.status === "answered" && a.critic?.findings.length === 0);
+const criticOk = seeded.length === 6 && !missed.length && realPass;
+console.log(`${criticOk ? "✓" : "✗"} what-next critic  ${seeded.length - missed.length}/${seeded.length} seeded overclaims caught${missed.length ? ` (missed: ${missed.join(", ")})` : ""}; real memo and test design ${realPass ? "pass" : "stopped"}`);
+if (!criticOk) failed = true;
 memoAgent.close();
 console.log(`${designOk ? "✓" : "✗"} test design vs answer key  ${designRows.join("; ")}`);
 if (!designOk) failed = true;
