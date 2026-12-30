@@ -13,6 +13,7 @@ import type { Role } from "../ontology/types";
 import { isAdditive } from "../strategy/measure";
 import { type Lever, simulateRoles, type StrategyModel, type TreeNode } from "../strategy/types";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
+import { libraryFor } from "../strategy/evidence-library";
 import { compileCalendar, compileHoldout } from "./refute-sql";
 import { Params } from "./sql";
 import { nodeSql } from "./strategy-sql";
@@ -44,6 +45,10 @@ export interface Effect {
 
 export interface LeverEvidence {
   eventId: string;
+  /** Country of the past use, as the event calendar names it. */
+  country: string | null;
+  /** From the evidence library: a measured campaign that applies to this country only (slice 4.4). */
+  fromLibrary?: boolean;
   eventName: string;
   method: "holdout" | "diff_in_diff";
   grade: "Associated" | "Tested";
@@ -74,7 +79,7 @@ export function leverLimit(lever: Lever, countryName: string, size: number, role
 }
 
 /** Evidence per unit of size from the lever's past uses. */
-export async function leverEvidence(db: AgentDb, role: Role, lever: Lever, trace: TraceStep[], model: StrategyModel = DEFAULT_STRATEGY): Promise<LeverEvidence[]> {
+export async function leverEvidence(db: AgentDb, role: Role, lever: Lever, trace: TraceStep[], model: StrategyModel = DEFAULT_STRATEGY, forCountry?: string): Promise<LeverEvidence[]> {
   const tested = lever.sizing?.testedSize ?? 1;
   const cal = compileCalendar(role);
   const events = (await db.query(cal.sql, cal.params, role)).map((e) => ({ id: String(e.event_id), name: String(e.name), kind: String(e.kind), country: e.country ? String(e.country) : null, start: String(e.start_date).slice(0, 10), end: String(e.end_date).slice(0, 10) }));
@@ -85,7 +90,9 @@ export async function leverEvidence(db: AgentDb, role: Role, lever: Lever, trace
   };
   const out: LeverEvidence[] = [];
   const target = model.nodes.find((n) => n.id === lever.nodeId);
-  for (const id of lever.eventIds ?? []) {
+  const library = libraryFor(lever.id, forCountry ? (countryCode(forCountry, ds) ?? forCountry) : null).map((x) => x.eventId);
+  for (const id of [...new Set([...(lever.eventIds ?? []), ...library])]) {
+    const fromLibrary = library.includes(id) && !(lever.eventIds ?? []).includes(id);
     const e = events.find((x) => x.id === id);
     if (!e?.country) continue;
     const country = ds.countries.find((c) => c.code === e.country)?.name ?? e.country;
@@ -103,10 +110,12 @@ export async function leverEvidence(db: AgentDb, role: Role, lever: Lever, trace
       const low = diff - 1.96 * se;
       out.push({
         eventId: id,
+        country: e.country,
+        ...(fromLibrary ? { fromLibrary } : {}),
         eventName: e.name,
         method: "holdout",
         grade: low > 0 ? "Tested" : "Associated",
-        effects: [{ nodeId: lever.nodeId, kind: "absolute", point: diff / tested, low: Math.max(0, low) / tested, high: (diff + 1.96 * se) / tested }],
+        effects: [{ nodeId: lever.nodeId, kind: "absolute", point: diff / tested, low: Math.min(Math.max(0, low), diff) / tested, high: (diff + 1.96 * se) / tested }],
         note: `${e.name}: ${diff.toFixed(3)} extra repeat orders per reached customer in ${HOLDOUT_READ_DAYS} days against a random holdout (95% interval ${low.toFixed(3)} to ${(diff + 1.96 * se).toFixed(3)})`,
       });
       continue;
@@ -130,6 +139,8 @@ export async function leverEvidence(db: AgentDb, role: Role, lever: Lever, trace
     const label = (id: string) => model.nodes.find((n) => n.id === id)?.label.toLowerCase() ?? id;
     out.push({
       eventId: id,
+      country: e.country,
+      ...(fromLibrary ? { fromLibrary } : {}),
       eventName: e.name,
       method: "diff_in_diff",
       grade: "Associated",
@@ -182,7 +193,12 @@ export async function simulateLever(db: AgentDb, role: Role, plan: Plan, trace: 
     trace.push({ step: "Refuse", detail: limit });
     return { status: "refused", text: `${limit} Nothing was simulated.`, label: lever.label };
   }
-  const evidence = await leverEvidence(db, role, lever, trace, model);
+  const all = await leverEvidence(db, role, lever, trace, model, country);
+  // A test against a random holdout in this country replaces estimates from other countries (slice 4.4).
+  const code = countryCode(country, activeDataset()) ?? country;
+  const own = all.filter((e) => e.method === "holdout" && (e.country === code || e.country === country));
+  const evidence = own.length ? own : all;
+  if (own.length && own.length < all.length) trace.push({ step: "Evidence", detail: `${lever.id} in ${country}: its own holdout test (${own.map((e) => e.eventId).join(", ")}) replaces ${all.length - own.length} past use${all.length - own.length === 1 ? "" : "s"} elsewhere` });
   if (!evidence.length) return { status: "abstained", text: `${lever.label} has no past use with data to estimate its effect from, so I won't guess. Record a past use in the event calendar, ideally with a holdout.`, label: lever.label };
 
   const value = async (nodeId: string) => Number((await db.query(...(() => { const q = windowSql(role, nodeId, period.from, period.to, country, false, model); trace.push({ step: "SQL", detail: q.sql }); return [q.sql, q.params, role] as const; })()))[0]?.value ?? 0);

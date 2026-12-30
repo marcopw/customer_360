@@ -19,9 +19,11 @@ import { decisionAnswerKey, DECOY } from "../src/lib/strategy/decision-key";
 import type { AgentAnswer, TestPlan } from "../src/lib/agent/types";
 import { critique } from "../src/lib/agent/critic";
 import type { Role } from "../src/lib/ontology/types";
-import { countryCodes } from "../src/lib/dataset/config";
+import { activeDataset, countryCodes } from "../src/lib/dataset/config";
 import { campaignReadings, learnAnswerKey } from "../src/lib/strategy/learn-key";
 import { runImport } from "../src/lib/dataset/run-import";
+import { optionsFor } from "../src/lib/agent/options";
+import { EVIDENCE_LIBRARY } from "../src/lib/strategy/evidence-library";
 import KESTREL_BENCHMARKS from "../benchmarks/kestrel.json";
 import { runPipeline } from "../src/lib/pipeline";
 import { openAgentDb } from "../src/lib/warehouse/agent-layer";
@@ -233,10 +235,24 @@ for (const k of learnKey) {
   measureRows.push(`${k.campaignId}: ${m ? `${m.verdict}, ${m.diff.toFixed(3)} (${m.low.toFixed(3)} to ${m.high.toFixed(3)})` : a.status} vs planted ${k.upliftPerTreated.toFixed(3)}`);
 }
 const noHoldout = await answerDeterministic("Did the Sinterklaas gift guide work?", DEFAULT_ONTOLOGY, measureDb, "analyst");
+// Evidence library (slice 4.4): each zero-effect result in the library stops the memo from offering
+// that lever as "test first" on the old evidence in its country; the answer key D1/D2 above still holds.
+const libraryRows: string[] = [];
+let libraryOk = EVIDENCE_LIBRARY.length > 0;
+for (const entry of EVIDENCE_LIBRARY) {
+  const name = activeDataset().countries.find((c) => c.code === entry.country)?.name ?? entry.country;
+  const memo = await optionsFor(measureDb, "marketer", name, []);
+  const line = "lines" in memo ? memo.lines.find((l) => l.leverId === entry.leverId) : undefined;
+  const ok = Boolean(line && line.verdict === "dont" && /its own test here/.test(line.reason));
+  if (!ok) libraryOk = false;
+  libraryRows.push(`${entry.leverId} in ${name}: ${line ? line.verdict : "missing"} after ${entry.eventId}`);
+}
 measureAgent.close();
 if (noHoldout.status === "answered" || noHoldout.measure) measureOk = false;
 measureRows.push(`no holdout: ${noHoldout.status === "answered" ? "claimed an uplift" : "no uplift claimed"}`);
 console.log(`${measureOk ? "✓" : "✗"} measure vs learn answer key  ${measureRows.join("; ")}`);
 if (!measureOk) failed = true;
+console.log(`${libraryOk ? "✓" : "✗"} evidence library  ${libraryRows.join("; ")}`);
+if (!libraryOk) failed = true;
 
 process.exit(failed ? 1 : 0);
