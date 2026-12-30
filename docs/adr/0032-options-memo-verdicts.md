@@ -40,4 +40,4 @@ lever runs.
 
 - The eval gate checks the memo against the what-next answer key (ADR 0030): D1 and D2 recommend testing
   the seasonal email, D3 recommends nothing, and the decoy is never recommended.
-- `designTest` is the first part of slice 3.3 (test design); duration and review date follow there.
+- The test check is now the full test design of slice 3.3 (ADR 0033).

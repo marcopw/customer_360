@@ -194,6 +194,17 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 };
   }
 
+  if (plan.intent === "test_design") {
+    if (!plan.lever || !plan.country) return abstain("A test design needs a lever and a country.");
+    const db = await dbFor(ctx);
+    applied.add("lever");
+    applied.add("country");
+    const { runTestDesign } = await import("./test-design");
+    const result = await runTestDesign(db, ctx.role, plan, trace, model);
+    if (result.status === "refused") policies.push("lever-scope");
+    return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.6 : 0.2 };
+  }
+
   if (plan.intent === "options") {
     if (!plan.country) return abstain("An options memo needs a country.");
     const db = await dbFor(ctx);

@@ -16,6 +16,7 @@ import { answerDeterministic } from "../src/lib/agent/planner";
 import { simulateLever } from "../src/lib/agent/simulate";
 import { DE_PRICE_FACTOR } from "../src/lib/data/causal";
 import { decisionAnswerKey, DECOY } from "../src/lib/strategy/decision-key";
+import type { TestPlan } from "../src/lib/agent/types";
 import { countryCodes } from "../src/lib/dataset/config";
 import KESTREL_BENCHMARKS from "../benchmarks/kestrel.json";
 import { runPipeline } from "../src/lib/pipeline";
@@ -149,7 +150,24 @@ for (const d of decisionKey) {
   if (!ok) memoOk = false;
   memoRows.push(`${ok ? "" : "✗ "}${d.scenario.id} ${pick ? `${top!.verdict === "roll_out" ? "roll out" : "test"} ${pick}` : "nothing"} (expected ${d.scenario.expected ?? "nothing"})`);
 }
+// Test design (slice 3.3): the planted NL campaign is testable on its own, Belgium only pooled, the German
+// price rise not at all, and the decoy has no clean evidence to size a test for.
+const designs = [
+  ["Design a test for the seasonal email in the Netherlands", "marketer", (t?: TestPlan) => !!t?.feasible && t.countries.length === 1 && t.holdoutPct >= 10],
+  ["Design a test for the seasonal email in Belgium", "marketer", (t?: TestPlan) => !!t?.feasible && t.countries[0] === "Belgium" && t.countries.length > 1],
+  ["Design a test for a price change in Germany", "steward", (t?: TestPlan) => !!t && !t.feasible],
+  ["Design a test for the loyalty points promotion in Belgium", "marketer", (t?: TestPlan) => !t],
+] as const;
+const designRows: string[] = [];
+let designOk = true;
+for (const [q, role, ok] of designs) {
+  const t = (await answerDeterministic(q, DEFAULT_ONTOLOGY, memoDb, role)).testPlan;
+  if (!ok(t)) designOk = false;
+  designRows.push(`${ok(t) ? "" : "✗ "}${q.replace("Design a test for ", "")}: ${t ? (t.feasible ? `${t.months} months, ${t.holdoutPct}% held out${t.countries.length > 1 ? `, with ${t.countries.slice(1).join(", ")}` : ""}` : "not enough customers") : "no clean evidence"}`);
+}
 memoAgent.close();
+console.log(`${designOk ? "✓" : "✗"} test design vs answer key  ${designRows.join("; ")}`);
+if (!designOk) failed = true;
 console.log(`${memoOk ? "✓" : "✗"} options memo vs answer key  ${memoRows.join("; ")}; decoy ${memoOk ? "not recommended" : "check"}`);
 if (!memoOk) failed = true;
 

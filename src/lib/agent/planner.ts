@@ -268,10 +268,41 @@ function planOptions(question: string): PlannerResult | null {
   return { plan: { intent: "options", segments: [], filters: [], fields: [], purpose: "analysis", country: country[1] }, links: [], unknown: [], trace };
 }
 
+const TEST_DESIGN = /\b((design|plan|set up|run) (a |an )?(randomi[sz]ed )?(test|experiment)|how (should|could|would|do|can) (we|i) test|test (design|plan))\b/;
+const TEST_WORDS = new Set(["design", "plan", "set", "up", "run", "a", "an", "test", "experiment", "randomised", "randomized", "how", "should", "could", "would", "do", "can", "we", "i", "for", "of", "the", "in", "our", "with", "holdout", "email", "emails", "mail", "mailing", "campaign", "promotion", "programme", "change"]);
+
+/** "Design a test for the seasonal email in Belgium": holdout, group sizes, duration and review date. */
+function planTestDesign(question: string, model: StrategyModel): PlannerResult | null {
+  const q = question.toLowerCase();
+  if (!TEST_DESIGN.test(q)) return null;
+  const trace: TraceStep[] = [{ step: "Strategy operator", detail: "test design" }];
+  const tokens = tokenize(question);
+  const hits = leverWords(model).filter(([w]) => w.split(" ").every((x) => tokens.some((t) => stem(t) === stem(x))));
+  const levers = [...new Set(hits.map(([, id]) => id))];
+  if (levers.length !== 1) return { plan: null, links: [], unknown: [], trace, reason: levers.length ? "Design a test for one lever at a time." : `Name a lever to test: ${model.levers.map((l) => l.label.toLowerCase()).join(", ")}.` };
+  const country = countryWords().find(([w]) => hasWord(q, w));
+  if (!country) return { plan: null, links: [], unknown: [], trace, reason: "A test design needs a country: customers, limits and consent are per country." };
+  const covered = tokens.map((t) => TEST_WORDS.has(t) || STRUCTURAL.has(t));
+  for (const [w] of [...hits, country]) {
+    const ws = w.split(" ");
+    for (let i = 0; i <= tokens.length - ws.length; i++) if (ws.every((x, k) => stem(tokens[i + k]) === stem(x))) for (let k = 0; k < ws.length; k++) covered[i + k] = true;
+  }
+  const unknown = tokens.filter((_, i) => !covered[i]);
+  if (unknown.length) {
+    trace.push({ step: "Check coverage", detail: `Unrecognised: ${unknown.join(", ")}` });
+    return { plan: null, links: [], unknown, trace, reason: `I can't apply ${unknown.map((u) => `"${u}"`).join(", ")} to this test design, so I won't guess.` };
+  }
+  trace.push({ step: "Check coverage", detail: "Every word is represented in the plan" });
+  trace.push({ step: "Plan", detail: `test design for ${levers[0]} in ${country[1]}` });
+  return { plan: { intent: "test_design", segments: [], filters: [], fields: [], purpose: "analysis", lever: levers[0], country: country[1] }, links: [], unknown: [], trace };
+}
+
 /** Detect, decompose, why and refute run only when the question names a strategy node. Other questions fall through. */
 function planStrategy(question: string, model: StrategyModel): PlannerResult | null {
   const simulate = planSimulate(question, model);
   if (simulate) return simulate;
+  const testDesign = planTestDesign(question, model);
+  if (testDesign) return testDesign;
   const options = planOptions(question);
   if (options) return options;
   const headroom = planHeadroom(question, model);

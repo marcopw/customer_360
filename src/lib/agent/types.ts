@@ -1,7 +1,7 @@
 import type { Condition, ElementRef, Role } from "../ontology/types";
 
 export interface Plan {
-  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose" | "diagnose" | "refute" | "headroom" | "simulate" | "options";
+  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose" | "diagnose" | "refute" | "headroom" | "simulate" | "options" | "test_design";
   metric?: string;
   segments: string[];
   filters: Condition[];
@@ -104,6 +104,8 @@ export interface AgentAnswer {
   fixedText?: string;
   /** Options memo lines (intent options), ranked, the first recommended unless its verdict is "dont". */
   options?: OptionLine[];
+  /** A designed test (intent test_design). */
+  testPlan?: TestPlan;
   /** Findings a retelling must keep (ADR 0031): each is shown, and at least one of its figures must appear. */
   keyFindings?: { what: string; figures: string[] }[];
   /** When the number check rejected a language model's retelling: what the model wrote, shown on request. */
@@ -188,6 +190,25 @@ export interface OptionLine {
   net?: { low: number; point: number; high: number };
   reach?: number;
   confounded?: string[];
-  test?: { feasible: boolean; holdoutPct: number; treated: number; holdout: number; countries: string[]; detectableEur: number; expectedEur: number };
+  test?: { feasible: boolean; holdoutPct: number; treated: number; holdout: number; countries: string[]; months: number; metric: string; detectable: number; expected: number; unit: "count" | "eur" };
 }
 
+/** A randomised test of a lever (slice 3.3). Expected and detectable are changes in the metric per customer over the test. */
+export interface TestPlan {
+  status: "answered";
+  unit: "count" | "eur";
+  feasible: boolean;
+  lever: string;
+  label: string;
+  countries: string[];
+  metric: string;
+  months: number;
+  holdoutPct: number;
+  treated: number;
+  holdout: number;
+  expected: number;
+  detectable: number;
+  start: string;
+  review: string;
+  reason: string;
+}

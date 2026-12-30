@@ -141,6 +141,7 @@ export function OptionsMemo({ countries }: { countries: DatasetCountry[] }) {
                 <p className="mt-3 text-[13.5px] leading-relaxed text-fg/90">
                   {l.reason}
                 </p>
+                {l.verdict === "test_first" && <TestDesign lever={l.label} country={country} />}
               </li>
             ))}
           </ol>
@@ -158,3 +159,27 @@ export function OptionsMemo({ countries }: { countries: DatasetCountry[] }) {
     </div>
   );
 }
+
+/** The full test design for a "test first" option: duration, review date and the lever's own metric (slice 3.3). */
+function TestDesign({ lever, country }: { lever: string; country: string }) {
+  const { post } = useApp();
+  const [answer, setAnswer] = useState<AgentAnswer | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (answer) return <p className="mt-3 rounded-xl bg-panel-2/60 p-3 text-[13.5px] leading-relaxed text-fg/90">{answer.text}</p>;
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      className="mt-3 rounded-xl border-[1.5px] border-fg px-3 py-1.5 text-[13px] font-bold text-fg disabled:opacity-50"
+      onClick={() => {
+        setBusy(true);
+        post<AgentAnswer>("/api/ask", { question: `Design a test for the ${lever.toLowerCase()} in ${country}`, engine: "deterministic" })
+          .then(setAnswer)
+          .finally(() => setBusy(false));
+      }}
+    >
+      {busy ? "Designing the test…" : "Design the test"}
+    </button>
+  );
+}
+

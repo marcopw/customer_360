@@ -10,7 +10,7 @@
  * Roll-outs rank by the low end, tests by the central estimate (Marco, 2026-12-28). The memo recommends
  * the first roll-out, else the first test, else nothing. See ADR 0032.
  */
-import { activeDataset, countryCode, countryName } from "../dataset/config";
+import { activeDataset, countryCode } from "../dataset/config";
 import type { Role } from "../ontology/types";
 import {
   CONTACTS_PER_MONTH,
@@ -18,11 +18,11 @@ import {
   leverCostEur,
   PRICE_SIZE_PCT,
 } from "../strategy/decision-key";
-import type { Lever, StrategyModel } from "../strategy/types";
+import type { StrategyModel } from "../strategy/types";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
 import { resolvePeriod } from "./calendar";
-import { compileCalendar } from "./refute-sql";
 import { simulateLever, type Simulation } from "./simulate";
+import { confounded, designLeverTest } from "./test-design";
 import type {
   AgentAnswer,
   AgentDb,
@@ -31,196 +31,9 @@ import type {
   TraceStep,
 } from "./types";
 
-/** z for 5% two-sided significance plus z for 80% power. */
-const Z = 1.96 + 0.84;
-/** Holdout shares tried, smallest first: 10% by default, raised until the test can tell. */
-const HOLDOUT_STEPS = [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5];
-/** Each arm needs at least this many customers (the minimum group size policy). */
-export const MIN_ARM = 5;
 
 const eur = (v: number) =>
   `${v < 0 ? "−" : ""}€ ${Math.abs(Math.round(v)).toLocaleString("nl-NL")}`;
-
-export interface TestDesign {
-  feasible: boolean;
-  holdoutPct: number;
-  treated: number;
-  holdout: number;
-  countries: string[];
-  /** Smallest change in net revenue per customer over the horizon that the test could tell from zero. */
-  detectableEur: number;
-  /** The central estimate per customer the test has to tell from zero. */
-  expectedEur: number;
-}
-
-interface Population {
-  country: string;
-  n: number;
-  mean: number;
-  variance: number;
-}
-
-/** Customers a lever reaches in a country, with the spread of their net revenue over the base period. */
-async function population(
-  db: AgentDb,
-  role: Role,
-  lever: Lever,
-  country: string,
-  from: string,
-  to: string,
-  trace: TraceStep[],
-): Promise<Population> {
-  const code = countryCode(country, activeDataset()) ?? country;
-  const consent =
-    lever.sizing?.unit !== "pct" &&
-    lever.scope.constraintsByCountry[code]?.consentRequired;
-  const sql = `SELECT count(*) AS n, coalesce(avg(rev), 0) AS mean, coalesce(var_samp(rev), 0) AS variance FROM (SELECT c.id, coalesce(sum(o.net_eur) FILTER (WHERE o.is_fulfilled = 1), 0) AS rev FROM ${role}.customers c LEFT JOIN ${role}.order_facts o ON o.profile_id = c.id AND o.order_date >= $from AND o.order_date <= $to WHERE c.country = $country${consent ? " AND c.email_consent" : ""} GROUP BY c.id)`;
-  trace.push({ step: "SQL", detail: sql });
-  const r = (await db.query(sql, { from, to, country }, role))[0] ?? {};
-  return {
-    country,
-    n: Number(r.n ?? 0),
-    mean: Number(r.mean ?? 0),
-    variance: Number(r.variance ?? 0),
-  };
-}
-
-/** Smallest holdout share at which a test of this size tells the expected change from zero; null when none can. */
-function sizeTest(
-  pop: { n: number; variance: number },
-  expectedEur: number,
-): {
-  share: number;
-  treated: number;
-  holdout: number;
-  detectable: number;
-} | null {
-  let last = null;
-  for (const share of HOLDOUT_STEPS) {
-    const holdout = Math.round(pop.n * share);
-    const treated = pop.n - holdout;
-    if (holdout < MIN_ARM || treated < MIN_ARM) continue;
-    const detectable =
-      Z * Math.sqrt(pop.variance * (1 / treated + 1 / holdout));
-    last = { share, treated, holdout, detectable };
-    if (detectable <= expectedEur) return last;
-  }
-  return last && last.detectable <= expectedEur ? last : null;
-}
-
-/**
- * A randomised test of the lever: a holdout of customers who are left out, read on net revenue per
- * customer over the horizon. When the country is too small, the countries where the role may also
- * propose the lever are pooled in, largest first.
- */
-export async function designTest(
-  db: AgentDb,
-  role: Role,
-  lever: Lever,
-  country: string,
-  centralEur: number,
-  reach: number,
-  trace: TraceStep[],
-): Promise<TestDesign> {
-  const period = resolvePeriod("last 90 days")!;
-  const own = await population(
-    db,
-    role,
-    lever,
-    country,
-    period.from,
-    period.to,
-    trace,
-  );
-  const perCustomer = centralEur / Math.max(1, reach || own.n);
-  const others = lever.scope.countries
-    .map((c) => countryName(c))
-    .filter(
-      (c): c is string =>
-        Boolean(c) && c !== country && lever.scope.roles.propose.includes(role),
-    );
-  const extra: Population[] = [];
-  for (const c of others)
-    extra.push(
-      await population(db, role, lever, c, period.from, period.to, trace),
-    );
-  extra.sort((a, b) => b.n - a.n);
-  for (let i = 0; i <= extra.length; i++) {
-    const pool = [own, ...extra.slice(0, i)];
-    const n = pool.reduce((s, p) => s + p.n, 0);
-    // Pooled variance: within-country spread plus the spread of the country means.
-    const mean = pool.reduce((s, p) => s + p.n * p.mean, 0) / Math.max(1, n);
-    const variance =
-      pool.reduce(
-        (s, p) => s + (p.n - 1) * p.variance + p.n * (p.mean - mean) ** 2,
-        0,
-      ) / Math.max(1, n - 1);
-    const sized = sizeTest({ n, variance }, perCustomer);
-    if (sized)
-      return {
-        feasible: true,
-        holdoutPct: Math.round(sized.share * 100),
-        treated: sized.treated,
-        holdout: sized.holdout,
-        countries: pool.map((p) => p.country),
-        detectableEur: sized.detectable,
-        expectedEur: perCustomer,
-      };
-    if (i === extra.length) {
-      // Half held out is the most a test can do: say what it could have seen.
-      const holdout = Math.round(n / 2);
-      const detectable =
-        Z * Math.sqrt(variance * (1 / (n - holdout) + 1 / holdout));
-      return {
-        feasible: false,
-        holdoutPct: 50,
-        treated: n - holdout,
-        holdout,
-        countries: pool.map((p) => p.country),
-        detectableEur: detectable,
-        expectedEur: perCustomer,
-      };
-    }
-  }
-  throw new Error("unreachable");
-}
-
-/** Past uses of a lever whose read window overlaps another event in the same country: their effect can't be told apart. */
-async function confounded(
-  db: AgentDb,
-  role: Role,
-  lever: Lever,
-  trace: TraceStep[],
-): Promise<Map<string, string>> {
-  const cal = compileCalendar(role);
-  trace.push({ step: "SQL", detail: cal.sql });
-  const events = (await db.query(cal.sql, cal.params, role)).map((e) => ({
-    id: String(e.event_id),
-    name: String(e.name),
-    country: e.country ? String(e.country) : null,
-    start: String(e.start_date).slice(0, 10),
-    end: String(e.end_date).slice(0, 10),
-  }));
-  const own = new Set(lever.eventIds ?? []);
-  const out = new Map<string, string>();
-  for (const id of lever.eventIds ?? []) {
-    const e = events.find((x) => x.id === id);
-    if (!e?.country) continue;
-    const clash = events.find(
-      (x) =>
-        !own.has(x.id) &&
-        x.country === e.country &&
-        x.start <= e.end &&
-        x.end >= e.start,
-    );
-    if (clash)
-      out.set(
-        id,
-        `${e.name} (${e.start} to ${e.end}) overlapped ${clash.name} (${clash.start} to ${clash.end}) in the same country`,
-      );
-  }
-  return out;
-}
 
 /** Contribution (revenue less goods cost) of a simulated change: euro nodes are price, the rest volume. */
 function contribution(
@@ -386,33 +199,22 @@ export async function optionsFor(
       });
       continue;
     }
-    const test = await designTest(
-      db,
-      role,
-      lever,
-      country,
-      c.point / (margin / 100),
-      sim.reach,
-      trace,
-    );
-    if (!test.feasible) {
-      lines.push({
-        ...base,
-        verdict: "dont",
-        test,
-        reason: `The central estimate pays (${eur(net.point)}), but no test could tell: even pooling ${test.countries.join(", ")} and holding out half the customers, it would only see a change of ${eur(test.detectableEur)} per customer, against ${eur(test.expectedEur)} expected.`,
-      });
+    const t = await designLeverTest(db, role, lever, country, trace, model);
+    if (t.status !== "answered") {
+      lines.push({ ...base, verdict: "dont", reason: `The central estimate pays (${eur(net.point)}), but there is no test to run: ${t.text}` });
       continue;
     }
-    const pooled =
-      test.countries.length > 1
-        ? ` together with ${test.countries.slice(1).join(" and ")}`
-        : "";
+    const test = { feasible: t.feasible, holdoutPct: t.holdoutPct, treated: t.treated, holdout: t.holdout, countries: t.countries, months: t.months, metric: t.metric, detectable: t.detectable, expected: t.expected, unit: t.unit };
+    if (!t.feasible) {
+      lines.push({ ...base, verdict: "dont", test, reason: `The central estimate pays (${eur(net.point)}), but no test could tell its effect from zero. ${t.reason}` });
+      continue;
+    }
+    const pooled = t.countries.length > 1 ? ` together with ${t.countries.slice(1).join(" and ")}` : "";
     lines.push({
       ...base,
       verdict: "test_first",
       test,
-      reason: `The low end (${eur(net.low)}) does not pay but the central estimate (${eur(net.point)}) does. Test it${pooled}: hold out ${test.holdoutPct}% (${test.holdout.toLocaleString("nl-NL")} customers held out, ${test.treated.toLocaleString("nl-NL")} reached${pooled ? " across the pooled countries" : ""}) for ${DECISION_MONTHS} months and read net revenue per customer.`,
+      reason: `The low end (${eur(net.low)}) does not pay but the central estimate (${eur(net.point)}) does. Test it${pooled} for ${t.months} month${t.months === 1 ? "" : "s"}, holding out ${t.holdoutPct}% of customers, on ${t.metric}.`,
     });
   }
   const order = { roll_out: 0, test_first: 1, dont: 2 } as const;
