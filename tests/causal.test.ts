@@ -87,8 +87,10 @@ describe("weekly facts and event calendar in DuckDB", () => {
     expect(Number(d)).toBe(0.18);
     const [{ h }] = await rows("SELECT count(*) AS h FROM marts.campaign_exposures WHERE holdout");
     expect(Number(h)).toBeGreaterThan(0);
+    const [{ de }] = await rows("SELECT count(*) AS de FROM marts.campaign_exposures WHERE campaign_id = 'CMP-DE-AUTUMN-26' AND holdout");
+    expect(Number(de)).toBeGreaterThan(10);
     const stories = await rows("SELECT id FROM answer_key.causal_stories");
-    expect(stories).toHaveLength(6);
+    expect(stories).toHaveLength(7);
     const [{ w }] = await rows("SELECT count(*) AS w FROM answer_key.withheld_repeats");
     expect(Number(w)).toBeGreaterThan(0);
     const cols = (await rows("SELECT column_name FROM duckdb_columns() WHERE schema_name = 'analyst' AND table_name = 'weekly_facts'")).map((c) => c.column_name);
