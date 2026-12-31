@@ -15,7 +15,7 @@ import { activeDataset, countryCode } from "../dataset/config";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
 import type { StrategyModel } from "../strategy/types";
 import { type Link, type LinkRef, unrepresentedLinks } from "./coverage";
-import { ORDER_INTENTS, metricGrain, propertyGrain } from "./validate";
+import { baseWords, ORDER_INTENTS, metricGrain, propertyGrain } from "./validate";
 
 const PRIORITY: Record<LinkRef["kind"], number> = { metric: 0, segment: 1, ranking: 2, value: 3, property: 4, relation: 5, class: 6 };
 
@@ -26,13 +26,13 @@ const STRUCTURAL = new Set(
     "do does did have has had there their them they me my i show list give tell about all top best highest most lowest least largest biggest smallest " +
     "number count total average avg mean more than over above under below less fewer greater and or that this these those any some it its " +
     "live lives living based located can could should get gets please into build create make find get audience target send export activate " +
-    "overall currently now today right sum leads lead largest compare breakdown split rank ranked one ones between bottom determine determines account accounts drive drives represent represents generate generates contribute contributes responsible up share hold holds proportion percentage compared"
+    "overall currently now today right sum leads lead largest compare breakdown split rank ranked one ones between bottom determine determines account accounts drive drives represent represents generate generates contribute contributes responsible come comes came up share hold holds proportion percentage compared"
   ).split(" "),
 );
 
 const RANK_WORDS = new Set(["top", "best", "highest", "most", "largest", "biggest", "lowest", "least", "smallest", "bottom"]);
 const ASC_WORDS = new Set(["lowest", "least", "smallest", "bottom"]);
-const ACTIVATION_WORDS = new Set(["audience", "target", "send", "export", "activate", "build"]);
+export const ACTIVATION_WORDS = new Set(["audience", "target", "send", "export", "activate", "build"]);
 const LIST_WORDS = new Set(["list", "show", "who", "whom", "give"]);
 const GROUP_WORDS = new Set(["by", "per", "each", "across", "between"]);
 const QUESTION_GROUP_WORDS = new Set(["which", "what"]);
@@ -93,7 +93,15 @@ export function buildLexicon(o: Ontology): Map<string, LinkRef[]> {
   for (const r of o.relations) [r.label, ...r.synonyms].forEach((s) => add(s, { kind: "relation", id: r.id, label: `${r.from} ${r.label} ${r.to}` }));
   for (const m of o.metrics) [m.label, ...m.synonyms].forEach((s) => add(s, { kind: "metric", id: m.id, label: m.label }));
   for (const s of o.segments) [s.label, ...s.synonyms].forEach((x) => add(x, { kind: "segment", id: s.id, label: s.label }));
-  for (const r of o.rankings) [r.label, ...r.synonyms].forEach((x) => add(x, { kind: "ranking", id: r.id, label: r.label }));
+  // "least valuable customers" also answers to "which customers are least valuable": the phrase without its class word
+  const people = new Set((o.classes.find((c) => c.id === "customer") ? [o.classes.find((c) => c.id === "customer")!] : []).flatMap((c) => [c.label, ...c.synonyms]).map((w) => keyOf(tokenize(w))));
+  for (const r of o.rankings)
+    for (const x of [r.label, ...r.synonyms]) {
+      const ref: LinkRef = { kind: "ranking", id: r.id, label: r.label };
+      add(x, ref);
+      const words = tokenize(x);
+      if (words.length > 2 && people.has(stem(words[words.length - 1]))) add(words.slice(0, -1).join(" "), ref);
+    }
   return lex;
 }
 
@@ -122,10 +130,62 @@ export function linkTokens(tokens: string[], lex: Map<string, LinkRef[]>): { lin
   return { links, covered };
 }
 
+/** Words that order events in time. They describe a computation, so no ontology entry could add them. */
+const SEQUENCE_WORDS = new Set("after before within since until later earlier following again then first second third next previous consecutive day days week weeks hour hours once twice".split(" "));
+export const NEEDS_SQL = "A fixed plan has no place for that, so I won't answer an easier question. This is a limit of the plan, not of your ontology: pick Mistral or Claude to have it answered with checked SQL.";
+/** "above the average", "below the median": the phrase, or undefined. */
+export const relativeToAverage = (tokens: string[]): string | undefined => /\b(?:above|below|over|under|(?:more|less|higher|lower|greater) than) (?:the |our |an? )?(?:overall )?(?:average|avg|mean|median)\b/.exec(tokens.join(" "))?.[0];
+
+/** What a percentage question divides by: the links that name the base group. */
+interface BaseGroup {
+  /** Token range of the base phrase. */
+  from: number;
+  to: number;
+}
+const PERCENT_WORDS = new Set(["percentage", "percent", "proportion", "share", "fraction", "pct", "%"]);
+const RELATIVE_WORDS = new Set(["who", "that", "which", "whom", "with", "in", "from", "living", "having", "without"]);
+const MAIN_VERBS = new Set(["are", "is", "was", "were", "have", "has", "had", "did", "do", "can", "could", "also"]);
+
+/**
+ * "What percentage of loyal customers are emailable": the group after "of" is what the percentage is
+ * of, and the rest is the condition (ADR 0041). Undefined when the question names no such group, or
+ * the group is every customer. "unclear" when the group can't be told from the condition.
+ */
+export function percentageBase(tokens: string[], links: Link[]): BaseGroup | "unclear" | undefined {
+  const at = tokens.findIndex((t, i) => PERCENT_WORDS.has(t) && tokens[i + 1] === "of");
+  if (at < 0) return undefined;
+  let from = at + 2;
+  while (["the", "our", "all", "my"].includes(tokens[from])) from++;
+  const conditionKinds = ["segment", "value"];
+  const isPeople = (l: Link) => l.ref.kind === "class" && l.ref.id === "customer";
+  const head = links.find((l) => l.start === from);
+  if (!head || !(conditionKinds.includes(head.ref.kind) || isPeople(head))) return undefined;
+  // "active German customers": conditions side by side belong to the group only when the class word closes them
+  let end = head.end;
+  for (let last = head, stop = head.end; !isPeople(last); stop = last.end) {
+    const next = links.find((l) => l.start === stop);
+    if (!next || !(isPeople(next) || conditionKinds.includes(next.ref.kind))) break;
+    last = next;
+    if (isPeople(next)) end = next.end;
+  }
+  const holds = (a: number, b: number) => links.some((l) => l.start >= a && l.end <= b && !isPeople(l) && l.ref.kind !== "class" && l.ref.kind !== "relation");
+  if (RELATIVE_WORDS.has(tokens[end] ?? "")) {
+    // "customers with a returned order are lapsed": the group runs on to the last main verb
+    let verb = -1;
+    for (let i = end + 2; i < tokens.length; i++) if (MAIN_VERBS.has(tokens[i]) && !links.some((l) => l.start < i && i < l.end)) verb = i;
+    if (verb > 0 && holds(end, verb) && holds(verb, tokens.length)) end = verb;
+    // no second verb: "customers who bought tents" is the condition itself, but with a second condition nobody can tell
+    else if (holds(from, end) || links.filter((l) => l.start >= end && conditionKinds.includes(l.ref.kind)).length > 1) return "unclear";
+  }
+  return holds(from, end) ? { from, to: end } : undefined;
+}
+
 export interface PlannerResult {
   plan: Plan | null;
   links: Link[];
   unknown: string[];
+  /** Words the ontology knows (or need not know) that the fixed plan has no place for. */
+  unplanned?: string[];
   trace: TraceStep[];
   reason?: string;
 }
@@ -484,7 +544,7 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
     tokens.forEach((t, i) => {
       if (countPhrase || !/^\d+$/.test(t) || !RANK_WORDS.has(tokens[i - 1] ?? "")) return;
       const next = links.find((l) => l.start === i + 1);
-      if (next?.ref.kind === "class" && next.ref.id === "customer") countPhrase = { count: Number(t), order: ASC_WORDS.has(tokens[i - 1]) ? "asc" : "desc", at: i };
+      if ((next?.ref.kind === "class" && next.ref.id === "customer") || next?.ref.kind === "ranking") countPhrase = { count: Number(t), order: ASC_WORDS.has(tokens[i - 1]) ? "asc" : "desc", at: i };
     });
   // Pareto: "how many customers make up 80% of revenue" (a percent of a measure, not of customers)
   let paretoPhrase: { percent: number; property: string; at: number } | undefined;
@@ -511,12 +571,28 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
         consumedPareto = l.start;
       }
     });
+  const free = (w: string) => tokens.some((t, i) => t === w && !covered[i]);
   const wantsShareOfTotal =
-    tokens.includes("proportion") || tokens.includes("percentage") || (tokens.includes("share") && tokens.includes("total")) || ((tokens.includes("vs") || tokens.includes("versus") || tokens.includes("compared")) && tokens.includes("total"));
+    free("proportion") || free("percentage") || tokens.some((t, i) => !covered[i] && (t === "percent" || t === "fraction" || t === "share") && tokens[i + 1] === "of" && !isNum(tokens[i - 1] ?? "")) || (tokens.includes("share") && tokens.includes("total")) || ((tokens.includes("vs") || tokens.includes("versus") || tokens.includes("compared")) && tokens.includes("total"));
   const wantsCompare = tokens.some((t) => COMPARE_WORDS.has(t)) || tokens.includes("compare");
   const changeWord = tokens.find((t) => CHANGE_WORDS.has(t));
 
+  // "customers with lifetime value above the average": a test of each customer against a figure over all of them
+  const against = relativeToAverage(tokens);
+  if (against) {
+    const reason = `"${against}" compares every customer with a figure over all customers. ${NEEDS_SQL}`;
+    trace.push({ step: "Check plan", detail: reason });
+    return { plan: null, links, unknown: [], unplanned: [against], trace, reason };
+  }
   const unknown = tokens.filter((t, i) => !covered[i] && !STRUCTURAL.has(t));
+  // words that put events in order ("within two weeks after") are not business terms anyone could define
+  const sequence = [...new Set(unknown.filter((t) => SEQUENCE_WORDS.has(t)))];
+  if (sequence.length) {
+    const others = unknown.filter((t) => !SEQUENCE_WORDS.has(t));
+    const reason = `This question puts events in order or counts the time between them (${sequence.map((u) => `"${u}"`).join(", ")}). ${NEEDS_SQL}${others.length ? ` I also don't know ${others.map((u) => `"${u}"`).join(", ")} as a business term.` : ""}`;
+    trace.push({ step: "Check coverage", detail: reason });
+    return { plan: null, links, unknown: others, unplanned: sequence, trace, reason };
+  }
   if (unknown.length) {
     const reason = `I can't ground ${unknown.map((u) => `"${u}"`).join(", ")} in the ontology, so I won't guess. Add ${unknown.length > 1 ? "these terms" : "this term"} as a synonym in the Ontology Studio if ${unknown.length > 1 ? "they mean" : "it means"} something we track.`;
     trace.push({ step: "Check coverage", detail: `Unrecognised: ${unknown.join(", ")}` });
@@ -531,6 +607,8 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
 
   // comparators: "more than 5 orders", "lifetime value over €2000"
   const consumed = new Set<number>();
+  /** Where in the question each filter comes from, parallel to plan.filters. */
+  const filterAt: number[] = [];
   for (let i = 0; i < tokens.length; i++) {
     for (const [words, op] of COMPARATORS) {
       if (words.some((w, k) => tokens[i + k] !== w)) continue;
@@ -552,6 +630,7 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
       const target = measureOf(after) ? after : measureOf(before) ? before : undefined;
       if (target) {
         plan.filters.push({ property: measureOf(target)!, op, value });
+        filterAt.push(target.start);
         consumed.add(target.start);
       }
     }
@@ -603,6 +682,7 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
     else if (r.kind === "value") {
       const prop = o.properties.find((p) => p.id === r.property)!;
       plan.filters.push({ property: r.property, op: prop.datatype === "list" ? "contains" : "=", value: r.value });
+      filterAt.push(l.start);
     } else if (r.kind === "ranking") {
       const rk = o.rankings.find((x) => x.id === r.id)!;
       plan.rank = { property: rk.property, order: rk.order, limit: rk.defaultLimit, ranking: rk.id };
@@ -614,6 +694,8 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
     }
   }
 
+  // "average lifetime value of the top 10 least valuable customers": the ranking picks who counts, it is not the answer
+  if (plan.metric && (sharePhrase || countPhrase)) plan.rank = undefined;
   const n = countPhrase ? undefined : tokens.find((t, i) => isNum(t) && (RANK_WORDS.has(tokens[i - 1]) || tokens[i - 1] === "which"));
   // a rank word that opens a percentage ("top 10%") belongs to that operator
   const opAt = sharePhrase?.at ?? countPhrase?.at;
@@ -622,9 +704,10 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
   const propOf = (id: string) => o.properties.find((p) => p.id === id)!;
   const wantsAvg = tokens.some((t) => AVG_WORDS.has(t));
   const wantsTotal = tokens.some((t) => TOTAL_WORDS.has(t));
-  const abstainWith = (reason: string, terms: string[] = []): PlannerResult => {
+  const abstainWith = (reason: string, terms: string[] = [], undefinedTerm = false): PlannerResult => {
     trace.push({ step: "Plan", detail: reason });
-    return { plan: null, links, unknown: terms, trace, reason };
+    // these words are grounded: what is missing is a place for them in the plan, not a definition
+    return { plan: null, links, unknown: undefinedTerm ? terms : [], unplanned: undefinedTerm ? [] : terms, trace, reason };
   };
 
   /**
@@ -633,7 +716,15 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
    * averages it; if the ontology defines no such metric, the agent abstains.
    */
   const resolveMetric = (): string | { reason: string; terms?: string[] } => {
-    if (plan.metric) return plan.metric;
+    if (plan.metric) {
+      // "average revenue": the total is not the average. Use the ontology's own average, or say there is none.
+      const m = o.metrics.find((x) => x.id === plan.metric)!;
+      if (m.calc.kind !== "sum" || !tokens.some((t, i) => AVG_WORDS.has(t) && !covered[i])) return plan.metric;
+      const property = m.calc.property;
+      const avg = o.metrics.find((x) => x.calc.kind === "avg" && x.calc.property === property);
+      if (!avg) return { reason: `"${m.label}" is a total, and the ontology has no metric for its average, so I won't show the total instead. Define the average as a metric in the Ontology Studio if the business agrees on it.`, terms: ["average"] };
+      return avg.id;
+    }
     // "how many orders" names a measure: it is the total of that measure, never a customer count.
     // ("how many customers ... by lifetime value" does not get here: the operator consumed the property.)
     const countQuestion = has("how") && has("many");
@@ -654,7 +745,7 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
   };
   const setMetric = (): PlannerResult | null => {
     const m = resolveMetric();
-    if (typeof m !== "string") return abstainWith(m.reason, m.terms);
+    if (typeof m !== "string") return abstainWith(m.reason, m.terms, true);
     plan.metric = m;
     // properties mentioned only as context ("customers by city") are not extra output
     plan.fields = [];
@@ -703,12 +794,16 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
       plan.fields = plan.fields.filter((f) => f !== numericField.id);
       plan.rank = { property: numericField.id, order: ASC_WORDS.has(rankWord!) ? "asc" : "desc", limit: n ? num(n) : 10 };
     }
+    if (has("how") && has("many") && plan.rank.ranking) {
+      const label = o.rankings.find((r) => r.id === plan.rank!.ranking)!.label;
+      return abstainWith(`"${label}" is a ranking: it puts customers in order but has no cut-off, so there is no number of them. Ask for the first 10 of the ranking, or define a segment with a limit.`, [label.toLowerCase()]);
+    }
     plan.intent = "rank";
   } else if (!plan.metric && (wantsAvg || wantsTotal) && plan.fields.some((f) => propOf(f).datatype === "number")) {
     plan.intent = "aggregate";
     const stop = setMetric();
     if (stop) return stop;
-  } else if (!plan.metric && (plan.fields.some((f) => propOf(f).pii !== "none") || (tokens.some((t) => LIST_WORDS.has(t)) && !has("how")))) {
+  } else if (!plan.metric && (plan.fields.some((f) => propOf(f).pii !== "none") || (tokens.some((t) => LIST_WORDS.has(t)) && !has("how") && !wantsShareOfTotal))) {
     plan.intent = "list";
   } else {
     plan.intent = "aggregate";
@@ -727,9 +822,12 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
     const m = plan.metric ? o.metrics.find((x) => x.id === plan.metric) : undefined;
     const measure = shareMeasure ?? (rankingLink ? o.rankings.find((r) => r.id === (rankingLink.ref as { id: string }).id)!.property : m && (m.calc.kind === "avg" || m.calc.kind === "sum") ? m.calc.property : plan.fields.find((f) => propOf(f).datatype === "number"));
     if (!measure) return abstainWith(`"${tokens[op.at - 1] ?? "top"} ${opWord}" needs a measure to rank customers by, and this question names none.`, [opWord]);
+    // a named ranking also decides who may be in the share
+    const rankingOf: { ranking?: string } = rankingLink && !shareMeasure ? { ranking: (rankingLink.ref as { id: string }).id } : {};
+    const rankingOrder = o.rankings.find((r) => r.id === rankingOf.ranking)?.order;
     plan.share = sharePhrase
-      ? { property: measure, order: sharePhrase.order, percent: sharePhrase.percent, perGroup: !!plan.groupBy }
-      : { property: measure, order: countPhrase!.order, count: countPhrase!.count, perGroup: !!plan.groupBy };
+      ? { ...rankingOf, property: measure, order: rankingOrder ?? sharePhrase.order, percent: sharePhrase.percent, perGroup: !!plan.groupBy }
+      : { ...rankingOf, property: measure, order: rankingOrder ?? countPhrase!.order, count: countPhrase!.count, perGroup: !!plan.groupBy };
     if (plan.rank && plan.intent !== "top_per_group") plan.rank = undefined;
   }
   // named comparison: "compare champions and lapsed customers on average lifetime value"
@@ -755,6 +853,27 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
     const m = o.metrics.find((x) => x.id === plan.metric);
     if (m && m.calc.kind !== "sum" && m.calc.kind !== "count") return abstainWith(`"${m.label}" is an average or a ratio, so a share of its total has no meaning.`, ["share"]);
     plan.compare = "share_of_total";
+    // "percentage of customers with a returned order": a percentage of people cannot be computed from a count of orders
+    const of = tokens.findIndex((t, i) => PERCENT_WORDS.has(t) && tokens[i + 1] === "of");
+    const headLink = of < 0 ? undefined : links.find((l) => l.start >= of + 2 && l.start <= of + 3);
+    if (headLink && m && m.calc.kind !== "count" && (headLink.ref.kind === "segment" || (headLink.ref.kind === "class" && headLink.ref.id === "customer")))
+      return abstainWith(`The percentage is of customers, but "${m.label}" does not count customers, so a fixed plan would divide the wrong things.`, [m.label.toLowerCase()]);
+    if (headLink?.ref.kind === "metric" && m && headLink.ref.id !== m.id && links.some((l) => l !== headLink && l.ref.kind === "metric"))
+      return abstainWith(`The question divides two measures, which needs a metric of its own.`, [m.label.toLowerCase()]);
+    const group = percentageBase(tokens, links);
+    if (group === "unclear") return abstainWith(`I can't tell which group the percentage is of. Say it as "what percentage of [group] are [condition]".`, ["percentage"]);
+    if (group) {
+      const inBase = (at: number) => at >= group.from && at < group.to;
+      const segAt = (id: string) => links.find((l) => l.ref.kind === "segment" && l.ref.id === id)!.start;
+      const base = { segments: plan.segments.filter((s) => inBase(segAt(s))), filters: plan.filters.filter((_, i) => inBase(filterAt[i])) };
+      if (base.segments.length || base.filters.length) {
+        plan.segments = plan.segments.filter((s) => !base.segments.includes(s));
+        plan.filters = plan.filters.filter((f) => !base.filters.includes(f));
+        if (!plan.segments.length && !plan.filters.length) return abstainWith(`The question names the group (${baseWords(base, o)}) but I can't see what share of it to count.`, ["percentage"]);
+        plan.base = base;
+        trace.push({ step: "Base group", detail: `The percentage is of ${baseWords(base, o)}, not of all customers` });
+      }
+    }
   } else if (wantsCompare && !named) {
     if (plan.intent !== "group" && plan.intent !== "top_group") return abstainWith("A comparison needs groups to compare, such as \"in each region\".", ["difference"]);
     plan.intent = "group";
@@ -841,6 +960,7 @@ export function describePlan(p: Plan, o: Ontology): string {
   if (groupKeys(p).length) parts.push(`groupBy=${groupKeys(p).map((g) => name("property", g)).join(" + ")}`);
   if (p.only?.length) parts.push(`only=${p.only.join(", ")}`);
   if (p.compare) parts.push(`compare=${p.compare}`);
+  if (p.base) parts.push(`of=${baseWords(p.base, o)}`);
   if (p.period) parts.push(`period=${p.period.label}`);
   if (p.rank) parts.push(`rank=${name("property", p.rank.property)} ${p.rank.order} limit ${p.rank.limit}`);
   if (p.entity) parts.push(`entity=${p.entity}`);
@@ -863,6 +983,7 @@ export async function answerDeterministic(question: string, o: Ontology, source:
       citations,
       trace: res.trace,
       unknownTerms: res.unknown,
+      ...(res.unplanned?.length ? { unplannedTerms: res.unplanned } : {}),
       confidence: 0.1,
       engine: "deterministic",
       role,

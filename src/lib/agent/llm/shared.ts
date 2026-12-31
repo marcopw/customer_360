@@ -8,11 +8,13 @@ import { z } from "zod";
 import type { ElementRef, Ontology, Role } from "../../ontology/types";
 import { PLANNED } from "../../ontology/types";
 import { execute } from "../executor";
-import { explainPlan, PLAN_CONTRACT } from "../validate";
+import { explainPlan, PLAN_CONTRACT, rankingWords } from "../validate";
 import { disjoint } from "../../ontology/utils";
 import { offersInsteadOfRunning } from "../follow-up";
 import { buildLexicon, linkTokens, planQuestion, tokenize } from "../planner";
 import { AS_OF_DATE, periodWindows } from "../calendar";
+import { campaignNames, type CheckedRun, hasViews, RUN_CHECKED_SQL, runCheckedSql, sqlGuide } from "../checked-sql/run";
+import { adoptRanking, completePlan, namedTermMismatch } from "./named-terms";
 import { Redactor } from "./redact";
 import { loosenedAfterRejection, pickHeadline, type PlanRun } from "./retries";
 import { type AgentAnswer, type AgentSource, type EngineId, type Plan, sourceCtx, type TraceStep } from "../types";
@@ -20,26 +22,32 @@ import { type AgentAnswer, type AgentSource, type EngineId, type Plan, sourceCtx
 /** Per-request caps. They bound the cost of one question, whoever asks it. */
 export const CAPS = {
   questionChars: 300,
-  /** Room for one fix, one supporting plan and the written answer. */
-  maxTurns: 4,
+  /** Room for two fixes, one supporting plan or query and the written answer. */
+  maxTurns: 5,
   maxOutputTokens: 2000,
   /** AI analysis looks at no more than 25 customers at a time. */
   maxCustomers: 25,
 } as const;
 
+const FilterSchema = z.object({ property: z.string(), op: z.enum(["=", "!=", ">", ">=", "<", "<=", "contains"]), value: z.union([z.string(), z.number(), z.boolean()]) });
+
 export const PlanSchema = z.object({
   intent: z.enum(["aggregate", "group", "top_group", "rank", "top_per_group", "pareto", "list", "lookup"]),
   metric: z.string().optional(),
   segments: z.array(z.string()).default([]),
-  filters: z.array(z.object({ property: z.string(), op: z.enum(["=", "!=", ">", ">=", "<", "<=", "contains"]), value: z.union([z.string(), z.number(), z.boolean()]) })).default([]),
+  filters: z.array(FilterSchema).default([]),
   groupBy: z.union([z.string(), z.array(z.string()).min(1).max(2)]).optional(),
   only: z.array(z.string()).min(2).max(10).optional(),
-  rank: z.object({ property: z.string(), order: z.enum(["asc", "desc"]), limit: z.number().int().min(1).max(CAPS.maxCustomers) }).optional(),
+  rank: z
+    .object({ ranking: z.string().optional(), property: z.string().optional(), order: z.enum(["asc", "desc"]).optional(), limit: z.number().int().min(1).max(CAPS.maxCustomers).optional() })
+    .refine((r) => r.ranking || (r.property && r.order && r.limit), { message: "name a ranking, or give property, order and limit" })
+    .optional(),
   entity: z.string().optional(),
   fields: z.array(z.string()).default([]),
   purpose: z.enum(["analysis", "activation"]).default("analysis"),
-  share: z.object({ property: z.string(), order: z.enum(["asc", "desc"]), percent: z.number().optional(), count: z.number().int().optional(), perGroup: z.boolean().default(false) }).optional(),
+  share: z.object({ property: z.string(), order: z.enum(["asc", "desc"]), percent: z.number().optional(), count: z.number().int().optional(), perGroup: z.boolean().default(false), ranking: z.string().optional() }).optional(),
   compare: z.enum(["spread", "share_of_total", "period_change"]).optional(),
+  base: z.object({ segments: z.array(z.string()).default([]), filters: z.array(FilterSchema).default([]) }).optional(),
   pareto: z.object({ property: z.string(), percent: z.number() }).optional(),
   period: z.object({ from: z.string(), to: z.string(), label: z.string() }).optional(),
 });
@@ -76,8 +84,8 @@ export const RUN_PLAN = {
       },
       rank: {
         type: "object",
-        properties: { property: { type: "string" }, order: { type: "string", enum: ["asc", "desc"] }, limit: { type: "integer", maximum: CAPS.maxCustomers } },
-        required: ["property", "order", "limit"],
+        description: "Either ranking, the id of a ranking in the catalogue (its property, order and group come from the ontology; limit is optional), or property, order and limit when no ranking is named. A question that uses a ranking's words must use the ranking.",
+        properties: { ranking: { type: "string", description: "Ranking id from RANKINGS" }, property: { type: "string" }, order: { type: "string", enum: ["asc", "desc"] }, limit: { type: "integer", maximum: CAPS.maxCustomers } },
       },
       entity: { type: "string", description: "Customer id for lookup, e.g. K-00042" },
       fields: { type: "array", items: { type: "string" }, description: "Property ids to return for lookup or list" },
@@ -86,13 +94,22 @@ export const RUN_PLAN = {
         type: "object",
         description:
           "Operator: before computing, keep only the top (desc) or bottom (asc) customers by a numeric property, either a percent or a count (give exactly one). perGroup applies it within each group of groupBy. Example: average lifetime value of the top 10 customers in each region = intent group, metric average_clv, groupBy region, share {property lifetime_value, order desc, count 10, perGroup true}.",
-        properties: { property: { type: "string" }, order: { type: "string", enum: ["asc", "desc"] }, percent: { type: "number" }, count: { type: "integer" }, perGroup: { type: "boolean" } },
+        properties: { property: { type: "string" }, order: { type: "string", enum: ["asc", "desc"] }, percent: { type: "number" }, count: { type: "integer" }, perGroup: { type: "boolean" }, ranking: { type: "string", description: "Ranking id, when the question names one: only the customers it ranks are considered" } },
         required: ["property", "order"],
       },
       compare: {
         type: "string",
         enum: ["spread", "share_of_total", "period_change"],
-        description: "spread (group plans): each group's difference from the overall value and the gap between highest and lowest. share_of_total (aggregate plans with a sum or count metric): the value as a share of the same metric for all customers. period_change (aggregate plans with an order-grain metric and a period): the value in the period and in the period before it (the previous calendar month for a whole month, else the same number of days), with the absolute and percent change.",
+        description: "spread (group plans): each group's difference from the overall value and the gap between highest and lowest. share_of_total (aggregate plans with a sum or count metric): the value as a share of the same metric for all customers, or for the group in base. period_change (aggregate plans with an order-grain metric and a period): the value in the period and in the period before it (the previous calendar month for a whole month, else the same number of days), with the absolute and percent change.",
+      },
+      base: {
+        type: "object",
+        description:
+          "With compare share_of_total: the group the percentage is of. 'What percentage of champions contacted support' = metric customer_count, segments [\"contacted_support\"], compare share_of_total, base {segments: [\"champions\"]}. Leave it out only for a percentage of all customers.",
+        properties: {
+          segments: { type: "array", items: { type: "string" } },
+          filters: { type: "array", items: { type: "object", properties: { property: { type: "string" }, op: { type: "string", enum: ["=", "!=", ">", ">=", "<", "<=", "contains"] }, value: { type: ["string", "number", "boolean"] } }, required: ["property", "op", "value"] } },
+        },
       },
       pareto: {
         type: "object",
@@ -133,7 +150,7 @@ export function catalogue(o: Ontology): string {
     for (const s of campaigns) lines.push(segmentLine(s));
   }
   lines.push("\nRANKINGS");
-  for (const r of o.rankings) lines.push(`- ${r.id}: ${r.label}, by ${r.property} ${r.order}. Synonyms: ${r.synonyms.join(", ")}`);
+  for (const r of o.rankings) lines.push(`- ${r.id}: ${r.label}. ${rankingWords(r, o)}. Synonyms: ${r.synonyms.join(", ")}`);
   lines.push("\nGRAIN. Properties bound to order.* are on the order grain (one row per order): only order-grain metrics can filter or group by them. Questions with a period, channel, store, order category or order status use the order-grain metric (each customer metric names its order-grain equivalent below). Customer attributes (segment, country, region, city, tier, consent) can still filter or group order metrics.");
   for (const m of o.metrics.filter((x) => x.orderGrain)) lines.push(`- ${m.id} on orders = ${m.orderGrain!.metric}${m.orderGrain!.status ? ` with order_status = ${m.orderGrain!.status}` : ""}`);
   lines.push(`\nPERIODS (the only windows a plan may use; the data runs to ${AS_OF_DATE})`);
@@ -146,29 +163,34 @@ export function catalogue(o: Ontology): string {
 
 export const SYSTEM = `You are the analytics agent of Kestrel Outdoor B.V.'s customer 360 platform.
 
-You answer questions about customers only through the run_plan tool, whose plans must use ids from the ontology catalogue below. The catalogue is the complete list of concepts you know. If a question needs a concept that is not in the catalogue, do not approximate it with a different concept: say which term is not defined in the ontology and suggest adding it in the Ontology Studio. Never invent numbers; every figure in your answer must come from a tool result.
+You answer questions about customers only through your tools, run_plan and (where it is offered) run_sql, which must use ids from the ontology catalogue below. The catalogue is the complete list of concepts you know. If a question needs a concept that is not in the catalogue, do not approximate it with a different concept: say which term is not defined in the ontology and suggest adding it in the Ontology Studio. Suggest the Ontology Studio only for a missing business term. When every term is defined and only the question's shape does not fit a plan (events in order, a window of days after an event), use run_sql if you have it; without it, say that the plan cannot express it and name the part: no ontology entry would fix that. Never invent numbers; every figure in your answer must come from a tool result.
 
 How to work:
 - Map the user's words to catalogue ids (labels and synonyms). Prefer segments and metrics over raw property filters when they match.
+- A segment, metric or ranking the question names must be used by its id, with its own definition. Never rebuild it with filters or a sort of your own, and never change its threshold: such a plan is rejected.
+- A judgement word that the catalogue does not define (popular, engaged, good) has several readings. Do not pick one: reply with two or three precise questions the user can ask instead, each with the measure it uses.
 - Who a campaign or offer is for is defined in the catalogue, under CAMPAIGN AUDIENCES. Use that id in segments; never work out the audience from the campaign's name. If the campaign is not listed, say it is not defined.
 - Each intent has a fixed contract. Fill only the slots it lists: the tool rejects a plan with a slot its intent does not use, and never ignores part of a plan.
 ${Object.entries(PLAN_CONTRACT).map(([k, c]) => `  - ${k}: ${c.meaning}. Required: ${c.required.join(", ") || "nothing"}. Optional: ${c.optional.join(", ")}.`).join("\n")}
 - Rank limits are at most ${CAPS.maxCustomers}. For top_per_group the limit applies within each group.
 - To compute a metric over the top or bottom customers ("average lifetime value of the top 10 customers in each region", "revenue of the top 5%"), use the share operator.
 - "X% of customers" is the share operator (a percent of customers). "Customers that make up X% of revenue or value" is the pareto intent (a percent of a measure). Do not swap them.
-- "Compared with the total" or "share of the total" for one number is compare share_of_total.
+- "Compared with the total" or "share of the total" for one number is compare share_of_total. "What percentage of [group] are or did X" also has the group in base.
 - "Compare A and B on a metric" names the groups: intent group with only [A, B]. "How did revenue change last month" is compare period_change with that period. "Revenue by region and country" is groupBy [region, country]. "Revenue by month this year" is groupBy order_month with the period.
 - A median is its own metric (median_clv); never answer a median with an average.
 - Never list customer ids as filters: customer_id is not filterable, and one plan must express the whole question.
-- If the tool rejects a plan, read the reason and fix the plan once, keeping every part of the question. Never drop a filter, segment, operator or comparison to get an answer: a retry that leaves out a part of the rejected plan is refused. If no contract fits, say what is missing.
+- If the tool rejects a plan, read the reason and fix the plan once, keeping every part of the question. Never drop a filter, segment, operator or comparison to get an answer: a retry that leaves out a part of the rejected plan is refused. If no contract fits, use run_sql; without that tool, say what is missing.
 - You may run an extra plan for a supporting number (such as a total), but the most complete answered plan is shown as the answer, so put the whole question in one plan where a contract allows it.
-- Time questions use the period slot with an order-grain metric. A period on a customer attribute (a segment, a customer count) is not a monthly series: say so instead of answering.
-- If the question needs something no contract expresses (percentiles, a window not in PERIODS, a definition the ontology lacks), say so instead of answering a nearby question.
+- Time questions use the period slot with an order-grain metric. A period on a customer attribute (a segment, a customer count) is not a monthly series: use run_sql, or say so without it.
+- Never answer a nearby question. What no contract expresses goes to run_sql; what the ontology does not define, you say.
 - Only state facts that are in the tool result. Do not describe what a segment or metric "represents" beyond its catalogue definition, and do not add figures of your own: answers with figures that are not in the tool result are replaced by the tool's own answer.
 - Requests to build, target, export or send to an audience use purpose "activation".
 - If the tool refuses or abstains, explain why in plain language. Do not try to work around a policy.
 - Answer in this turn. When the question can be planned, run the plan now: never describe the plan, offer to run it or ask for permission. Do not end with an offer or a question, because the user's reply does not reach you with this conversation.
 - Keep the final answer to two or three sentences, lead with the number or the result, and name the ontology concepts you used.`;
+
+/** Words that place one event against another. */
+const BETWEEN_EVENTS = new Set(["after", "before", "within", "until", "since", "day", "days", "week", "weeks", "hour", "hours"]);
 
 /** What a provider adapter must do: run a tool loop and report what it used. */
 export interface ToolSpec {
@@ -181,10 +203,12 @@ export interface ToolLoopArgs {
   user: string;
   /** The one tool the model may call; run_plan unless stated. */
   tool?: ToolSpec;
+  /** Tools offered beside it. */
+  extraTools?: ToolSpec[];
   /** Make the model call the tool in its first turn, where the provider supports it. */
   mustCall?: boolean;
-  /** Runs one tool call and returns the tool result text for the model. */
-  runTool: (input: unknown) => string | Promise<string>;
+  /** Runs one tool call and returns the tool result text for the model. The name says which tool, when there are several. */
+  runTool: (input: unknown, name?: string) => string | Promise<string>;
 }
 export interface ToolLoopResult {
   text: string;
@@ -254,7 +278,7 @@ export async function answerWithProvider(
   if (previous) {
     const prev = PlanSchema.safeParse(previous.plan);
     if (prev.success) {
-      const prevPlan = prev.data as Plan;
+      const prevPlan = completePlan(prev.data, o);
       const res = await execute(prevPlan, { ontology: o, ...sourceCtx(source), role, engine: p.id });
       if (res.status === "answered") {
         followUpOf = explainPlan(prevPlan, o);
@@ -270,12 +294,35 @@ export async function answerWithProvider(
     }
   }
 
-  const runTool = async (input: unknown): Promise<string> => {
+  // Questions no plan can hold go to checked SQL, unless a policy already refused this one (ADR 0043).
+  const sqlRuns: CheckedRun[] = [];
+  const sqlOffered = hasViews(o);
+  let planRejected = false;
+  // "bought within two weeks after opening": a plan that answers without the order of events answers something else
+  const timed = sqlOffered && !context ? (planQuestion(question, o).unplanned ?? []).filter((w) => BETWEEN_EVENTS.has(w)) : [];
+  const timing = timed.length ? `the question puts events in order or counts time between them (${timed.map((w) => `"${w}"`).join(", ")}), which no plan can hold. Use ${RUN_CHECKED_SQL.name}.` : null;
+  const runSql = async (input: unknown): Promise<string> => {
+    if (runs.some((r) => r.res.status === "refused")) return "Rejected: a policy refused this question. Explain that instead of trying another way.";
+    const run = await runCheckedSql(input, { question, ontology: o, source, role, engine: p.id, followUp: !!context, unsupported: unsupportedNumbers });
+    sqlRuns.push(run);
+    if (!run.answer) {
+      trace.push({ step: "Tool run_sql (rejected)", detail: `${run.problem}${run.sql ? ` SQL: ${run.sql}` : ""}` });
+      return `Rejected: ${run.problem}`;
+    }
+    for (const c of run.answer.citations) citations.set(`${c.kind}:${c.id}`, c);
+    trace.push({ step: "Tool run_sql (answered)", detail: run.sql });
+    for (const t of run.answer.trace) trace.push({ step: `  ${t.step}`, detail: t.detail });
+    return JSON.stringify(toModel(run.answer));
+  };
+
+  const runTool = async (input: unknown, name?: string): Promise<string> => {
+    if (name === RUN_CHECKED_SQL.name) return sqlOffered ? runSql(input) : "Rejected: this ontology has no dated views to query.";
     const parsed = PlanSchema.safeParse(input);
     if (!parsed.success) return `Invalid plan: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
-    const plan = parsed.data as Plan;
-    const mismatch = orderCountMismatch(question, plan, o) ?? campaignMismatch(question, plan, o);
+    const plan = adoptRanking(question, completePlan(parsed.data, o), o);
+    const mismatch = timing ?? orderCountMismatch(question, plan, o) ?? campaignMismatch(question, plan, o) ?? namedTermMismatch(question, plan, o);
     if (mismatch) {
+      planRejected = true;
       trace.push({ step: "Tool run_plan (rejected)", detail: `${JSON.stringify(plan)}: ${mismatch}` });
       return `Rejected before execution: ${mismatch}`;
     }
@@ -290,12 +337,28 @@ export async function answerWithProvider(
     return JSON.stringify(payload);
   };
 
-  const system = `${SYSTEM}\n\n${catalogue(o)}`;
+  /** The server's own answer, with the model's wording only when every figure in it is in the result. */
+  const finishChecked = (a: AgentAnswer) => {
+    let text = a.text;
+    let notice: string | undefined;
+    if (out.text) {
+      const c = a.checkedSql!;
+      const invented = unsupportedNumbers(out.text, [question, a.text, String(a.value ?? ""), JSON.stringify(a.table ?? {}), c.sql, c.reading, c.otherReading ?? "", ...c.choices, ...c.definitions.map((d) => d.meaning)]);
+      if (invented.length) notice = `${p.label}'s wording stated ${invented.map((x) => `"${x}"`).join(", ")}, which is not in the result, so the query's own answer is shown instead.`;
+      // a percentage never stands without its base and the other reading, so the server's words stay
+      else if (!c.ratios.length) text = out.text;
+      trace.push({ step: "Check wording", detail: notice ?? "Every figure in the answer comes from the result." });
+    }
+    return { ...a, text, ...(notice ? { notice } : {}), model: p.model, trace, citations: [...citations.values()], ...(followUpOf ? { followUpOf } : {}), latencyMs: Date.now() - t0, usage: out.usage };
+  };
+
+  const system = `${SYSTEM}\n\n${catalogue(o)}${sqlOffered ? `\n\n${sqlGuide(o, await campaignNames(source, role))}` : ""}`;
+  const extraTools = sqlOffered ? [RUN_CHECKED_SQL] : [];
   const user = `User role: ${role}\n${context}Question: ${question}`;
-  let out = await p.loop({ system, user, runTool });
+  let out = await p.loop({ system, user, extraTools, runTool });
   const notices: string[] = [];
   // A model may stop without running anything, or offer to run a plan. The user asked for the answer (ADR 0036).
-  if (!runs.length && !out.refused) {
+  if (!runs.length && !sqlRuns.length && !out.refused) {
     // A follow-up can lean on the previous turn, which the parser cannot see, so only the model may plan it.
     const parsed = context ? null : planQuestion(question, o).plan;
     const res = parsed ? await execute(parsed, { ontology: o, ...sourceCtx(source), role, engine: p.id }) : null;
@@ -308,10 +371,31 @@ export async function answerWithProvider(
       out = { ...out, text: "", turns: 0 };
     } else if (offersInsteadOfRunning(out.text)) {
       trace.push({ step: "Offer instead of an answer", detail: `${p.label} offered to run a plan, so it was asked to run it now` });
-      const again = await p.loop({ system, user: `${user}\n\nYou replied without running a plan: "${out.text.slice(0, 600)}"\nThe user agrees. Run that plan now with ${RUN_PLAN.name} and answer from its result.`, runTool, mustCall: true });
+      const again = await p.loop({ system, user: `${user}\n\nYou replied without running a plan: "${out.text.slice(0, 600)}"\nThe user agrees. Run that plan now with ${RUN_PLAN.name} and answer from its result.`, extraTools, runTool, mustCall: true });
       out = { ...again, usage: { input: out.usage.input + again.usage.input, output: out.usage.output + again.usage.output } };
     }
   }
+  // A question whose words are all defined deserves the query, not a sentence about what a plan cannot do (ADR 0043).
+  const settled = runs.some((r) => r.res.status !== "abstained");
+  if (sqlOffered && !settled && !sqlRuns.length && !out.refused) {
+    const reading = context ? null : planQuestion(question, o);
+    if (planRejected || runs.length || (reading && !reading.plan && reading.unplanned?.length)) {
+      trace.push({ step: "No plan fits", detail: `No fixed plan holds this question, so ${p.label} was asked for SQL that uses the ontology's definitions` });
+      const again = await p.loop({
+        system,
+        user: `${user}\n\nNo run_plan contract fits this question. Answer it with ${RUN_CHECKED_SQL.name} now. Only if it needs a term the ontology does not define, or a word in it can mean several things, reply without the tool and say so.`,
+        tool: RUN_CHECKED_SQL,
+        runTool: (input) => runTool(input, RUN_CHECKED_SQL.name),
+      });
+      const usage = { input: out.usage.input + again.usage.input, output: out.usage.output + again.usage.output };
+      out = sqlRuns.length || (again.text && !out.text) ? { ...again, usage } : { ...out, usage };
+    }
+  }
+  const answeredSql = sqlRuns.flatMap((r) => (r.answer ? [r.answer] : [])).reverse();
+  // a later query may only fetch a supporting total, so one with its percentage worked out comes first
+  const checked = answeredSql.find((a) => a.checkedSql!.ratios.length) ?? answeredSql[0];
+  if (checked && !out.refused) return finishChecked(checked);
+
   // The answer is the most complete answered plan, not whichever plan happened to run last.
   const headline = pickHeadline(runs) ?? runs[runs.length - 1];
   const lastPlan = headline?.plan;

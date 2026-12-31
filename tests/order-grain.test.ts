@@ -44,7 +44,7 @@ describe("planner: order grain (R-GRAIN-3, R-GRAIN-4, R-TIME-2)", () => {
     const r = planQuestion("How many lapsed customers last month?", V3);
     expect(r.plan).toBeNull();
     expect(r.reason).toMatch(/current attribute/);
-    expect(r.unknown).toContain("last month");
+    expect(r.unplanned).toContain("last month");
   });
   it("abstains on windows nobody agreed on", () => {
     expect(planQuestion("What was revenue in the last 45 days?", V3).unknown).toEqual(["last 45 days"]);

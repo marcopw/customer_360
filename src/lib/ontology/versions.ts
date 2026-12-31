@@ -8,6 +8,7 @@
 import { CATEGORIES, CITIES, COUNTRY_NAMES, PLACE_SYNONYMS, STORES } from "../data/reference";
 import { NBA_RULES } from "../profile/nba-rules";
 import { ONLINE } from "../profile/order-facts";
+import { VIEWS } from "./views";
 import type { OntClass, OntMetric, OntPolicy, OntProperty, OntRanking, OntRelation, OntSegment, Ontology } from "./types";
 
 const REGIONS = [...new Set(CITIES.map((c) => c.region))];
@@ -135,12 +136,13 @@ const metrics: OntMetric[] = [
   { id: "total_revenue", label: "Total revenue", synonyms: ["revenue", "total revenue", "sales", "total sales", "turnover"], description: "Sum of fulfilled order value net of discounts.", calc: { kind: "sum", property: "customer_revenue" }, unit: "eur", orderGrain: { metric: "order_revenue" } },
   { id: "average_order_value", label: "Average order value", synonyms: ["average order value", "aov", "average basket", "basket size"], description: "Net revenue divided by fulfilled orders.", calc: { kind: "ratio", numerator: "customer_revenue", denominator: "fulfilled_order_count" }, unit: "eur", orderGrain: { metric: "order_average_value" } },
   { id: "orders_placed", label: "Orders placed", synonyms: ["orders", "orders placed", "number of orders", "purchases", "order volume"], description: "Total orders across customers, excluding cancelled orders (returned orders count). Same population as each profile's order count.", calc: { kind: "sum", property: "order_count" }, unit: "count", orderGrain: { metric: "orders" } },
+  { id: "average_orders", label: "Average orders per customer", synonyms: ["average orders per customer", "average number of orders per customer", "average number of orders", "orders per customer", "mean orders per customer"], description: "Orders placed divided by customers. Every customer counts, also those who never ordered; cancelled orders do not.", calc: { kind: "avg", property: "order_count" }, unit: "number" },
   { id: "fulfilled_orders", label: "Fulfilled orders", synonyms: ["fulfilled orders", "delivered orders"], description: "Total orders with status fulfilled: delivered and not returned.", calc: { kind: "sum", property: "fulfilled_order_count" }, unit: "count", orderGrain: { metric: "orders", status: "fulfilled" } },
   { id: "returned_orders", label: "Returned orders", synonyms: ["returned orders", "returns", "orders returned", "orders were returned", "orders have been returned"], description: "Total orders with status returned.", calc: { kind: "sum", property: "returned_order_count" }, unit: "count", orderGrain: { metric: "orders", status: "returned" } },
   {
     id: "return_rate",
     label: "Return rate",
-    synonyms: ["return rate", "returns rate", "rate of returns", "share of orders returned"],
+    synonyms: ["return rate", "returns rate", "rate of returns", "share of orders returned", "percentage of orders returned", "percentage of orders were returned", "percentage of orders that were returned"],
     description: "Returned orders divided by orders placed. Cancelled orders are excluded from both sides; a return is an order with status returned. No answer when there are no orders.",
     calc: { kind: "ratio", numerator: "returned_order_count", denominator: "order_count" },
     unit: "pct",
@@ -154,9 +156,9 @@ const metrics: OntMetric[] = [
   { id: "average_clv", label: "Average lifetime value", synonyms: ["average lifetime value", "average customer lifetime value", "average clv", "avg clv"], description: "Mean customer lifetime value.", calc: { kind: "avg", property: "lifetime_value" }, unit: "eur" },
   { id: "median_clv", label: "Median lifetime value", synonyms: ["median lifetime value", "median customer lifetime value", "median clv", "median ltv"], description: "Middle customer lifetime value after sorting ascending; for an even count, the mean of the two middle values. Not additive: it has no share of a total.", calc: { kind: "median", property: "lifetime_value" }, unit: "eur" },
   { id: "average_churn_risk", label: "Average churn risk", synonyms: ["average churn risk"], description: "Mean churn probability.", calc: { kind: "avg", property: "churn_risk" }, unit: "pct" },
-  { id: "tickets_raised", label: "Support tickets raised", synonyms: ["support tickets", "tickets raised", "ticket volume"], description: "Total tickets across customers.", calc: { kind: "sum", property: "ticket_count" }, unit: "count" },
+  { id: "tickets_raised", label: "Support tickets raised", synonyms: ["support tickets", "tickets raised", "ticket volume"], description: "Total tickets across customers.", calc: { kind: "sum", property: "ticket_count" }, unit: "count", viewGrain: { view: "support_tickets" } },
   { id: "average_csat", label: "Average CSAT", synonyms: ["average csat", "average csat score", "csat score", "customer satisfaction", "satisfaction score"], description: "Mean of customer-level CSAT for customers with rated tickets.", calc: { kind: "avg", property: "avg_csat" }, unit: "score" },
-  { id: "email_open_rate", label: "Email open rate", synonyms: ["email open rate", "open rate"], description: "Opens divided by sends.", calc: { kind: "ratio", numerator: "emails_opened", denominator: "emails_sent" }, unit: "pct" },
+  { id: "email_open_rate", label: "Email open rate", synonyms: ["email open rate", "open rate"], description: "Opens divided by sends.", calc: { kind: "ratio", numerator: "emails_opened", denominator: "emails_sent" }, unit: "pct", viewGrain: { view: "email_events", count: { column: "event_type", value: "open" }, per: { column: "event_type", value: "sent" } } },
   { id: "records_per_customer", label: "Source records per customer", synonyms: ["source records per customer", "records per customer", "duplication rate", "average number of source records per customer", "average number of source records"], description: "Average operational records merged into each golden profile.", calc: { kind: "avg", property: "source_record_count" }, unit: "number" },
 ];
 
@@ -176,6 +178,7 @@ const segments: OntSegment[] = [
   ]),
   segment("emailable", "Emailable", ["can we email", "we can email", "email audience", "email list", "contactable by email"], "Provable email consent.", [{ property: "email_consent", op: "=", value: true }]),
   segment("high_value", "High value", ["high-value", "big spenders"], "Lifetime value of € 1.500 or more.", [{ property: "lifetime_value", op: ">=", value: 1500 }]),
+  segment("opened_email", "Opened an email", ["opened an email", "have opened an email", "ever opened an email", "opened one of our emails", "opened any email", "email openers"], "Opened one or more marketing emails, at any time.", [{ property: "emails_opened", op: ">=", value: 1 }]),
   segment("contacted_support", "Contacted support", ["raised a support ticket", "contacted support", "have contacted support"], "One or more support tickets.", [{ property: "ticket_count", op: ">=", value: 1 }]),
 ];
 
@@ -211,6 +214,8 @@ const campaignAudiences: OntSegment[] = NBA_RULES.map((r) => {
 
 const rankings: OntRanking[] = [
   { id: "most_valuable", label: "Most valuable customers", synonyms: ["best customers", "most valuable customers"], description: "Ranked by lifetime value.", property: "lifetime_value", order: "desc", defaultLimit: 10 },
+  // a customer who never ordered is a prospect, not a customer of little value (ADR 0041)
+  { id: "least_valuable", label: "Least valuable customers", synonyms: ["lowest value customers", "worst customers"], description: "Ranked by lifetime value, lowest first, among customers who have ordered.", property: "lifetime_value", order: "asc", defaultLimit: 10, conditions: [{ property: "order_count", op: ">=", value: 1 }] },
   { id: "most_at_risk", label: "Highest churn risk", synonyms: ["highest churn risk", "most likely to churn"], description: "Ranked by churn probability.", property: "churn_risk", order: "desc", defaultLimit: 10 },
 ];
 
@@ -237,6 +242,7 @@ export const V3: Ontology = {
   segments: [...segments, ...campaignAudiences],
   rankings,
   policies,
+  views: VIEWS,
 };
 
 function deriveV2(): Ontology {
@@ -248,9 +254,9 @@ function deriveV2(): Ontology {
   o.createdAt = "2026-10-14";
   o.parent = "v1-schema";
   o.policies = [];
-  o.rankings = o.rankings.filter((r) => r.id !== "most_valuable");
+  o.rankings = o.rankings.filter((r) => r.id === "most_at_risk");
   o.relations = o.relations.filter((r) => r.id !== "order_contains_category");
-  o.segments = o.segments.filter((s) => s.id !== "emailable" && !s.campaign);
+  o.segments = o.segments.filter((s) => s.id !== "emailable" && s.id !== "opened_email" && !s.campaign);
   o.properties = o.properties.filter((x) => x.id !== "next_best_action");
   const drop = new Set(["vip", "vips", "vip customers", "dormant", "lost customers", "big spenders"]);
   for (const s of o.segments) s.synonyms = s.synonyms.filter((x) => !drop.has(x));

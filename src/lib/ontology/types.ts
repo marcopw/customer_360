@@ -85,6 +85,8 @@ export interface OntMetric {
    * order category or order status ("revenue last month" is order revenue in that window).
    */
   orderGrain?: { metric: string; status?: "fulfilled" | "returned" };
+  /** The same measure over a dated view: rows that match `count`, divided by rows that match `per` when given ("opens divided by sends"). */
+  viewGrain?: { view: string; count?: { column: string; value: string }; per?: { column: string; value: string } };
 }
 
 export interface Condition {
@@ -111,6 +113,33 @@ export interface OntRanking {
   property: string;
   order: "desc" | "asc";
   defaultLimit: number;
+  /** Who may be ranked, all must hold ("only customers who have ordered"). Absent: every customer. */
+  conditions?: Condition[];
+}
+
+/** A column of a dated view, described for people and for the model that writes checked SQL. */
+export interface OntViewColumn {
+  id: string;
+  description: string;
+  values?: string[];
+}
+
+/**
+ * A view of dated rows (one per order, email event, ticket or web event) and how it connects to the
+ * customer: through a relation of the ontology, on one key (ADR 0042). Joins may only follow these.
+ */
+export interface OntView {
+  id: string;
+  classId: string;
+  label: string;
+  description: string;
+  /** The relation that links it to Customer. Absent on the customer view itself. */
+  relation?: string;
+  /** The column that holds the golden profile id. */
+  key: string;
+  /** Column with the date of the row. */
+  date?: string;
+  columns: OntViewColumn[];
 }
 
 export type Role = "analyst" | "marketer" | "steward";
@@ -139,6 +168,8 @@ export interface Ontology {
   segments: OntSegment[];
   rankings: OntRanking[];
   policies: OntPolicy[];
+  /** Dated views for checked SQL. Ontologies saved before ADR 0042 have none and use the shipped ones (see viewsOf). */
+  views?: OntView[];
 }
 
 export type ElementKind = "class" | "property" | "relation" | "metric" | "segment" | "ranking" | "policy";

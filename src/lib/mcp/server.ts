@@ -15,6 +15,7 @@ import { execute } from "../agent/executor";
 import { listCampaigns } from "../agent/measure";
 import { benchmarkFile } from "../agent/headroom";
 import { Redactor } from "../agent/llm/redact";
+import { completePlan } from "../agent/llm/named-terms";
 import { catalogue, PlanSchema, resultForModel, RUN_PLAN } from "../agent/llm/shared";
 import { type AgentSource, type Plan, sourceCtx } from "../agent/types";
 import { type Intent, PLAN_CONTRACT } from "../agent/validate";
@@ -54,7 +55,7 @@ const planInput: StandardSchemaWithJSON<unknown, Plan> = {
       if (!r.success) return { issues: r.error.issues.map((i) => ({ message: i.message, path: i.path })) };
       const extra = unknownKeys(value, r.data);
       if (extra.length) return { issues: extra.slice(0, 5).map((k) => ({ message: `Unknown plan field "${k.slice(0, 80)}". Nothing in a plan is ignored, so remove it.` })) };
-      return { value: r.data as Plan };
+      return { value: completePlan(r.data, DEFAULT_ONTOLOGY) };
     },
     jsonSchema: { input: () => ({ ...RUN_PLAN.parameters }), output: () => ({ ...RUN_PLAN.parameters }) },
   },

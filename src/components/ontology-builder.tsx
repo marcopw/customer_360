@@ -49,12 +49,12 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 }
 
 /** Builds an executable segment definition from rows, instead of hand-written JSON. */
-export function ConditionBuilder({ ont, value, onChange }: { ont: Ontology; value: Condition[]; onChange: (c: Condition[]) => void }) {
+export function ConditionBuilder({ ont, value, onChange, empty = "No conditions yet. A segment needs at least one." }: { ont: Ontology; value: Condition[]; onChange: (c: Condition[]) => void; empty?: string }) {
   const props = ont.properties.filter((p) => p.filterable);
   const set = (i: number, patch: Partial<Condition>) => onChange(value.map((c, k) => (k === i ? { ...c, ...patch } : c)));
   return (
     <div className="flex flex-col gap-1.5">
-      {value.length === 0 && <p className="text-[12.5px] text-muted">No conditions yet. A segment needs at least one.</p>}
+      {value.length === 0 && <p className="text-[12.5px] text-muted">{empty}</p>}
       {value.map((c, i) => {
         const p = ont.properties.find((x) => x.id === c.property);
         return (
@@ -196,7 +196,7 @@ export function Creator({
       return onCreate([{ key: "segments", el: { id, label: label.trim(), synonyms, definition: desc, conditions: conds } }]);
     }
     if (!mProp) return setErr("Pick a numeric property to rank by.");
-    onCreate([{ key: "rankings", el: { id, label: label.trim(), synonyms, description: desc, property: mProp, order, defaultLimit: limit } }]);
+    onCreate([{ key: "rankings", el: { id, label: label.trim(), synonyms, description: desc, property: mProp, order, defaultLimit: limit, ...(conds.length ? { conditions: conds } : {}) } }]);
   };
 
   const classSelect = (v: string, set: (s: string) => void, aria: string) => (
@@ -382,6 +382,10 @@ export function Creator({
           <Field label="Default top">
             <input type="number" min={1} max={50} value={limit} onChange={(e) => setLimit(Number(e.target.value))} className={`${input} w-20`} />
           </Field>
+          <div className="flex w-full flex-col gap-1">
+            <span className="text-[11.5px] font-bold uppercase tracking-wider text-faint">Who is ranked (optional, all must hold)</span>
+            <ConditionBuilder ont={ont} value={conds} onChange={setConds} empty="Every customer is ranked. Add a condition to leave some out, such as customers who never ordered." />
+          </div>
         </div>
       )}
 

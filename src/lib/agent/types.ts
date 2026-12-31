@@ -9,13 +9,16 @@ export interface Plan {
   groupBy?: string | string[];
   /** Named comparison: keep only these values of the (single) grouping, in this order ("compare champions and lapsed"). */
   only?: string[];
+  /** `ranking` names an ontology ranking: its property, order and conditions then come from the ontology (ADR 0041). */
   rank?: { property: string; order: "asc" | "desc"; limit: number; ranking?: string };
   entity?: string;
   fields: string[];
   /** Operator: keep only the top (or bottom) percent of customers by a numeric property, overall or within each group. */
-  share?: { property: string; order: "asc" | "desc"; percent?: number; count?: number; perGroup: boolean };
+  share?: { property: string; order: "asc" | "desc"; percent?: number; count?: number; perGroup: boolean; ranking?: string };
   /** Operator: compare groups with each other and the overall value (spread), or a filtered value with the value for all customers (share_of_total). */
   compare?: "spread" | "share_of_total" | "period_change";
+  /** share_of_total only: the group the percentage is of ("percentage of champions ..."). Absent: all customers. */
+  base?: { segments: string[]; filters: Condition[] };
   /** Operator: the fewest customers whose combined measure reaches a percent of the total (a Pareto question). */
   pareto?: { property: string; percent: number };
   /** Order date window (inclusive, YYYY-MM-DD) from the calendar module, for order-grain metrics only. */
@@ -65,8 +68,8 @@ export interface AgentAnswer {
   pair?: { first: string; second: string; firstValue: number; secondValue: number; difference: number };
   /** The metric in the plan's period and in the period before it (period_change). Percent is null when the baseline is 0. */
   periodChange?: { current: number; previous: number; change: number; percent: number | null; window: { from: string; to: string; label: string }; previousWindow: { from: string; to: string; label: string } };
-  /** Value of the selection against the value for all customers (share_of_total). */
-  shareOfTotal?: { value: number; total: number; share: number };
+  /** Value of the selection against the value for its base group (share_of_total): `of` names the group, absent for all customers. */
+  shareOfTotal?: { value: number; total: number; share: number; of?: string };
   /** Result of a Pareto question. */
   pareto?: {
     customers: number;
@@ -94,6 +97,8 @@ export interface AgentAnswer {
   executed?: string;
   trace: TraceStep[];
   unknownTerms?: string[];
+  /** Words the ontology does know, but the fixed plan had no place for: a limit of the plan, not of the ontology. */
+  unplannedTerms?: string[];
   confidence: number;
   engine: EngineId;
   /** Model that wrote the answer, for language-model engines. */
@@ -118,8 +123,30 @@ export interface AgentAnswer {
   latencyMs?: number;
   /** The chart chosen from the executed plan (see chart-spec.ts). Absent means no chart; the trace says why. */
   chart?: ChartSpec;
+  /** The answer came from checked SQL, not from a fixed plan (ADR 0043): the query and everything it rests on. */
+  checkedSql?: CheckedSql;
   /** Evidence grade on a why or refute answer. Absent on descriptive answers. */
   evidence?: { grade: "Observed" | "Associated" | "Supported" | "Tested"; cause: string | null; checks: { dataQuality: boolean; placebo: boolean; comparison: boolean } };
+}
+
+/** What a checked SQL answer rests on, shown with it (ADR 0043). */
+export interface CheckedSql {
+  /** The SQL as the model wrote it, with placeholders for defined terms. */
+  sql: string;
+  /** How the model read the question, in its words. */
+  reading: string;
+  /** Each placeholder and what the ontology says it means. */
+  definitions: { term: string; label: string; meaning: string }[];
+  /** Choices the model made that the question and the ontology leave open. */
+  choices: string[];
+  /** Percentages and averages the server computed from two counts or sums, with the group they are of. Totals only. */
+  ratios: { label: string; numerator: number; base: number; baseLabel: string; value: number; as: "percent" | "per_one"; reading: "main" | "other" }[];
+  /** Dates written in the SQL. */
+  dates: string[];
+  /** The other way to read the question, when there is one. */
+  otherReading?: string;
+  /** Groups hidden by the minimum group size policy. */
+  hiddenRows: number;
 }
 
 /** Chart kinds the Ask page can draw. Each serves one kind of analysis; see docs/adr/0011. */

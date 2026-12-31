@@ -25,7 +25,7 @@ describe("planner: comparisons and statistics (Phase D)", () => {
   it("a winner over pairs abstains and names the second grouping", () => {
     const r = planQuestion("Which region and country has the most revenue?", V3);
     expect(r.plan).toBeNull();
-    expect(r.unknown).toEqual(["country"]);
+    expect(r.unplanned).toEqual(["country"]);
   });
   it("named groups become a group plan with only those values (R-CMP-1, D1)", () => {
     expect(planQuestion("Compare champions and lapsed customers on average lifetime value", V3).plan).toMatchObject({ intent: "group", metric: "average_clv", groupBy: "lifecycle_segment", only: ["Champion", "Lapsed"], segments: [] });
@@ -40,7 +40,7 @@ describe("planner: comparisons and statistics (Phase D)", () => {
     expect(planQuestion("How did revenue change last month?", V3).plan).toMatchObject({ metric: "order_revenue", period: LAST_MONTH, compare: "period_change" });
     const noPeriod = planQuestion("How did revenue change?", V3);
     expect(noPeriod.plan).toBeNull();
-    expect(noPeriod.unknown).toEqual(["change"]);
+    expect(noPeriod.unplanned).toEqual(["change"]);
   });
   it("revenue by month is a monthly series of order revenue (R-STAT-3, C7)", () => {
     expect(planQuestion("Show revenue by month this year", V3).plan).toMatchObject({ intent: "group", metric: "order_revenue", groupBy: "order_month", period: THIS_YEAR });

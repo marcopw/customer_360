@@ -10,13 +10,15 @@ import { DuckDBInstance, type DuckDBConnection } from "@duckdb/node-api";
 import type { Role } from "../ontology/types";
 import type { OrderFact } from "../profile/order-facts";
 import { toSnake } from "./layers";
-import { CAMPAIGN_EXPOSURE_COLUMNS, EVENT_CALENDAR_COLUMNS, ORDER_FACT_COLUMNS, PROFILE_COLUMNS, SOURCE_DAILY_VOLUME_COLUMNS, WEEKLY_FACT_COLUMNS } from "./agent-columns";
+import type { EventFacts } from "../profile/event-facts";
+import { CAMPAIGN_EXPOSURE_COLUMNS, EMAIL_EVENT_COLUMNS, EVENT_CALENDAR_COLUMNS, ORDER_FACT_COLUMNS, PROFILE_COLUMNS, SOURCE_DAILY_VOLUME_COLUMNS, TICKET_COLUMNS, WEB_EVENT_COLUMNS, WEEKLY_FACT_COLUMNS } from "./agent-columns";
 
-/** Marts refute reads, besides weekly facts and order facts. */
+/** Marts besides profiles, orders and weekly facts: what refute reads, and the dated events checked SQL reads. */
 export interface AgentMarts {
   calendar?: object[];
   volume?: object[];
   exposures?: object[];
+  events?: EventFacts;
 }
 
 export { ORDER_FACT_COLUMNS, PROFILE_COLUMNS };
@@ -63,11 +65,21 @@ export async function createAgentLayer(con: DuckDBConnection, lite: object[], or
     for (const role of AGENT_ROLES) {
       await con.run(`CREATE VIEW ${role}.customers AS SELECT ${role === "steward" ? "*" : MASKED_PROFILE_COLUMNS} FROM marts.profile_summary`);
       // order facts carry no personal data, so every role sees the same columns
-      await con.run(`CREATE VIEW ${role}.order_facts AS SELECT * FROM marts.order_facts`);
+      await con.run(`CREATE VIEW ${role}.order_facts AS SELECT * REPLACE (coalesce(ordered_at, CAST(order_date AS TIMESTAMP)) AS ordered_at) FROM marts.order_facts`);
     }
     await load(con, dir, "marts.weekly_facts", WEEKLY_FACT_COLUMNS, weeklyFacts);
     await con.run(`COMMENT ON TABLE marts.weekly_facts IS 'One row per Monday-start week, country and segment. Detect and decompose read this table.'`);
     for (const role of AGENT_ROLES) await con.run(`CREATE VIEW ${role}.weekly_facts AS SELECT * FROM marts.weekly_facts`);
+    // dated events: always there, empty when a caller has none, so every agent database has the same views
+    for (const [name, columns, rows, comment] of [
+      ["email_events", EMAIL_EVENT_COLUMNS, marts.events?.email, "One row per marketing email event (sent, open, click, bounce, unsubscribe) with its campaign and date, linked to the golden profile."],
+      ["support_tickets", TICKET_COLUMNS, marts.events?.tickets, "One row per support ticket with the date it was opened, linked to the golden profile. Contact details stay in staging."],
+      ["web_events", WEB_EVENT_COLUMNS, marts.events?.web, "One row per website or app event. Visitors who were not logged in have no profile_id."],
+    ] as const) {
+      await load(con, dir, `marts.${name}`, columns, [...(rows ?? [])]);
+      await con.run(`COMMENT ON TABLE marts.${name} IS ${q(comment)}`);
+      for (const role of AGENT_ROLES) await con.run(`CREATE VIEW ${role}.${name} AS SELECT * FROM marts.${name}`);
+    }
     if (marts.calendar) {
       await load(con, dir, "marts.event_calendar", EVENT_CALENDAR_COLUMNS, marts.calendar);
       await load(con, dir, "marts.source_daily_volume", SOURCE_DAILY_VOLUME_COLUMNS, marts.volume ?? []);

@@ -85,7 +85,7 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
 
     // marts
     // the agent layer: profile summary, order facts and the role views over them
-    await createAgentLayer(con, r.lite, r.orderFacts, r.weeklyFacts);
+    await createAgentLayer(con, r.lite, r.orderFacts, r.weeklyFacts, { events: r.eventFacts });
     await con.run(`
       CREATE VIEW marts.segment_summary AS
       SELECT segment, count(*) AS customers, round(sum(revenue)) AS revenue_eur, round(avg(clv)) AS avg_clv_eur, round(avg(churn_risk), 3) AS avg_churn_risk

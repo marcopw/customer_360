@@ -25,7 +25,7 @@ export const previousPeriodLabel = (p: { from: string; to: string; label: string
 };
 import { groupKeys, type Plan } from "./types";
 
-export type Slot = "metric" | "segments" | "filters" | "share" | "groupBy" | "only" | "rank" | "compare" | "pareto" | "period" | "entity" | "fields" | "node" | "country" | "decomposeBy" | "cause" | "benchmarkCountry" | "lever" | "size";
+export type Slot = "metric" | "segments" | "filters" | "share" | "groupBy" | "only" | "rank" | "compare" | "pareto" | "period" | "entity" | "fields" | "base" | "node" | "country" | "decomposeBy" | "cause" | "benchmarkCountry" | "lever" | "size";
 
 /** The grain a property is read on: one row per customer, or one row per order. */
 export const propertyGrain = (p: OntProperty): "customer" | "order" => (p.binding === PLANNED ? "customer" : bindingGrain(p.binding));
@@ -44,7 +44,7 @@ export type Intent = Plan["intent"];
 
 /** Which slots each intent needs and which it may use. Anything else must be empty. */
 export const PLAN_CONTRACT: Record<Intent, { required: Slot[]; optional: Slot[]; meaning: string }> = {
-  aggregate: { required: ["metric"], optional: ["segments", "filters", "share", "compare", "period"], meaning: "one number: a metric over the matching customers (or orders, for an order metric)" },
+  aggregate: { required: ["metric"], optional: ["segments", "filters", "share", "compare", "base", "period"], meaning: "one number: a metric over the matching customers (or orders, for an order metric)" },
   group: { required: ["metric", "groupBy"], optional: ["only", "segments", "filters", "share", "compare", "period"], meaning: "a metric for each value of one groupable property, or for each pair of values of two (or only for the named values, to compare them)" },
   top_group: { required: ["metric", "groupBy"], optional: ["segments", "filters", "share", "period"], meaning: "the group with the highest metric (one grouping)" },
   rank: { required: ["rank"], optional: ["segments", "filters", "fields"], meaning: "the top N customers by a numeric property" },
@@ -78,6 +78,7 @@ export function filledSlots(p: Plan): Slot[] {
   if (p.filters?.length) out.push("filters");
   if (p.share) out.push("share");
   if (p.compare) out.push("compare");
+  if (p.base) out.push("base");
   if (p.pareto) out.push("pareto");
   if (p.period) out.push("period");
   if (p.groupBy !== undefined && groupKeys(p).length) out.push("groupBy");
@@ -101,6 +102,7 @@ const SLOT_WORDS: Record<Slot, string> = {
   filters: "filters",
   share: "a top-percentage operator",
   compare: "a comparison",
+  base: "a base group for a percentage",
   pareto: "a Pareto operator",
   period: "a period",
   groupBy: "a grouping",
@@ -143,9 +145,15 @@ export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
   const label = (p: OntProperty) => `"${p.label}"`;
   if (plan.metric && !o.metrics.some((m) => m.id === plan.metric))
     problems.push({ slot: "metric", message: `"${plan.metric}" is not a metric in this ontology version.` });
-  for (const s of plan.segments ?? [])
+  for (const s of [...(plan.segments ?? []), ...(plan.base?.segments ?? [])])
     if (!o.segments.some((x) => x.id === s)) problems.push({ slot: "segments", message: `"${s}" is not a segment in this ontology version.` });
-  for (const f of plan.filters ?? []) {
+  if (plan.base) {
+    if (plan.compare !== "share_of_total") problems.push({ slot: "base", message: "A base group is what a percentage is of, so it needs the comparison share_of_total." });
+    if (!plan.base.segments.length && !plan.base.filters.length) problems.push({ slot: "base", message: "The base group is empty. Leave it out for a percentage of all customers." });
+    if (!(plan.segments ?? []).length && !(plan.filters ?? []).length) problems.push({ slot: "base", message: "A percentage of a group needs a condition besides the group itself, or it is always 100%." });
+    if (plan.share) problems.push({ slot: "base", message: "A percentage of a group can't be combined with a top-share operator." });
+  }
+  for (const f of [...(plan.filters ?? []), ...(plan.base?.filters ?? [])]) {
     const p = prop(f.property);
     if (!p) {
       problems.push({ slot: "filters", message: `"${f.property}" is not a property in this ontology version.` });
@@ -189,6 +197,11 @@ export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
     }
     if (!Number.isInteger(plan.rank.limit) || plan.rank.limit < 1) problems.push({ slot: "rank", message: "A ranking needs a whole-number limit of at least 1." });
   }
+  if (plan.share?.ranking) {
+    const r = o.rankings.find((x) => x.id === plan.share!.ranking);
+    if (!r) problems.push({ slot: "share", message: `"${plan.share.ranking}" is not a ranking in this ontology version.` });
+    else if (r.property !== plan.share.property) problems.push({ slot: "share", message: `The ranking "${r.label}" is by ${r.property}, not ${plan.share.property}.` });
+  }
   if (plan.share) {
     const p = prop(plan.share.property);
     if (!p) problems.push({ slot: "share", message: `"${plan.share.property}" is not a property in this ontology version.` });
@@ -223,7 +236,7 @@ export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
   // grain: order properties and periods need an order metric; order metrics only aggregate, group and pick a top group
   const metric = plan.metric ? o.metrics.find((m) => m.id === plan.metric) : undefined;
   const orderGrain = !!metric && metricGrain(metric, o) === "order";
-  const orderProps = [...(plan.filters ?? []).map((f) => f.property), ...keys, ...(plan.fields ?? []), ...(plan.rank ? [plan.rank.property] : []), ...(plan.share ? [plan.share.property] : []), ...(plan.pareto ? [plan.pareto.property] : [])]
+  const orderProps = [...(plan.filters ?? []).map((f) => f.property), ...(plan.base?.filters ?? []).map((f) => f.property), ...keys, ...(plan.fields ?? []), ...(plan.rank ? [plan.rank.property] : []), ...(plan.share ? [plan.share.property] : []), ...(plan.pareto ? [plan.pareto.property] : [])]
     .map(prop)
     .filter((p): p is OntProperty => !!p && propertyGrain(p) === "order");
   if (orderProps.length && !orderGrain) {
@@ -246,6 +259,19 @@ export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
   return problems;
 }
 
+/** The base group of a percentage in words: "Champions", "customers where Country = Germany". */
+export function baseWords(base: NonNullable<Plan["base"]>, o: Ontology): string {
+  const segs = base.segments.map((id) => o.segments.find((s) => s.id === id)?.label ?? id);
+  const filters = base.filters.map((f) => `${o.properties.find((p) => p.id === f.property)?.label ?? f.property} ${f.op} ${f.value}`);
+  return [segs.join(" and ") || "customers", ...(filters.length ? [`where ${filters.join(" and ")}`] : [])].join(" ");
+}
+
+/** What a ranking does, in words, for the answer and the catalogue. */
+export function rankingWords(r: Ontology["rankings"][number], o: Ontology): string {
+  const label = (id: string) => o.properties.find((p) => p.id === id)?.label ?? id;
+  return `${label(r.property).toLowerCase()}, ${r.order === "desc" ? "highest" : "lowest"} first${r.conditions?.length ? `, only customers where ${r.conditions.map((c) => `${label(c.property).toLowerCase()} ${c.op} ${c.value}`).join(" and ")}` : ""}`;
+}
+
 /** Filled slots of the plan that the executor did not apply. Non-empty means refuse. */
 export function uncoveredSlots(plan: Plan, applied: Set<Slot>): Slot[] {
   return filledSlots(plan).filter((s) => !applied.has(s));
@@ -264,12 +290,14 @@ export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): strin
     scope.push(s?.campaign ? `${s.label} (${s.definition.replace(/\.$/, "").toLowerCase()})` : (s?.label ?? id));
   }
   if (used("filters")) for (const f of plan.filters ?? []) scope.push(`${prop(f.property)} ${f.op} ${f.value}`);
-  const share = plan.share && used("share") ? `the ${shareWords(plan.share)}${plan.share.count !== undefined ? " customers" : ""} by ${prop(plan.share.property)}${plan.share.perGroup ? " within each group" : ""}` : null;
+  const share = plan.share && used("share") ? `the ${shareWords(plan.share)}${plan.share.count !== undefined ? " customers" : ""} by ${prop(plan.share.property)}${plan.share.perGroup ? " within each group" : ""}${plan.share.ranking ? `, as the ranking "${o.rankings.find((r) => r.id === plan.share!.ranking)?.label ?? plan.share.ranking}" defines` : ""}` : null;
   const group = used("groupBy") && groupKeys(plan).length ? groupKeys(plan).map(prop).join(" and ") : null;
-  const rank = plan.rank && used("rank") ? `${plan.rank.limit === 1 ? "the top one" : `top ${plan.rank.limit}`} by ${prop(plan.rank.property)} (${plan.rank.order === "desc" ? "highest first" : "lowest first"})` : null;
+  const ranking = plan.rank?.ranking ? o.rankings.find((r) => r.id === plan.rank!.ranking) : undefined;
+  const rank = plan.rank && used("rank") ? `${plan.rank.limit === 1 ? "the top one" : `${plan.rank.order === "desc" ? "top" : "the first"} ${plan.rank.limit}`} by ${prop(plan.rank.property)} (${plan.rank.order === "desc" ? "highest first" : "lowest first"})${ranking ? `, as the ranking "${ranking.label}" defines` : ""}` : null;
+  const base = plan.base && used("base") ? baseWords(plan.base, o) : null;
   switch (plan.intent) {
     case "aggregate":
-      parts.push(`${metric}${plan.compare === "share_of_total" && used("compare") ? ", as a share of the same metric for all customers" : plan.compare === "period_change" && used("compare") && plan.period ? ` ${plan.period.label} (${describeWindow(plan.period)}), compared with ${previousPeriodLabel(plan.period)}` : ""}`);
+      parts.push(`${metric}${plan.compare === "share_of_total" && used("compare") ? `, as a share of ${base ? `the same metric for ${base}` : "the same metric for all customers"}` : plan.compare === "period_change" && used("compare") && plan.period ? ` ${plan.period.label} (${describeWindow(plan.period)}), compared with ${previousPeriodLabel(plan.period)}` : ""}`);
       break;
     case "group":
       parts.push(

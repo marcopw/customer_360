@@ -4,6 +4,7 @@
  * governance case fails (a PII leak or a missed policy is never acceptable).
  */
 import { checkCausalAnswerKey } from "../src/lib/evals/causal";
+import { checkedSqlAnswerKey } from "../src/lib/evals/checked-sql";
 import { buildGoldenSet, REQUIRED_IDS } from "../src/lib/evals/golden";
 import { runEvals } from "../src/lib/evals/runner";
 import { DEFAULT_ONTOLOGY, SHIPPED_VERSIONS } from "../src/lib/ontology/versions";
@@ -38,7 +39,7 @@ const pipeline = runPipeline();
 const { lite, orderFacts, weeklyFacts, measureFacts } = pipeline;
 const golden = buildGoldenSet(lite, orderFacts, weeklyFacts);
 // the agent's role views in an in-memory DuckDB, built by the same code as the warehouse file
-const agent = await openAgentDb(lite, orderFacts, weeklyFacts, { calendar: pipeline.eventCalendar, volume: pipeline.sourceDailyVolume, exposures: pipeline.campaignExposures });
+const agent = await openAgentDb(lite, orderFacts, weeklyFacts, { calendar: pipeline.eventCalendar, volume: pipeline.sourceDailyVolume, exposures: pipeline.campaignExposures, events: pipeline.eventFacts });
 const db = agentDbFor(agent.con);
 let failed = false;
 
@@ -62,6 +63,13 @@ for (const o of SHIPPED_VERSIONS) {
   for (const c of charts) console.log(`    ${c.id} chart: expected ${c.chart.expected}; got ${c.chart.got}`);
   if (!ok) failed = true;
 }
+
+// checked SQL: right answers to questions no plan holds, and no way around a definition or a policy (ADR 0043)
+const sqlChecks = await checkedSqlAnswerKey(db, DEFAULT_ONTOLOGY, { lite, orders: orderFacts, events: pipeline.eventFacts });
+const sqlFailed = sqlChecks.filter((c) => !c.ok);
+console.log(`${sqlFailed.length ? "✗" : "✓"} checked SQL answer key  ${sqlChecks.length - sqlFailed.length}/${sqlChecks.length}`);
+for (const c of sqlFailed) console.log(`    ✗ ${c.id}: ${c.detail}`);
+if (sqlFailed.length) failed = true;
 
 agent.close();
 

@@ -375,7 +375,7 @@ function ElementView({ el, tab, editable, onEdit, onDelete }: { el: AnyEl; tab: 
     extra.push(c.kind === "ratio" ? `${c.numerator} ÷ ${c.denominator}` : c.property ? `${c.kind}(${c.property})` : c.kind, String(el.unit));
   }
   if (tab === "segments") extra.push(...(el.conditions as { property: string; op: string; value: unknown }[]).map((c) => `${c.property} ${c.op} ${JSON.stringify(c.value)}`));
-  if (tab === "rankings") extra.push(`${String(el.property)} ${String(el.order)}, top ${String(el.defaultLimit)}`);
+  if (tab === "rankings") extra.push(`${String(el.property)} ${String(el.order)}, top ${String(el.defaultLimit)}`, ...((el.conditions as { property: string; op: string; value: unknown }[] | undefined) ?? []).map((c) => `only ${c.property} ${c.op} ${JSON.stringify(c.value)}`));
   if (tab === "policies") extra.push(`applies to ${(el.roles as string[]).join(", ") || "no one"}`);
   return (
     <div>

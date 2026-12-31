@@ -53,7 +53,7 @@ export function validateOntology(o: Ontology): ValidationIssue[] {
     for (const ref of refs) if (!propIds.has(ref)) issues.push({ level: "error", element: m.id, message: `Metric "${m.label}" uses missing property "${ref}"` });
   }
   for (const s of o.segments) for (const c of s.conditions) if (!propIds.has(c.property)) issues.push({ level: "error", element: s.id, message: `Segment "${s.label}" uses missing property "${c.property}"` });
-  for (const r of o.rankings) if (!propIds.has(r.property)) issues.push({ level: "error", element: r.id, message: `Ranking "${r.label}" uses missing property "${r.property}"` });
+  for (const r of o.rankings) for (const id of [r.property, ...(r.conditions ?? []).map((c) => c.property)]) if (!propIds.has(id)) issues.push({ level: "error", element: r.id, message: `Ranking "${r.label}" uses missing property "${id}"` });
   // the same phrase mapped to two different concepts is ambiguous for the linker
   const phrases = new Map<string, string[]>();
   const add = (phrase: string, id: string) => {
