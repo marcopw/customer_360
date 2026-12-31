@@ -12,6 +12,7 @@ import type { McpServer, StandardSchemaWithJSON } from "@modelcontextprotocol/se
 import { z } from "zod";
 import { periodWindows, resolvePeriod } from "../agent/calendar";
 import { execute } from "../agent/executor";
+import { listCampaigns } from "../agent/measure";
 import { benchmarkFile } from "../agent/headroom";
 import { Redactor } from "../agent/llm/redact";
 import { catalogue, PlanSchema, resultForModel, RUN_PLAN } from "../agent/llm/shared";
@@ -103,6 +104,14 @@ const testInput = z.strictObject({
   for_role: forRole.optional().describe("The role that would propose the lever. Left out, the first role that may propose it."),
 });
 
+const measureInput = z.strictObject({
+  campaign: z
+    .string()
+    .regex(/^[A-Z0-9][A-Z0-9-]{1,39}$/)
+    .optional()
+    .describe("A campaign's event id, such as CMP-NL-SPRING-26. Left out, lists the campaigns on the calendar with what each one's holdout showed."),
+});
+
 const simulateInput = z.strictObject({
   lever: z.enum(leverIds),
   size: z.number().min(-100).max(100).describe("In the lever's unit from list_concepts: percent for a price change (negative for a cut), or contacts per customer per month."),
@@ -138,7 +147,8 @@ async function answer(plan: Plan, source: () => AgentSource, proposer?: Role) {
     const res = await execute(plan, { ontology: DEFAULT_ONTOLOGY, ...sourceCtx(source()), role: MCP_ROLE, engine: "deterministic", proposer });
     // option lines and test plans hold lever labels, countries and figures only, never a customer
     const whatNext = proposer ? { options: res.options, testPlan: res.testPlan, critic: res.critic, for_role: proposer } : {};
-    const payload = { ...resultForModel(res, new Redactor()), evidence: res.evidence, ...whatNext, role: MCP_ROLE, ontology: DEFAULT_ONTOLOGY.id };
+    // a campaign measure holds counts, means and euros for whole groups, never a customer
+    const payload = { ...resultForModel(res, new Redactor()), evidence: res.evidence, ...(res.measure ? { measure: res.measure } : {}), ...whatNext, role: MCP_ROLE, ontology: DEFAULT_ONTOLOGY.id };
     // a plan that breaks the contract is the caller's to fix; a policy refusal is an answer
     const isError = res.status === "abstained" && Boolean(res.planProblems?.length);
     return { content: [{ type: "text" as const, text: JSON.stringify(payload) }], isError };
@@ -148,7 +158,41 @@ async function answer(plan: Plan, source: () => AgentSource, proposer?: Role) {
   }
 }
 
+/** Every campaign on the calendar, read against its random holdout when it has one (slice 4.6). */
+async function campaignList(source: () => AgentSource) {
+  const db = sourceCtx(source()).db;
+  if (!db) return { content: [{ type: "text" as const, text: "Campaigns need the warehouse, which this server was started without." }], isError: true };
+  try {
+    const rows = await listCampaigns(db, MCP_ROLE, DEFAULT_STRATEGY);
+    const campaigns = rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      country: r.country,
+      start: r.start,
+      ...(r.measured
+        ? { verdict: r.measured.verdict, running: r.measured.running, review: r.measured.review, uplift: { point: r.measured.diff, low: r.measured.low, high: r.measured.high, metric: r.measured.metric }, roi: r.measured.roi, grade: r.measured.grade }
+        : { note: r.note }),
+    }));
+    return { content: [{ type: "text" as const, text: JSON.stringify({ campaigns, role: MCP_ROLE }) }], isError: false };
+  } catch (e) {
+    console.error("[mcp] measure_campaign list failed", e instanceof Error ? e.message : e);
+    return { content: [{ type: "text" as const, text: "This could not be run. Try again, or try a simpler request." }], isError: true };
+  }
+}
+
 export function registerTools(server: McpServer, source: () => AgentSource) {
+  server.registerTool(
+    "measure_campaign",
+    {
+      title: "Measure a campaign against its holdout",
+      description:
+        "Did a campaign work? Reads repeat orders per customer for the customers it reached against a random holdout, from the send for 61 days, and gives the uplift range, the extra margin after cost and the return on margin, with a verdict: worked, no effect, inconclusive or hurt. A campaign without a random holdout gets no uplift claim. Without a campaign, lists the campaigns on the calendar. Decides and stores nothing.",
+      inputSchema: measureInput,
+      annotations: READ_ONLY,
+    },
+    ({ campaign }) => (campaign ? answer({ segments: [], filters: [], fields: [], purpose: "analysis", intent: "measure", cause: campaign }, source) : campaignList(source)),
+  );
+
   server.registerTool(
     "list_concepts",
     {

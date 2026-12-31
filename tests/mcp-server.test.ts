@@ -49,7 +49,7 @@ describe("MCP server", () => {
   ])("serves read-only tools to %s", async (_, options) => {
     const client = await connect(options as ConstructorParameters<typeof Client>[1]);
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["design_test", "draft_options", "explain_change", "find_headroom", "list_concepts", "run_plan", "simulate_lever"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["design_test", "draft_options", "explain_change", "find_headroom", "list_concepts", "measure_campaign", "run_plan", "simulate_lever"]);
     expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);
     const r = await client.callTool({ name: "run_plan", arguments: { intent: "aggregate", metric: "customer_count" } });
     expect(JSON.parse((r.content as { text: string }[])[0].text)).toMatchObject({ status: "answered", value: 8, role: "analyst" });
@@ -152,6 +152,21 @@ describe("MCP strategy tools", () => {
     expect(nl).toMatchObject({ status: "answered", for_role: "marketer", testPlan: { feasible: true, countries: ["Netherlands"], months: 4, holdoutPct: 30 } });
     const notYours = JSON.parse((await call("design_test", { lever: "spring_email", country: "Netherlands", for_role: "steward" })).text);
     expect(notYours).toMatchObject({ status: "refused", policies: ["lever-scope"] });
+  });
+
+  it("measures campaigns against their holdout and claims nothing without one", async () => {
+    const de = JSON.parse((await call("measure_campaign", { campaign: "CMP-DE-AUTUMN-26" })).text);
+    expect(de).toMatchObject({ status: "answered", role: "analyst", measure: { campaignId: "CMP-DE-AUTUMN-26", verdict: "no_effect" } });
+    expect(de.measure.low).toBeLessThanOrEqual(0);
+    expect(de.measure.high).toBeGreaterThanOrEqual(0);
+    const sint = JSON.parse((await call("measure_campaign", { campaign: "CMP-SINT-26" })).text);
+    expect(sint.status).not.toBe("answered");
+    expect(sint.measure).toBeUndefined();
+    const list = JSON.parse((await call("measure_campaign", {})).text);
+    expect(list.campaigns.find((c: { id: string }) => c.id === "CMP-NL-SPRING-26")).toMatchObject({ verdict: "inconclusive" });
+    expect(list.campaigns.find((c: { id: string }) => c.id === "CMP-SINT-26").verdict).toBeUndefined();
+    expect(JSON.stringify([de, list])).not.toMatch(/@|\+31|K-\d{5}/);
+    for (const args of [{ campaign: "cmp; drop" }, { campaign: "CMP-DE-AUTUMN-26", role: "steward" }]) expect((await call("measure_campaign", args)).isError, JSON.stringify(args)).toBe(true);
   });
 
   it("rejects an analyst memo, an unknown lever and extra fields on the what-next tools", async () => {
