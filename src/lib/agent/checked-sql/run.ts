@@ -14,7 +14,9 @@ import { eur, num, pct } from "../../money";
 import { viewsOf } from "../../ontology/views";
 import { AS_OF_DATE } from "../calendar";
 import { dbFor } from "../executor";
-import { ACTIVATION_WORDS, planQuestion, tokenize } from "../planner";
+import { dataWords, isDataWord } from "../data-words";
+import { questionLinks } from "../llm/named-terms";
+import { asksForAudience, buildLexicon, isStructural, linkTokens, planQuestion, tokenize } from "../planner";
 import { type AgentAnswer, type AgentSource, type CheckedSql, type EngineId, sourceCtx, type TraceStep } from "../types";
 import { rankingWords } from "../validate";
 import { analyze, type Analysis, SqlRefused } from "./analyze";
@@ -73,14 +75,48 @@ export const RUN_CHECKED_SQL = {
   },
 } as const;
 
+/** How a model says it cannot answer. The server checks the claim, because models call "last 5 campaigns" undefined. */
+export const REPORT_MISSING = {
+  name: "report_missing",
+  description:
+    "Only when run_sql cannot answer: the question needs something that is in neither the catalogue nor the views, a word in it has several readings, or it asks for personal data. The claim is checked.",
+  parameters: {
+    type: "object",
+    properties: {
+      reason: { type: "string", enum: ["not_in_data", "several_readings", "personal_data"] },
+      words: { type: "string", description: "The exact words of the question this is about, and only those" },
+    },
+    required: ["reason", "words"],
+  },
+} as const;
+
+/** Why a claim that the question can't be answered does not hold, or null when it does. */
+export function missingProblem(input: unknown, question: string, o: Ontology): string | null {
+  const parsed = z.object({ reason: z.enum(["not_in_data", "several_readings", "personal_data"]), words: z.string().min(1).max(200) }).safeParse(input);
+  if (!parsed.success) return "Give reason and words.";
+  const { reason, words: claimed } = parsed.data;
+  const { links } = questionLinks(question, o);
+  if (reason === "personal_data") return links.some((l) => l.ref.kind === "property" && o.properties.find((p) => p.id === (l.ref as { id: string }).id)?.pii !== "none") ? null : `The question asks for no personal data. Answer it with ${RUN_CHECKED_SQL.name}.`;
+  if (reason === "several_readings") return undefinedJudgement(question, o) ? null : `Take the likelier reading, answer with ${RUN_CHECKED_SQL.name}, and give the other in other_reading or choices.`;
+  const asked = new Set(tokenize(question));
+  const tokens = tokenize(claimed);
+  if (tokens.some((t) => !asked.has(t))) return "Quote only words of the question.";
+  const named = linkTokens(tokens, buildLexicon(o)).links;
+  const held = dataWords(o);
+  const missing = tokens.filter((t, i) => !isStructural(t) && !isDataWord(t, held) && !named.some((l) => i >= l.start && i < l.end));
+  return missing.length ? null : `"${claimed}" is not missing: the catalogue or the views have it, or it only says how to sort, limit or count. Answer with ${RUN_CHECKED_SQL.name}.`;
+}
+
 /** Whether this ontology has dated views to query at all. */
 export const hasViews = (o: Ontology) => viewsOf(o).length > 1;
 
 /** The part of the system prompt about checked SQL: when to use it, the rules and the views. */
 export function sqlGuide(o: Ontology, campaigns: string[] = []): string {
-  const lines = [
+  const lines: string[] = [
     "CHECKED SQL",
-    "When every term is defined but no plan contract fits the question's shape, do not stop: call run_sql. It exists for events in order, days between events, free date ranges, comparing customers with an average, and combinations of these. Use run_plan whenever a contract fits.",
+    "When no plan contract fits the question, do not stop: call run_sql. It exists for events in order, days between events, free date ranges, the last or latest of something, figures per campaign, device or ticket type, comparing customers with an average, and combinations of these. Use run_plan whenever a contract fits.",
+    "- Whatever the views below hold is known, even when the catalogue has no entry for it: a campaign, a click, a device, a ticket's status, the number of items. Sorting, limits, dates, 'last 5', 'latest', 'both' and 'not' are SQL, never missing definitions.",
+    "- A broad request ('engagement metrics', 'performance') is a request for the usual figures: return them all as columns and name them in choices.",
     "- A term the ontology defines goes in as a placeholder, never as your own condition:",
     "  - x.profile_id IN {{segment:id}} (a set of customer ids; NOT IN works too)",
     "  - JOIN {{ranking:id}} r ON r.profile_id = c.id (columns profile_id and position; add r.position <= 10 for the top 10)",
@@ -95,6 +131,7 @@ export function sqlGuide(o: Ontology, campaigns: string[] = []): string {
     "- When the question can be read in two ways, answer the likelier one, and return the other in the same query as a ratio with reading \"other\" or in other_reading. 'Bought after 2 weeks' can mean within two weeks or only later than that: return both.",
     "- Write choices for everything the question leaves open. If a check rejects the SQL, fix that point and call run_sql again.",
     'Example. "What percentage of high value customers contacted support within 30 days of an order?": sql = SELECT count(DISTINCT o.profile_id) AS buyers, count(DISTINCT t.profile_id) AS contacted FROM order_facts o LEFT JOIN support_tickets t ON t.profile_id = o.profile_id AND t.opened_at > o.ordered_at AND t.opened_at <= o.ordered_at + INTERVAL 30 DAY WHERE o.is_placed = 1 AND o.profile_id IN {{segment:high_value}}; ratios = [{"label": "contacted support within 30 days of an order", "numerator": "contacted", "base": "buyers", "base_label": "high value customers who ordered"}].',
+    `Example. "Email engagement of the last 5 campaigns": sql = WITH latest AS (SELECT campaign_id, min(event_date) AS sent_on FROM email_events WHERE event_type = 'sent' GROUP BY campaign_id ORDER BY sent_on DESC LIMIT 5) SELECT e.campaign_name, l.sent_on, count(*) FILTER (WHERE e.event_type = 'sent') AS sent, count(*) FILTER (WHERE e.event_type = 'open') AS opens, count(*) FILTER (WHERE e.event_type = 'click') AS clicks, count(DISTINCT e.profile_id) AS customers FROM email_events e JOIN latest l ON l.campaign_id = e.campaign_id GROUP BY e.campaign_name, l.sent_on ORDER BY l.sent_on DESC; ratios = [{"label": "opened", "numerator": "opens", "base": "sent", "base_label": "emails sent"}, {"label": "clicked", "numerator": "clicks", "base": "sent", "base_label": "emails sent"}].`,
     "\nVIEWS",
   ];
   for (const v of viewsOf(o)) {
@@ -207,7 +244,7 @@ export async function runCheckedSql(input: unknown, ctx: { question: string; ont
   if (a.grain === "groups" && !size && policy) return reject("Each row is a group, so return how many customers are in it: add count(DISTINCT <customer key>) AS customers. Groups that are too small are hidden. For a list of customers, return the customer id.");
 
   // ---- activation needs consent ----
-  const audience = tokenize(question).some((t) => ACTIVATION_WORDS.has(t));
+  const audience = asksForAudience(tokenize(question));
   const consent = audience ? o.policies.find((p) => p.kind === "consent_for_activation" && p.roles.includes(role)) : undefined;
   const key = a.columns.find((c) => c.origin.kind === "key");
   if (consent && !key) return reject("This builds an audience, so return one row per customer with the customer id.");
@@ -275,6 +312,7 @@ export async function runCheckedSql(input: unknown, ctx: { question: string; ont
   } else if (total && ratios.length) parts.push(`There are no ${ratios[0].base_label}, so there is no percentage.`);
   else if (single) parts.push(`${words(single.name)}: ${show(rows[0][single.name], single) ?? "no value"}.`);
   else if (total) parts.push(`${a.columns.map((c) => `${words(c.name)}: ${show(rows[0][c.name], c) ?? "no value"}`).join("; ")}.`);
+  else if (key && !a.perCustomer) parts.push(`${rows.length === MAX_ROWS ? `At least ${num(MAX_ROWS)}` : num(rows.length)} ${rows.length === 1 ? "row" : "rows"}.${rows.length > SHOWN_ROWS ? ` Showing the first ${SHOWN_ROWS}.` : ""}`);
   else if (key) parts.push(`${rows.length === MAX_ROWS ? `At least ${num(MAX_ROWS)}` : num(rows.length)} ${rows.length === 1 ? "customer matches" : "customers match"}.${rows.length > SHOWN_ROWS ? ` Showing the first ${SHOWN_ROWS}.` : ""}`);
   else if (rows.length <= 3 && table) parts.push(`${table.rows.map((r) => `${r[0] ?? "Unknown"}: ${r.slice(1).map((v, i) => `${table.columns[i + 1].toLowerCase()} ${v ?? "none"}`).join(", ")}`).join("; ")}.`);
   else parts.push(`${num(rows.length)} ${rows.length === 1 ? "group" : "groups"}.${rows.length > SHOWN_ROWS ? ` Showing the first ${SHOWN_ROWS}.` : ""}`);

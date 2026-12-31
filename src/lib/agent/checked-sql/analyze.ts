@@ -46,6 +46,8 @@ export interface Analysis {
   columns: { name: string; origin: Origin }[];
   /** one = a single total; customers = one row per customer; groups = anything else. */
   grain: "one" | "customers" | "groups";
+  /** No customer can appear on two rows. */
+  perCustomer: boolean;
   segments: Usage[];
   rankings: string[];
   metrics: Map<number, MetricPlace>;
@@ -558,7 +560,7 @@ export function analyze(ast: { statements?: unknown[] }, o: Ontology, placeholde
 
   const { result } = query((ast.statements![0] as Node).node as Node, new Map(), undefined, { negated: false, optional: false });
   if (unread.size) refuse(`The subquery ${[...unread][0]} is never used. Remove it, or use it in the answer.`);
-  return { ...out, columns: result.columns, grain: result.grain };
+  return { ...out, columns: result.columns, grain: result.grain, perCustomer: result.uniqueOn?.join() === "key" };
 }
 
 const isNull = (e: Node) => e.class === "CONSTANT" && (e.literal as { kind?: string } | undefined)?.kind === "NULL";
