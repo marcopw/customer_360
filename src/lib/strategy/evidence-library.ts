@@ -28,6 +28,22 @@ export const EVIDENCE_LIBRARY: LibraryEntry[] = [
   },
 ];
 
+let active: LibraryEntry[] = EVIDENCE_LIBRARY;
+
+/**
+ * Run with another library, to show what the options were before a result entered it (the weekly
+ * brief's "what we learned", slice 4.5). Build time only: the swap is not safe across concurrent requests.
+ */
+export async function withLibrary<T>(library: LibraryEntry[], run: () => Promise<T>): Promise<T> {
+  const before = active;
+  active = library;
+  try {
+    return await run();
+  } finally {
+    active = before;
+  }
+}
+
 /** Library entries for a lever in one country. */
-export const libraryFor = (leverId: string, countryCode: string | null, library: LibraryEntry[] = EVIDENCE_LIBRARY) =>
+export const libraryFor = (leverId: string, countryCode: string | null, library: LibraryEntry[] = active) =>
   countryCode ? library.filter((e) => e.leverId === leverId && e.country === countryCode) : [];

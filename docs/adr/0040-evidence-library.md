@@ -16,8 +16,8 @@ Slice 4.4 of issue #56: a measured campaign should change what the co-pilot reco
 - **A country's own holdout test comes first.** When a lever has a past use against a random holdout in
   the country asked about, that test alone sets the estimate; past uses in other countries are left out,
   and the trace says so. Elsewhere nothing changes.
-- A holdout reading's range keeps its own central estimate inside it (a negative point no longer sits
-  below a low end clipped at zero).
+- A holdout reading with a negative central estimate keeps its own low end (it was clipped at zero, so
+  the point fell below its range). A positive reading is still clipped at zero, as before.
 - The memo says when a "don't do it" rests on the country's own test.
 - **Prediction against outcome** on the Decisions tab: once a decision's review date has passed, a
   campaign of the same lever in the same country, sent on or after the plan's start and measured against

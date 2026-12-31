@@ -115,7 +115,7 @@ export async function leverEvidence(db: AgentDb, role: Role, lever: Lever, trace
         eventName: e.name,
         method: "holdout",
         grade: low > 0 ? "Tested" : "Associated",
-        effects: [{ nodeId: lever.nodeId, kind: "absolute", point: diff / tested, low: Math.min(Math.max(0, low), diff) / tested, high: (diff + 1.96 * se) / tested }],
+        effects: [{ nodeId: lever.nodeId, kind: "absolute", point: diff / tested, low: (diff >= 0 ? Math.max(0, low) : low) / tested, high: (diff + 1.96 * se) / tested }],
         note: `${e.name}: ${diff.toFixed(3)} extra repeat orders per reached customer in ${HOLDOUT_READ_DAYS} days against a random holdout (95% interval ${low.toFixed(3)} to ${(diff + 1.96 * se).toFixed(3)})`,
       });
       continue;
