@@ -389,8 +389,10 @@ function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer
       )}
       {a.modelText && (
         <details className="mt-1.5 text-[12.5px] text-muted">
-          <summary className="cursor-pointer underline">Show what the model wrote</summary>
-          <p className="mt-1 text-fg/80">{a.modelText}</p>
+          <summary className="cursor-pointer underline">Show what {a.engine === "mistral" ? "Mistral" : a.engine === "claude" ? "Claude" : "the model"} wrote (not used as the answer)</summary>
+          <p className="mt-1 whitespace-pre-line text-fg/80">
+            <Rich text={a.modelText} />
+          </p>
         </details>
       )}
       {a.followUpOf && (

@@ -233,6 +233,20 @@ describe("false 'not defined' refusals (ADR 0044)", () => {
     for (const e of r.eventFacts.email) if (e.eventType === "sent" && e.campaignName) sent.set(e.campaignName, [sent.get(e.campaignName) ?? "9999", e.eventDate].sort()[0]);
     expect(a.table!.rows.map((x) => x[0])).toEqual([...sent].sort((x, y) => y[1].localeCompare(x[1])).slice(0, 5).map(([n]) => n));
   });
+  it("accepts the model's figures when they are in the result, and shows the wording that was not used", async () => {
+    const say = async (text: string) => answerWithProvider(model([{ calls: [["run_sql", LAST_5]], text }]).provider, ORDINARY[0], V3, db, "marketer");
+    const first = await say("Done.");
+    const [name, , sent, opens, clicks, customers] = first.table!.rows[0];
+    const real = `${name}: ${sent} sent, ${opens} opened, ${clicks} clicked, ${customers} customers.`;
+    const good = await say(real); // rejected on the live site, 2027-01-01: the numbers were glued together
+    expect(good.notice).toBeUndefined();
+    expect(good.text).toBe(real);
+    expect(good.modelText).toBeUndefined();
+    const bad = await say(`${real} That is 987654 more than last year.`);
+    expect(bad.notice).toMatch(/stated "987654", which/);
+    expect(bad.modelText).toMatch(/987654/);
+    expect(bad.text).not.toMatch(/987654/);
+  });
   const LIVE = "Show customer engagement metrics of the five last campaigns"; // refused on the live site, 2027-01-01
   it.each([
     LIVE,
