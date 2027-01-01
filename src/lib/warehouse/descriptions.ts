@@ -251,7 +251,7 @@ const COLUMNS: Record<string, Columns> = {
     country: "Country name, or Unknown when the customer has no known address",
     customers: "Customers in the country",
     revenue_eur: `${REVENUE}, rounded`,
-    avg_order_value_eur: "Average of the customers' own average order values in euro. Customers without orders count as 0, so this is lower than revenue divided by orders",
+    avg_order_value_eur: "Average order value in euro: net revenue divided by fulfilled orders. Empty without fulfilled orders",
     emailable: "Customers with provable email consent",
   },
   "answer_key.record_person": {

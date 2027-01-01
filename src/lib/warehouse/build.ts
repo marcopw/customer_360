@@ -92,7 +92,7 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
       FROM marts.profile_summary GROUP BY segment ORDER BY revenue_eur DESC`);
     await con.run(`
       CREATE VIEW marts.country_summary AS
-      SELECT coalesce(country, 'Unknown') AS country, count(*) AS customers, round(sum(revenue)) AS revenue_eur, round(avg(aov), 2) AS avg_order_value_eur, count(*) FILTER (WHERE email_consent) AS emailable
+      SELECT coalesce(country, 'Unknown') AS country, count(*) AS customers, round(sum(revenue)) AS revenue_eur, round(sum(revenue) / nullif(sum(fulfilled_orders), 0), 2) AS avg_order_value_eur, count(*) FILTER (WHERE email_consent) AS emailable
       FROM marts.profile_summary GROUP BY country ORDER BY revenue_eur DESC`);
     await con.run(`COMMENT ON TABLE marts.weekly_facts IS 'One row per Monday-start week, country and segment: placed orders, revenue, repeat orders, reactivation and average order value.'`);
     await loadRows(con, tmp, "marts.event_calendar", w.eventCalendar);
