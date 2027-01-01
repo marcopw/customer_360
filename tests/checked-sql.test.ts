@@ -123,6 +123,41 @@ describe("joins and percentages", () => {
     expect((await run(q, sql, ratio("placed", "buyers"))).problem).toMatch(/two different things/);
     expect((await run(q, sql, ratio("buyers", "web"))).problem).toMatch(/above 100%/);
   });
+  describe("the base of a percentage holds everyone it names (ADR 0050)", () => {
+    const Q = "How many customers ordered within 7 days after opening an email?";
+    const ratios = [{ label: "ordered within 7 days of opening an email", numerator: "ordered", base: "openers", base_label: "customers who opened an email" }];
+    const on = "o.profile_id = e.profile_id AND o.ordered_at > e.event_at AND o.ordered_at <= e.event_at + INTERVAL 7 DAY";
+    const counts = "count(DISTINCT o.profile_id) AS ordered, count(DISTINCT e.profile_id) AS openers";
+    it("rejects the live answer of 1 January: 100%, 73 of 73", async () => {
+      const { problem } = await run(Q, `SELECT ${counts} FROM email_events e JOIN order_facts o ON ${on} WHERE e.event_type = 'open' AND o.is_placed = 1`, { ratios });
+      expect(problem).toMatch(/wrong base.*always 100%.*LEFT JOIN o/);
+    });
+    it("accepts the rewrite it asks for, with everyone who opened an email below the line", async () => {
+      const { answer, problem } = await run(Q, `SELECT ${counts} FROM email_events e LEFT JOIN order_facts o ON ${on} AND o.is_placed = 1 WHERE e.event_type = 'open'`, { ratios });
+      expect(problem).toBeUndefined();
+      expect(answer!.text).toMatch(/\(73 of 796\)/);
+    });
+    it("sees through a LEFT JOIN that WHERE turns back into an inner one", async () => {
+      const { problem } = await run(Q, `SELECT ${counts} FROM email_events e LEFT JOIN order_facts o ON ${on} WHERE e.event_type = 'open' AND o.is_placed = 1`, { ratios });
+      expect(problem).toMatch(/wrong base/);
+    });
+    it("rejects a base of only the openers who ever ordered", async () => {
+      const { problem } = await run(Q, "SELECT count(DISTINCT e.profile_id) FILTER (WHERE o.ordered_at > e.event_at AND o.ordered_at <= e.event_at + INTERVAL 7 DAY) AS ordered, count(DISTINCT e.profile_id) AS openers FROM email_events e JOIN order_facts o ON o.profile_id = e.profile_id WHERE e.event_type = 'open' AND o.is_placed = 1", { ratios });
+      expect(problem).toMatch(/wrong base/);
+      expect(problem).not.toMatch(/always 100%/);
+    });
+    it("looks inside a subquery too", async () => {
+      const { problem } = await run(Q, `WITH t AS (SELECT ${counts} FROM email_events e JOIN order_facts o ON ${on} WHERE e.event_type = 'open' AND o.is_placed = 1) SELECT ordered, openers FROM t`, { ratios });
+      expect(problem).toMatch(/wrong base/);
+    });
+    it("leaves a join alone that the percentage does not test", async () => {
+      const returned = [{ label: "sent an order back", numerator: "returned", base: "buyers", base_label: "customers who bought after opening an email" }];
+      const a = await run("Of the customers who ordered within 7 days after opening an email, how many returned an order?", `SELECT count(DISTINCT o.profile_id) FILTER (WHERE o.is_returned = 1) AS returned, count(DISTINCT o.profile_id) AS buyers FROM email_events e JOIN order_facts o ON ${on} WHERE e.event_type = 'open' AND o.is_placed = 1`, { ratios: returned });
+      expect(a.problem).toBeUndefined();
+      const c = await run("What share of Dutch buyers returned something in the week after 3 November?", "SELECT count(DISTINCT c.id) FILTER (WHERE o.is_returned = 1) AS returned, count(DISTINCT c.id) AS buyers FROM customers c JOIN order_facts o ON o.profile_id = c.id WHERE o.is_placed = 1 AND o.order_date BETWEEN DATE '2026-11-03' AND DATE '2026-11-09' AND c.country = 'Netherlands'", { ratios: [{ ...returned[0], base_label: "Dutch customers who ordered" }] });
+      expect(c.problem).toBeUndefined();
+    });
+  });
   it("asks for the other reading of 'after 2 weeks'", async () => {
     expect((await run(EMAIL_QUESTION, EMAIL_INPUT.sql, { ratios: EMAIL_INPUT.ratios.slice(0, 1) })).problem).toMatch(/only later than that/);
   });

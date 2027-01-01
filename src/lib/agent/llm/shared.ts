@@ -398,7 +398,8 @@ export async function answerWithProvider(
   const extraTools = [...(sqlOffered ? [RUN_CHECKED_SQL] : []), ...recallTools];
   const aside = earlier ? `An earlier answer is on the user's screen. If the question is about that answer itself, in any language or wording, call ${ABOUT_EARLIER.name} first and nothing else. A question that needs figures or customers that answer does not show is a question about the data, also when it builds on that answer.\n` : "";
   const user = `User role: ${role}\n${context}${aside}Question: ${question}`;
-  const done = () => !!recalled;
+  // A checked percentage is always shown in the server's words, so a call for the model's own wording would be wasted.
+  const done = () => !!recalled || sqlRuns.some((r) => r.answer?.checkedSql!.ratios.length);
   const shownEarlier = () => ({ status: "answered" as const, text: "This question is about the earlier answer.", recall: recalled, policies: [], citations: [], confidence: 0.75, engine: p.id, model: p.model, role, trace, latencyMs: Date.now() - t0, usage: out.usage });
   let out = await p.loop({ system, user, extraTools, runTool, done });
   if (recalled && !out.refused) return shownEarlier();

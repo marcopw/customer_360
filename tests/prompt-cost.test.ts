@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { periodByLabel, periodGuide, periodWindows, resolvePeriod } from "@/lib/agent/calendar";
 import { billableTokens, costUsd, metered } from "@/lib/agent/llm/meter";
-import { mistralProvider, PINNED_MODEL } from "@/lib/agent/llm/mistral";
+import { mistralProvider, mistralWith, PINNED_MODEL } from "@/lib/agent/llm/mistral";
 import { completePlan } from "@/lib/agent/llm/named-terms";
 import { PlanSchema, type Provider } from "@/lib/agent/llm/shared";
 import type { Plan } from "@/lib/agent/types";
@@ -44,6 +44,12 @@ describe("what a question costs (ADR 0046)", () => {
   it("never runs on an alias that can move to another model", () => {
     expect(PINNED_MODEL).not.toMatch(/latest/);
     expect(costUsd(PINNED_MODEL, { input: 1, output: 0 })).toBeGreaterThan(0);
+  });
+  it("keeps Large 4 from thinking until its output limit is used up, and sends other models no such setting", async () => {
+    complete.mockResolvedValue(reply);
+    await mistralProvider.loop(args("rules", "one"));
+    await mistralWith("mistral-medium-3-5").loop(args("rules", "one"));
+    expect(complete.mock.calls.map(([x]) => x.reasoningEffort)).toEqual(["low", undefined]);
   });
   it("gives all calls of a question one time limit", async () => {
     complete.mockResolvedValue(reply);

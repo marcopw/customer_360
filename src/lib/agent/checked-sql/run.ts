@@ -131,6 +131,7 @@ export function sqlGuide(o: Ontology, campaigns: string[] = []): string {
     "- To put events in order, compare moments, not dates: within 14 days of an open is ordered_at > event_at AND ordered_at <= event_at + INTERVAL 14 DAY. Use dates for calendar periods.",
     "- On order_facts, say which orders count: is_placed = 1 for purchases.",
     "- Never divide, and never average a 1/0 value. Return the part and the whole as columns and name them in ratios with base_label.",
+    "- The whole must hold everyone in base_label, also those without a match: LEFT JOIN the other view, with its conditions in ON.",
     "- A breakdown returns count(DISTINCT <customer key>) as a column too, because small groups are hidden. A list returns the customer id.",
     `- The data ends on ${AS_OF_DATE}. Write dates as DATE '2026-11-01'; there is no today().`,
     "- When the question can be read in two ways, answer the likelier one, and return the other in the same query as a ratio with reading \"other\" or in other_reading. 'Bought after 2 weeks' can mean within two weeks or only later than that: return both.",
@@ -233,6 +234,8 @@ export async function runCheckedSql(input: unknown, ctx: { question: string; ont
     if (r.as === "percent") {
       const same = (counts.includes(n.origin.kind) && n.origin.kind === b.origin.kind) || (n.origin.kind === "measure" && b.origin.kind === "measure" && n.origin.unit === b.origin.unit);
       if (!same) return reject(`"${r.label}" divides two different things. A percentage needs the same count or sum above and below: ${r.numerator} and ${r.base} must both count customers, both count rows, or both add up the same measure.`);
+      const shrunk = a.shrunkBase(n.origin, b.origin);
+      if (shrunk) return reject(`"${r.label}" has the wrong base. ${shrunk}`);
     } else if (![...counts, "measure"].includes(b.origin.kind) || ![...counts, "measure"].includes(n.origin.kind)) return reject(`"${r.label}" needs a count or a sum above and below.`);
   }
   if (ratios.length && !ratios.some((r) => r.reading === "main")) return reject('One ratio must have reading "main": the likelier reading.');
