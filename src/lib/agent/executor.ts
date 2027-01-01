@@ -20,6 +20,8 @@ import { toCamel } from "../warehouse/layers";
 import { decideChart, describeChart, SUPPRESS_WORDS } from "./chart-spec";
 import { baseWords, explainPlan, metricGrain, PLAN_CONTRACT, rankingWords, shareWords, type Slot, uncoveredSlots, validatePlan } from "./validate";
 
+import { isMoney, isRows, rowsProblem, valueKey } from "../ontology/rows";
+
 const fmtNumber = (v: number, unit?: string) => {
   if (unit === "eur") return eur(v, v % 1 ? 2 : 0);
   if (unit === "pct") return pct(v);
@@ -47,16 +49,16 @@ export function maskValue(binding: string, v: unknown): string {
 
 const displayValue = (prop: OntProperty, v: unknown): string => {
   if (v === null || v === undefined) return "—";
-  if (prop.binding === "topCategory") return CATEGORIES.find((c) => c.id === v)?.label ?? String(v);
+  if (prop.binding === "topCategory" || prop.rows?.column === "category") return CATEGORIES.find((c) => c.id === v)?.label ?? String(v);
   if (prop.binding === "categories") return (v as string[]).map((c) => CATEGORIES.find((x) => x.id === c)?.label ?? c).join(", ");
-  if (typeof v === "number") return fmtNumber(v, prop.binding === "clv" || prop.binding === "revenue" || prop.binding === "aov" ? "eur" : prop.binding === "churnRisk" ? "pct" : undefined);
+  if (typeof v === "number") return fmtNumber(v, prop.binding === "clv" || prop.binding === "revenue" || prop.binding === "aov" || isMoney(prop) ? "eur" : prop.binding === "churnRisk" ? "pct" : undefined);
   if (typeof v === "boolean") return v ? "Yes" : "No";
   return String(v);
 };
 
 /** A group key or filter value as people read it: category labels instead of ids. */
 const valueLabel = (prop: OntProperty, v: unknown): string => {
-  if (prop.binding === "topCategory" || prop.binding === "categories" || prop.binding === "order.category") return CATEGORIES.find((c) => c.id === v)?.label ?? String(v);
+  if (prop.binding === "topCategory" || prop.binding === "categories" || prop.binding === "order.category" || prop.rows?.column === "category") return CATEGORIES.find((c) => c.id === v)?.label ?? String(v);
   return String(v);
 };
 
@@ -362,7 +364,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
       cite("property", p.id, p.label);
       return `"${p.label}" is defined in the business glossary, but no data source delivers it yet (status: planned). I won't guess a value.`;
     }
-    const err = reach(p);
+    const err = reach(p) ?? (isRows(p) && rowsProblem(p) ? `${rowsProblem(p)}.` : null);
     if (err) return err;
     cite("property", p.id, p.label);
     return p;
@@ -569,19 +571,19 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     if (!r) return abstain(`There is no customer with id ${plan.entity}.`, 0.6);
     const shownProps = fieldProps.length ? fieldProps : (["lifecycle_segment", "order_count", "lifetime_value", "churn_risk", "city"].map(prop).filter(Boolean) as OntProperty[]);
     const nameProp = prop("full_name");
-    const who = nameProp ? shown(nameProp, r[nameProp.binding]) : String(r.id);
-    const facts = shownProps.map((p) => `${p.label}: ${shown(p, r[p.binding])}`);
+    const who = nameProp ? shown(nameProp, r[valueKey(nameProp)]) : String(r.id);
+    const facts = shownProps.map((p) => `${p.label}: ${shown(p, r[valueKey(p)])}`);
     if (fieldProps.length) applied.add("fields");
     trace.push({ step: "Lookup", detail: `Read ${shownProps.length} attributes of ${r.id}` });
     const single = shownProps.length === 1 ? shownProps[0] : null;
     return {
       ...base,
       status: "answered",
-      text: single ? `${single.label} of ${r.id} (${who}) is ${shown(single, r[single.binding])}.` : `${r.id} (${who}): ${facts.join("; ")}.`,
-      value: single && typeof r[single.binding] === "number" ? (r[single.binding] as number) : undefined,
-      label: single && typeof r[single.binding] === "string" ? (r[single.binding] as string) : undefined,
+      text: single ? `${single.label} of ${r.id} (${who}) is ${shown(single, r[valueKey(single)])}.` : `${r.id} (${who}): ${facts.join("; ")}.`,
+      value: single && typeof r[valueKey(single)] === "number" ? (r[valueKey(single)] as number) : undefined,
+      label: single && typeof r[valueKey(single)] === "string" ? (r[valueKey(single)] as string) : undefined,
       ids: [String(r.id)],
-      table: { columns: ["Attribute", "Value"], rows: shownProps.map((p) => [p.label, shown(p, r[p.binding])]) },
+      table: { columns: ["Attribute", "Value"], rows: shownProps.map((p) => [p.label, shown(p, r[valueKey(p)])]) },
       citations: [...cites.values()],
       confidence: 0.9,
     };
@@ -720,7 +722,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     applied.add("groupBy");
     applied.add("rank");
     if (fieldProps.length) applied.add("fields");
-    const b = rankProp!.binding;
+    const b = valueKey(rankProp!);
     const rowsOut = await query({ kind: "top_per_group", by: rankProp!, order: plan.rank!.order, limit: plan.rank!.limit, group: groupProp! });
     const groups = new Map<string, { size: number; rows: DataRow[] }>();
     for (const r of rowsOut) {
@@ -749,7 +751,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     const glabel = (key: string) => valueLabel(groupProp!, key);
     const table = {
       columns: [groupProp!.label, "Customer", ...(nameProp ? ["Name"] : []), rankProp!.label, ...fieldProps.map((p) => p.label)],
-      rows: perGroup.flatMap((g) => g.rows.map((r) => [glabel(g.key), String(r.id), ...(nameProp ? [shown(nameProp, r.name)] : []), displayValue(rankProp!, r[b]), ...fieldProps.map((p) => shown(p, r[p.binding]))])),
+      rows: perGroup.flatMap((g) => g.rows.map((r) => [glabel(g.key), String(r.id), ...(nameProp ? [shown(nameProp, r.name)] : []), displayValue(rankProp!, r[b]), ...fieldProps.map((p) => shown(p, r[valueKey(p)]))])),
     };
     return {
       ...base,
@@ -777,7 +779,7 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     const cols = ["Customer", ...(nameProp ? ["Name"] : []), ...(rankProp ? [rankProp.label] : []), ...fieldProps.map((p) => p.label)];
     const table = {
       columns: cols,
-      rows: rs.map((r) => [String(r.id), ...(nameProp ? [shown(nameProp, r.name)] : []), ...(rankProp ? [displayValue(rankProp, r[rankProp.binding])] : []), ...fieldProps.map((p) => shown(p, r[p.binding]))]),
+      rows: rs.map((r) => [String(r.id), ...(nameProp ? [shown(nameProp, r.name)] : []), ...(rankProp ? [displayValue(rankProp, r[valueKey(rankProp)])] : []), ...fieldProps.map((p) => shown(p, r[valueKey(p)]))]),
     };
     const ids = rs.map((r) => String(r.id));
     return {

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { rowValues } from "@/lib/server/row-values";
 import { getLiteFromDb } from "@/lib/server/db";
 import { maskLite, masksFor, parseOntology, parseRole } from "@/lib/server/governance";
 
@@ -10,5 +11,6 @@ export async function POST(req: Request) {
   const ontology = parseOntology(body.ontology);
   const role = parseRole(body.role);
   const masked = masksFor(ontology, role);
-  return NextResponse.json({ masked, rows: (await getLiteFromDb()).map((p) => maskLite(p, masked)) });
+  const values = await rowValues(ontology, role);
+  return NextResponse.json({ masked, rows: (await getLiteFromDb()).map((p) => ({ ...maskLite(p, masked), ...values.get(p.id) })) });
 }

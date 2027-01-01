@@ -11,7 +11,7 @@ import type { Role } from "../ontology/types";
 import type { OrderFact } from "../profile/order-facts";
 import { toSnake } from "./layers";
 import type { EventFacts } from "../profile/event-facts";
-import { CAMPAIGN_EXPOSURE_COLUMNS, EMAIL_EVENT_COLUMNS, EVENT_CALENDAR_COLUMNS, ORDER_FACT_COLUMNS, PROFILE_COLUMNS, SOURCE_DAILY_VOLUME_COLUMNS, TICKET_COLUMNS, WEB_EVENT_COLUMNS, WEEKLY_FACT_COLUMNS } from "./agent-columns";
+import { CAMPAIGN_EXPOSURE_COLUMNS, EMAIL_EVENT_COLUMNS, EVENT_CALENDAR_COLUMNS, LOYALTY_CARD_COLUMNS, ORDER_FACT_COLUMNS, PROFILE_COLUMNS, SOURCE_DAILY_VOLUME_COLUMNS, TICKET_COLUMNS, WEB_EVENT_COLUMNS, WEEKLY_FACT_COLUMNS } from "./agent-columns";
 
 /** Marts besides profiles, orders and weekly facts: what refute reads, and the dated events checked SQL reads. */
 export interface AgentMarts {
@@ -75,6 +75,7 @@ export async function createAgentLayer(con: DuckDBConnection, lite: object[], or
       ["email_events", EMAIL_EVENT_COLUMNS, marts.events?.email, "One row per marketing email event (sent, open, click, bounce, unsubscribe) with its campaign and date, linked to the golden profile."],
       ["support_tickets", TICKET_COLUMNS, marts.events?.tickets, "One row per support ticket with the date it was opened, linked to the golden profile. Contact details stay in staging."],
       ["web_events", WEB_EVENT_COLUMNS, marts.events?.web, "One row per website or app event. Visitors who were not logged in have no profile_id."],
+      ["loyalty_cards", LOYALTY_CARD_COLUMNS, marts.events?.cards, "One row per loyalty card with its tier and points today, linked to the golden profile. The card number stays in staging."],
     ] as const) {
       await load(con, dir, `marts.${name}`, columns, [...(rows ?? [])]);
       await con.run(`COMMENT ON TABLE marts.${name} IS ${q(comment)}`);

@@ -5,7 +5,7 @@
  * Nothing personal is carried over. Names, emails and phone numbers stay in staging, and so do the
  * source systems' own ids of a person (subscriber, requester, device), which would identify them.
  */
-import { CAMPAIGNS } from "../data/reference";
+import { CAMPAIGNS, STORES } from "../data/reference";
 import { eventCalendarRows } from "../data/causal";
 import type { SourceTables } from "../data/types";
 import type { Profile } from "./types";
@@ -38,16 +38,25 @@ export interface WebEventFact {
   category: string | null;
   device: string;
 }
+export interface LoyaltyCardFact {
+  profileId: string | null;
+  joinedOn: string;
+  tier: string;
+  points: number;
+  homeStore: string;
+}
 export interface EventFacts {
   email: EmailEventFact[];
   tickets: TicketFact[];
   web: WebEventFact[];
+  /** One row per loyalty card. Not an event, but dated by its enrolment and linked the same way. */
+  cards: LoyaltyCardFact[];
 }
 
 const day = (ts: string) => ts.slice(0, 10);
 
 /** One row per source event that passed the contract checks. Events nobody can be linked to keep a null profile, so totals still match the source. */
-export function buildEventFacts(tables: Pick<SourceTables, "email_events" | "support_tickets" | "web_events">, profiles: Profile[]): EventFacts {
+export function buildEventFacts(tables: Pick<SourceTables, "email_events" | "support_tickets" | "web_events" | "loyalty_members">, profiles: Profile[]): EventFacts {
   const owner = new Map<string, string>();
   for (const p of profiles) for (const r of p.records) owner.set(r.key, p.id);
   const names = new Map<string, string>([...CAMPAIGNS.map((c): [string, string] => [c.id, c.name]), ...eventCalendarRows().map((e): [string, string] => [e.event_id, e.name])]);
@@ -65,5 +74,6 @@ export function buildEventFacts(tables: Pick<SourceTables, "email_events" | "sup
       firstResponseHours: t.first_response_hours,
     })),
     web: tables.web_events.map((e) => ({ eventId: e.event_id, profileId: e.user_id ? (owner.get(`shop:${e.user_id}`) ?? null) : null, eventDate: day(e.ts), eventAt: e.ts, eventType: e.event, category: e.category, device: e.device })),
+    cards: tables.loyalty_members.map((m) => ({ profileId: owner.get(`loyalty:${m.member_no}`) ?? null, joinedOn: m.joined_on, tier: m.tier, points: m.points, homeStore: STORES.find((s) => s.id === m.home_store)?.name ?? m.home_store })),
   };
 }

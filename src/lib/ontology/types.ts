@@ -18,8 +18,10 @@ export const BINDINGS = [
  * the order grain: only order metrics can use it, and the plan runs over orders, not customers.
  */
 export const ORDER_BINDINGS = ["order.channel", "order.storeName", "order.category", "order.status", "order.orderDate", "order.orderMonth", "order.netEur", "order.isFulfilled", "order.isReturned", "order.isPlaced"] as const;
-export type Binding = (typeof BINDINGS)[number] | (typeof ORDER_BINDINGS)[number];
-export const ALL_BINDINGS: readonly string[] = [...BINDINGS, ...ORDER_BINDINGS];
+/** The value is worked out per customer from the rows of a view: see OntProperty.rows (ADR 0053). */
+export const ROWS = "rows" as const;
+export type Binding = (typeof BINDINGS)[number] | (typeof ORDER_BINDINGS)[number] | typeof ROWS;
+export const ALL_BINDINGS: readonly string[] = [...BINDINGS, ...ORDER_BINDINGS, ROWS];
 /** The grain a binding is read on. */
 export const bindingGrain = (b: string): "customer" | "order" => (b.startsWith("order.") ? "order" : "customer");
 /**
@@ -35,6 +37,19 @@ export interface OntClass {
   description: string;
   owner: string;
   sourceTables: string[];
+  /** The view whose rows are this class (one row per ticket, per card). Built-in classes have theirs in views.ts. */
+  view?: string;
+}
+
+/** How the rows of a view become one value per customer. */
+export type RowCalc = "count" | "sum" | "avg" | "latest";
+export interface OntRows {
+  view: string;
+  calc: RowCalc;
+  /** The column to add up, average or take the latest of. A count has none. */
+  column?: string;
+  /** Only rows with this value count ("solved" tickets). */
+  where?: { column: string; value: string };
 }
 
 export interface OntProperty {
@@ -44,6 +59,8 @@ export interface OntProperty {
   synonyms: string[];
   description: string;
   binding: Binding | typeof PLANNED;
+  /** With binding "rows": which rows, and how they become one value per customer. */
+  rows?: OntRows;
   datatype: "string" | "number" | "boolean" | "enum" | "list" | "date";
   pii: PiiClass;
   filterable: boolean;

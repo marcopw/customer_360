@@ -220,6 +220,13 @@ const COLUMNS: Record<string, Columns> = {
     category: "Product category viewed. Empty when the event is not about a category",
     device: "desktop, mobile, ios_app or android_app",
   },
+  "marts.loyalty_cards": {
+    profile_id: PROFILE_ID,
+    joined_on: "Date the member enrolled",
+    tier: "Bronze, Silver or Gold",
+    points: "Points on this card today",
+    home_store: "Store where the card was handed out",
+  },
   "marts.event_calendar": {
     event_id: "Id of the event. Campaigns use their campaign id",
     name: "Short name shown in answers",

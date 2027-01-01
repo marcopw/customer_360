@@ -4,10 +4,11 @@ import { Download, FlaskConical, Pencil, Plus, Search, Trash2, Upload, X } from 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { compareRuns } from "@/lib/evals/compare";
 import type { EvalCase, EvalRun } from "@/lib/evals/runner";
-import { PLANNED, type Condition, type ElementKind, type OntPolicy, type Ontology, type Role } from "@/lib/ontology/types";
+import { PLANNED, type Condition, type ElementKind, type OntClass, type OntPolicy, type OntRows, type Ontology, type Role } from "@/lib/ontology/types";
 import { diffOntologies, elementCount, validateOntology, type ValidationIssue } from "@/lib/ontology/utils";
+import { classView, ROW_VIEWS, rowsWords } from "@/lib/ontology/rows";
 import { maturityFor } from "@/lib/ontology/maturity";
-import { ConditionBuilder, Creator, ModelMap, type CreatableKey, type NewElement } from "./ontology-builder";
+import { ConditionBuilder, Creator, ModelMap, ViewSelect, type CreatableKey, type NewElement } from "./ontology-builder";
 import { useApp } from "./providers";
 import { Badge, Card, Pill } from "./ui";
 
@@ -148,7 +149,7 @@ export function OntologyStudio() {
               Start a draft, open <span className="text-fg">Segments → Active customers</span>, add the synonym <span className="font-mono text-fg">shopped with us in the last year</span>, then save and evaluate. Or remove the consent policy and watch the governance questions fail.
             </p>
             <p className="mt-1 text-[13.5px] text-muted">
-              To extend the model, open <span className="text-fg">Map</span>, add a class such as <span className="text-fg">Product review</span> connected to Customer, and give it a property that is <span className="text-fg">planned</span>. The agent then knows the word, but says the data is not delivered yet instead of guessing.
+              To extend the model, open <span className="text-fg">Map</span>, add a class such as <span className="text-fg">Product review</span> connected to Customer, and give it a property that is <span className="text-fg">planned</span>. The agent then knows the word, but says the data is not delivered yet instead of guessing. Or let the class read a <span className="text-fg">view</span>, such as support tickets or loyalty cards, and say for each property how its rows become one value per customer.
             </p>
           </div>
           {!draft && (
@@ -368,7 +369,8 @@ function CaseList({ title, tone, cases }: { title: string; tone: "good" | "bad";
 
 function ElementView({ el, tab, editable, onEdit, onDelete }: { el: AnyEl; tab: ListKey; editable: boolean; onEdit: () => void; onDelete: () => void }) {
   const extra: string[] = [];
-  if (tab === "properties") extra.push(`binding ${String(el.binding)}`, `${String(el.datatype)}`, el.pii !== "none" ? `PII: ${String(el.pii)}` : "");
+  if (tab === "properties") extra.push(el.rows ? rowsWords(el.rows as OntRows) : `binding ${String(el.binding)}`, `${String(el.datatype)}`, el.pii !== "none" ? `PII: ${String(el.pii)}` : "");
+  if (tab === "classes") extra.push(`rows from ${classView(el as unknown as OntClass)?.id ?? "no view"}`);
   if (tab === "relations") extra.push(`${String(el.from)} → ${String(el.to)}`, String(el.cardinality));
   if (tab === "metrics") {
     const c = el.calc as { kind: string; property?: string; numerator?: string; denominator?: string };
@@ -424,7 +426,11 @@ function Editor({ el, tab, ont, onSave, onCancel }: { el: AnyEl; tab: ListKey; o
   const [pii, setPii] = useState(String(el.pii ?? "none"));
   const [roles, setRoles] = useState<Role[]>((el.roles as Role[]) ?? []);
   const [conds, setConds] = useState<Condition[]>((el.conditions as Condition[]) ?? []);
+  const [view, setView] = useState(String(el.view ?? ""));
   const [err, setErr] = useState<string | null>(null);
+
+  // a built-in class keeps its own view
+  const shippedView = ROW_VIEWS.some((v) => v.classId === el.id) || el.id === "customer";
 
   const addSyn = () => {
     const s = newSyn.trim().toLowerCase();
@@ -437,6 +443,7 @@ function Editor({ el, tab, ont, onSave, onCancel }: { el: AnyEl; tab: ListKey; o
     if ("definition" in el) patch.definition = text;
     else patch.description = text;
     if (tab === "properties") patch.pii = pii;
+    if (tab === "classes" && !shippedView) patch.view = view || undefined;
     if (tab === "policies") patch.roles = roles as unknown as OntPolicy["roles"];
     if (tab === "segments") {
       if (!conds.length) return setErr("A segment needs at least one condition.");
@@ -492,6 +499,7 @@ function Editor({ el, tab, ont, onSave, onCancel }: { el: AnyEl; tab: ListKey; o
           </select>
         </label>
       )}
+      {tab === "classes" && !shippedView && <ViewSelect value={view} onChange={setView} />}
       {tab === "segments" && (
         <div className="flex flex-col gap-1">
           <span className="text-[11.5px] uppercase tracking-wider text-faint">Conditions (executable definition, all must hold)</span>

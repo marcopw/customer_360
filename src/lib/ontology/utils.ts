@@ -1,30 +1,14 @@
 import type { ElementKind, Ontology, OntSegment } from "./types";
+import { classView, isRows, rowsProblem, rowView } from "./rows";
+import { relationPath } from "./path";
 import { ALL_BINDINGS, PLANNED } from "./types";
+
+export { relationPath };
 
 export interface ValidationIssue {
   level: "error" | "warning";
   element: string;
   message: string;
-}
-
-/** Shortest relation path from one class to another (relations are traversable both ways). */
-export function relationPath(o: Ontology, from: string, to: string): string[] | null {
-  if (from === to) return [];
-  const queue: { cls: string; path: string[] }[] = [{ cls: from, path: [] }];
-  const seen = new Set([from]);
-  while (queue.length) {
-    const { cls, path } = queue.shift()!;
-    for (const r of o.relations) {
-      const next = r.from === cls ? r.to : r.to === cls ? r.from : null;
-      if (!next || seen.has(next)) continue;
-      if (!o.classes.some((c) => c.id === next)) continue;
-      const np = [...path, r.id];
-      if (next === to) return np;
-      seen.add(next);
-      queue.push({ cls: next, path: np });
-    }
-  }
-  return null;
 }
 
 export function validateOntology(o: Ontology): ValidationIssue[] {
@@ -40,9 +24,16 @@ export function validateOntology(o: Ontology): ValidationIssue[] {
     if (p.binding === PLANNED) issues.push({ level: "warning", element: p.id, message: `"${p.label}" is planned: not bound to a column yet, so the agent will abstain on questions that need it` });
     else if (!ALL_BINDINGS.includes(p.binding)) issues.push({ level: "error", element: p.id, message: `Unknown data binding "${p.binding}"` });
     if (p.binding === PLANNED) continue;
+    if (isRows(p)) {
+      const wrong = rowsProblem(p);
+      const view = classView(o.classes.find((c) => c.id === p.classId));
+      if (wrong) issues.push({ level: "error", element: p.id, message: wrong });
+      else if (view?.id !== p.rows!.view) issues.push({ level: "error", element: p.id, message: `"${p.label}" reads ${p.rows!.view}, but its class ${view ? `reads ${view.id}` : "has no view"}` });
+    }
     if (classIds.has(p.classId) && p.classId !== "customer" && !relationPath(o, "customer", p.classId))
       issues.push({ level: "warning", element: p.id, message: `"${p.label}" is unreachable: no relation path from Customer to ${p.classId}` });
   }
+  for (const c of o.classes) if (c.view !== undefined && !rowView(c.view)) issues.push({ level: "error", element: c.id, message: `Class "${c.label}" reads "${c.view}", which is not one of the views a class can use` });
   for (const c of o.classes)
     if (c.id !== "customer" && classIds.has("customer") && !relationPath(o, "customer", c.id))
       issues.push({ level: "warning", element: c.id, message: `Class "${c.label}" is not connected to Customer. Add a relation, or the agent cannot use it.` });

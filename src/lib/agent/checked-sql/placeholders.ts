@@ -5,10 +5,11 @@
  * with markers, for the checks, and one with the definitions, to run.
  */
 import type { Ontology, OntMetric, OntProperty, Role } from "../../ontology/types";
-import { PLANNED } from "../../ontology/types";
+import { PLANNED, ROWS } from "../../ontology/types";
 import { viewsOf } from "../../ontology/views";
 import { toSnake } from "../../warehouse/layers";
-import { columnOf, conditionSql, metricSql, Params } from "../sql";
+import { columnOf, conditionSql, customersFrom, metricProps, metricSql, Params } from "../sql";
+import { rowsColumn } from "../../ontology/rows";
 import { propertyGrain } from "../validate";
 import type { MetricPlace } from "./analyze";
 
@@ -21,7 +22,7 @@ export interface Placeholder {
 }
 
 /** The view column a property reads, as view.column. */
-export const columnId = (binding: string) => (binding.startsWith("order.") ? `order_facts.${toSnake(binding.slice(6))}` : `customers.${toSnake(binding)}`);
+export const columnId = ({ binding, id }: Pick<OntProperty, "binding" | "id">) => (binding === ROWS ? `customers.${rowsColumn({ id })}` : binding.startsWith("order.") ? `order_facts.${toSnake(binding.slice(6))}` : `customers.${toSnake(binding)}`);
 
 const KINDS = ["segment", "ranking", "metric"];
 
@@ -98,16 +99,25 @@ export function expand(sql: string, placeholders: Placeholder[], places: Map<num
   let n = -1;
   const body = sql.replace(PLACEHOLDER, () => {
     const p = placeholders[++n];
-    if (p.kind === "segment") return `(SELECT c.id FROM ${role}.customers c${customersWhere(o.segments.find((s) => s.id === p.id)!.conditions, o, params)})`;
+    const ofConditions = (cs: { property: string }[]) => cs.map((c) => propertyOf(c.property, o));
+    if (p.kind === "segment") {
+      const { conditions } = o.segments.find((s) => s.id === p.id)!;
+      return `(SELECT c.id FROM ${customersFrom(role, ofConditions(conditions), params)} c${customersWhere(conditions, o, params)})`;
+    }
     if (p.kind === "ranking") {
       const r = o.rankings.find((x) => x.id === p.id)!;
       const col = columnOf(propertyOf(r.property, o));
       if (!col.startsWith("c.")) throw new Error(`"${r.label}" ranks on an order property, so it can't rank customers.`);
       const where = customersWhere(r.conditions ?? [], o, params);
-      return `(SELECT c.id AS profile_id, row_number() OVER (ORDER BY ${col} ${r.order === "asc" ? "ASC" : "DESC"}, c.id) AS position FROM ${role}.customers c${where}${where ? " AND" : " WHERE"} ${col} IS NOT NULL)`;
+      return `(SELECT c.id AS profile_id, row_number() OVER (ORDER BY ${col} ${r.order === "asc" ? "ASC" : "DESC"}, c.id) AS position FROM ${customersFrom(role, [propertyOf(r.property, o), ...ofConditions(r.conditions ?? [])], params)} c${where}${where ? " AND" : " WHERE"} ${col} IS NOT NULL)`;
     }
     return metricOn(o.metrics.find((m) => m.id === p.id)!, places.get(n)!, o, params);
   });
-  const views = viewsOf(o).map((v) => `${v.id} AS (SELECT ${v.columns.map((c) => c.id).join(", ")} FROM ${role}.${v.id})`);
+  // a metric over rows needs its per-customer value on the customers view
+  const ofRows = placeholders.flatMap((p, i) => (p.kind === "metric" && places.get(i)?.view === "customers" ? metricProps(o.metrics.find((m) => m.id === p.id), o) : [])).filter((p): p is OntProperty => p?.binding === ROWS);
+  const views = viewsOf(o).map((v) => {
+    const extra = v.id === "customers" ? [...new Set(ofRows.map(rowsColumn))] : [];
+    return `${v.id} AS (SELECT ${[...v.columns.map((c) => c.id), ...extra].join(", ")} FROM ${extra.length ? customersFrom(role, ofRows, params) : `${role}.${v.id}`})`;
+  });
   return { sql: `WITH ${views.join(",\n")}\nSELECT * FROM (\n${body}\n) AS answer LIMIT ${maxRows}`, params: params.values };
 }

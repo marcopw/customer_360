@@ -17,6 +17,10 @@ import { columnId, type Placeholder } from "./placeholders";
 /** Words that judge without saying by which measure. Unless the ontology defines them, the user picks the reading. */
 const JUDGEMENTS = new Set(["popular", "engaged", "good", "bad", "healthy", "important", "interesting", "strong", "weak", "successful"]);
 
+const idOf = (id: string, o: Ontology) => {
+  const p = o.properties.find((x) => x.id === id);
+  return p ? columnId(p) : "";
+};
 const measured = (m: OntMetric): string[] => (m.calc.kind === "count" ? [] : m.calc.kind === "ratio" ? [m.calc.numerator, m.calc.denominator] : [m.calc.property]);
 
 /** The question's judgement word that the ontology does not define, if any. */
@@ -64,7 +68,7 @@ export function termProblem(question: string, a: Analysis, placeholders: Placeho
       if (used.length) return `{{segment:${s.id}}} is there, but inside NOT, OR or an outer join, so "${l.text}" does not narrow the answer. Put it in WHERE with AND.`;
       if (s.campaign && (a.read.has("email_events.campaign_id") || a.read.has("email_events.campaign_name"))) continue;
       const only = s.conditions.length === 1 ? s.conditions[0] : undefined;
-      const binding = only && o.properties.find((p) => p.id === only.property)?.binding;
+      const binding = only && o.properties.find((p) => p.id === only.property);
       if (only?.op === "=" && binding && a.read.has(columnId(binding)) && (typeof only.value !== "string" || literals.has(only.value.toLowerCase()) || a.columns.some((c) => c.origin.id === columnId(binding)))) continue;
       if (readsTheFact(s, a, o)) continue;
       return `The question names "${l.text}", which the ontology defines as the segment "${s.label}" (${s.definition.replace(/\.$/, "")}). Use {{segment:${s.id}}}, not a definition of your own.`;
@@ -73,7 +77,7 @@ export function termProblem(question: string, a: Analysis, placeholders: Placeho
       const m = o.metrics.find((x) => x.id === r.id)!;
       if (m.unit === "count" || m.calc.kind === "count") continue; // a count is what the rows are; the views define those
       if (metrics.has(m.id) || (m.orderGrain && metrics.has(m.orderGrain.metric))) continue;
-      const cols = measured(m).map((id) => columnId(o.properties.find((p) => p.id === id)?.binding ?? ""));
+      const cols = measured(m).map((id) => idOf(id, o));
       // a measure can also be a condition ("customers with revenue above 500"), but not a sum or average of the model's own
       if (m.calc.kind !== "ratio" && cols.every((c) => columns.has(c) && a.read.has(c) && !a.ownSums.has(c))) continue;
       return `The question asks for "${l.text}", which the ontology defines as the metric "${m.label}". Use {{metric:${m.id}}}${m.orderGrain ? " (on order_facts it counts orders, on customers it uses the totals)" : ""} instead of a calculation of your own.`;

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { CATEGORIES } from "@/lib/data/reference";
 import type { Condition, Ontology } from "@/lib/ontology/types";
+import { valueKey } from "@/lib/ontology/rows";
 import { baseSegments, disjoint } from "@/lib/ontology/utils";
 import { NBA_RULES } from "@/lib/profile/nba-rules";
 import type { ProfileLite } from "@/lib/profile/types";
@@ -22,7 +23,7 @@ const CHANNELS: { id: Channel; label: string; note: string }[] = [
 function matches(row: ProfileLite, c: Condition, o: Ontology): boolean {
   const prop = o.properties.find((p) => p.id === c.property);
   if (!prop) return false;
-  const v = (row as unknown as Record<string, unknown>)[prop.binding];
+  const v = (row as unknown as Record<string, unknown>)[valueKey(prop)];
   if (c.op === "contains") return Array.isArray(v) && v.includes(c.value);
   if (v === null || v === undefined) return false;
   switch (c.op) {
