@@ -83,8 +83,8 @@ describe("detect and decompose", () => {
     expect(july.text).not.toMatch(/win-back/i);
     const unscoped = await ask("Why did repeat orders rise in April and May?");
     expect(unscoped.plan?.country).toBeUndefined();
-    expect(unscoped.label).not.toBe("NL spring email campaign");
-    expect(unscoped.evidence?.grade).not.toBe("Tested");
+    // The Netherlands carries most of the company-wide rise, so the campaign is named, but never as tested for the whole company.
+    expect(unscoped.evidence?.grade).toBe("Supported");
     expect(unscoped.text).toMatch(/NL spring email campaign/);
     expect(unscoped.text).not.toMatch(/win-back/i);
     const mismatch = await ask("Refute the NL spring email campaign for Belgian repeat orders in April and May");

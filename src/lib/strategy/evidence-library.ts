@@ -24,7 +24,7 @@ export const EVIDENCE_LIBRARY: LibraryEntry[] = [
     leverId: "spring_email",
     country: "DE",
     measuredOn: "2026-11-30",
-    finding: "No effect: -0.058 repeat orders per customer (-0.376 to 0.261) against a 40% random holdout.",
+    finding: "No effect: -0.194 repeat orders per customer (-0.469 to 0.082) against a 40% random holdout.",
   },
 ];
 

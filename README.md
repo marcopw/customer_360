@@ -8,9 +8,9 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 
 | | |
 |---|---|
-| Raw source rows | ~50,000 across 8 tables, with 1,900 planted defects |
-| Identity records → golden profiles | 5,084 → 1,643 (1,500 real people in the answer key) |
-| Matching quality | F1 96.1%, precision 99.4%, unsupervised, on Dutch, Flemish and German names |
+| Raw source rows | ~64,000 across 8 tables, with 2,400 planted defects |
+| Identity records → golden profiles | 5,058 → 1,614 (1,500 real people in the answer key) |
+| Matching quality | F1 96.7%, precision 99.7%, unsupervised, on Dutch, Flemish and German names |
 | Warehouse | One DuckDB file: raw, staging, core, marts and masked role views (33 tables, 30 views) |
 | Agent eval score | 43% → 83% → 99% as the ontology matures (same agent, same data, 102 golden questions) |
 | Full rebuild | about 3 seconds, including the DuckDB file |
