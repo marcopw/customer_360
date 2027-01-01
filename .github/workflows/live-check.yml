@@ -1,9 +1,15 @@
 name: Check the live site
 
-# One question through Mistral a day, plus failures and cost from Langfuse (ADR 0049).
+# The daily run calls no paid model: it asks the free parser and reads failures and cost from Langfuse (ADR 0049).
+# Only a person who starts it by hand can have it ask Mistral one question.
 # A problem opens an issue for the owner, so GitHub sends a message. It closes by itself once all is well.
 on:
   workflow_dispatch:
+    inputs:
+      ask_mistral:
+        description: Also ask Mistral one question (costs about a cent)
+        type: boolean
+        default: false
   schedule:
     - cron: "23 6 * * *"
 
@@ -26,6 +32,7 @@ jobs:
       - run: npm ci
       - id: check
         env:
+          ASK_MISTRAL: ${{ github.event_name == 'workflow_dispatch' && inputs.ask_mistral }}
           LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
           LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
         run: npm run live-check

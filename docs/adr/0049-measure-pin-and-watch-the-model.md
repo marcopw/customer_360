@@ -14,13 +14,15 @@ Mistral has also announced that Medium 3.5, the model behind that name, stops on
 * **Pinned:** `mistral-medium-3-5`, the same model as before. `MISTRAL_MODEL` can still override it.
 * **Measured:** `npm run evals:model` asks a real model 145 everyday questions and compares each answer with a
   hand-written query. An answer is right, wrong or missing. 16 questions have no answer in the data, so refusing is right.
-* It costs money, so it is not in CI. The workflow "Measure the language model" runs it on request and once a month. It
-  stops at $5 and works for Medium 3.5 and Large 4.
+* **Nothing that costs Mistral credit starts by itself** (Marco, 2027-01-01). The workflow "Measure the language model"
+  has no schedule and no other trigger: a person starts it. It stops at $5 and works for Medium 3.5 and Large 4. A test
+  guards this rule for every workflow.
 * **Accepted score:** `evals/model-baseline.json`. A run fails when right answers drop more than 5 points below it, or
   wrong answers rise more than 3 points above it. It is empty until Marco accepts a first score.
-* **Watched:** the workflow "Check the live site" asks one simple question a day, through Mistral and through the parser,
-  and reads the last 24 hours from Langfuse. It opens an issue for the owner when Mistral does not answer, the answers
-  differ, the model is not the pinned one, 3 or more questions failed, or the cost passed $1. It closes the issue itself.
+* **Watched:** the workflow "Check the live site" asks the free parser one simple question a day and reads the last
+  24 hours from Langfuse. It opens an issue for the owner when Ask does not answer, the model is not the pinned one, 3 or
+  more questions failed, or the cost passed $1. It closes the issue itself. Started by hand, it can also ask Mistral one
+  question.
 * **Priced per model:** the daily budget weighs tokens with the prices of the model in use.
 
 ## Alternatives
@@ -31,7 +33,8 @@ Mistral has also announced that Medium 3.5, the model behind that name, stops on
 ## Consequences
 
 * The check's issue and log are public, like the repository. They hold counts and cost, never a visitor's question.
-* The daily question uses one of the 150 free requests and shows up in Langfuse.
+* A Mistral outage is only seen once visitors' questions fail. Without visitors nobody is told.
+* The daily question shows up in Langfuse, answered by the parser.
 * GitHub pauses scheduled workflows in a public repository after 60 days without activity.
 * The questions may not be used to tune prompts or parser rules. Then they no longer measure anything.
 * Checked SQL with an unnamed column, such as `SELECT count(*)`, was shown as "no value". Trying out the measurement

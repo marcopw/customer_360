@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { isStrategyQuestion } from "@/lib/agent/planner";
 import type { AgentAnswer } from "@/lib/agent/types";
@@ -57,7 +57,17 @@ describe("scoring a real model (ADR 0049)", () => {
 
 describe("the daily check of the live site (ADR 0049)", () => {
   const ok = { expectedModel: "m-1", liveModel: "m-1", mistral: { status: "answered", engine: "mistral", value: 5 }, parser: { status: "answered", engine: "deterministic", value: 5 } };
-  it("is quiet when all is well", () => expect(probeProblems(ok)).toEqual([]));
+  it("is quiet when all is well, also when Mistral was not asked", () => {
+    expect(probeProblems(ok)).toEqual([]);
+    expect(probeProblems({ ...ok, mistral: undefined })).toEqual([]);
+  });
+  it("never spends money by itself: no workflow that holds the Mistral key or asks Mistral starts without a person", () => {
+    for (const f of readdirSync(".github/workflows")) {
+      const text = readFileSync(`.github/workflows/${f}`, "utf8");
+      if (/MISTRAL_API_KEY|ANTHROPIC_API_KEY|evals:model/.test(text)) expect(text.slice(0, text.indexOf("jobs:")), f).not.toMatch(/^ {2}(schedule|push|pull_request\w*|workflow_run|issues|issue_comment):/m);
+      if (/ASK_MISTRAL/.test(text)) expect(text).toContain("ASK_MISTRAL: ${{ github.event_name == 'workflow_dispatch' && inputs.ask_mistral }}");
+    }
+  });
   it("sees a silent fallback, another model and another answer", () => {
     expect(probeProblems({ ...ok, mistral: { status: "answered", engine: "deterministic", value: 5, notice: "Mistral could not be reached." } })).toEqual(["Mistral did not answer: Mistral could not be reached."]);
     expect(probeProblems({ ...ok, liveModel: "m-latest" })[0]).toMatch(/MISTRAL_MODEL/);

@@ -1,6 +1,6 @@
 /**
- * Daily check of the live site (ADR 0049): asks one simple question through Mistral and one through
- * the parser, and reads yesterday's failures and cost from Langfuse when its keys are set.
+ * Daily check of the live site (ADR 0049): asks the free parser one simple question and reads yesterday's failures and cost from Langfuse when its keys are set.
+ * It asks Mistral too only with ASK_MISTRAL=true, because that costs money and nothing paid may start by itself.
  * Problems go to live-check.md, which the workflow puts in an issue. It never prints a visitor's question.
  */
 import { appendFileSync, writeFileSync } from "node:fs";
@@ -24,9 +24,12 @@ try {
   const status = (await json(`${site}/api/ai-status`)) as { challenge: string; questionsLogged?: boolean; providers: { id: string; model: string; available: boolean }[] };
   const live = status.providers.find((p) => p.id === "mistral" && p.available);
   const parser = await ask("deterministic");
-  // the site's bot check refuses an answer that comes faster than a person types
-  await new Promise((r) => setTimeout(r, 2500));
-  const mistral = await ask("mistral", status.challenge);
+  let mistral: SiteAnswer | undefined;
+  if (process.env.ASK_MISTRAL === "true") {
+    // the site's bot check refuses an answer that comes faster than a person types
+    await new Promise((r) => setTimeout(r, 2500));
+    mistral = await ask("mistral", status.challenge);
+  } else notes.push("Mistral was not asked, so this check cost nothing.");
   problems.push(...probeProblems({ expectedModel: PINNED_MODEL, liveModel: live?.model, mistral, parser }));
   if (!status.questionsLogged) problems.push("The site does not send questions to Langfuse.");
 } catch (e) {

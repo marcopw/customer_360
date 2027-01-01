@@ -1,6 +1,6 @@
 name: Measure the language model
 
-# Spends Mistral credit (ADR 0049): on request, and once a month with the pinned version.
+# Spends Mistral credit, so only a person can start it (ADR 0049). Never add a schedule, push or pull request trigger.
 on:
   workflow_dispatch:
     inputs:
@@ -13,8 +13,6 @@ on:
         description: Number of questions (empty for all)
         type: string
         default: ""
-  schedule:
-    - cron: "17 6 1 * *"
 
 permissions:
   contents: read

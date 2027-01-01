@@ -10,7 +10,8 @@ export interface Probe {
   /** The pinned model in the code. */
   expectedModel: string;
   liveModel?: string;
-  mistral: SiteAnswer;
+  /** Absent when Mistral was not asked, which is the case in every run that starts by itself. */
+  mistral?: SiteAnswer;
   parser: SiteAnswer;
 }
 export interface Usage {
@@ -24,7 +25,9 @@ export const LIMITS = { failedQuestions: 3, usdPerDay: 1 };
 export function probeProblems(p: Probe): string[] {
   const out: string[] = [];
   if (p.parser.status !== "answered") out.push("Ask does not answer a simple question, also without a language model.");
-  if (p.mistral.engine !== "mistral") out.push(`Mistral did not answer: ${p.mistral.notice ?? "the site gave no reason"}`);
+  if (!p.mistral) {
+    // not asked: nothing to judge
+  } else if (p.mistral.engine !== "mistral") out.push(`Mistral did not answer: ${p.mistral.notice ?? "the site gave no reason"}`);
   else if (p.mistral.status !== "answered") out.push("Mistral did not answer a simple question.");
   else if (p.parser.status === "answered" && p.mistral.value !== p.parser.value) out.push(`Mistral and the parser disagree on a simple count: ${p.mistral.value} against ${p.parser.value}.`);
   if (p.liveModel !== p.expectedModel) out.push(`The site runs ${p.liveModel ?? "no Mistral model"}, and the code pins ${p.expectedModel}. Check MISTRAL_MODEL in Vercel.`);
