@@ -4,13 +4,13 @@
  */
 import { NBA_RULES } from "./nba-rules";
 import { AS_OF, daysBetween } from "../data/random";
-import { eur } from "../money";
 import { postcodeCountry } from "../resolution/normalize";
-import { CAMPAIGNS, CATEGORIES, CITIES, COUNTRY_NAMES, STORES } from "../data/reference";
+import { CATEGORIES, CITIES, COUNTRY_NAMES, STORES } from "../data/reference";
 import type { SourceTables } from "../data/types";
 import type { IdentityRecord } from "../resolution/records";
 import { surviveIdentity } from "../resolution/survivorship";
-import type { Profile, ProfileLite, Segment, TimelineEvent } from "./types";
+import { buildTimeline, campaignsWithOpens } from "./timeline";
+import type { Profile, ProfileLite, Segment } from "./types";
 
 const round2 = (x: number) => Math.round(x * 100) / 100;
 const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
@@ -53,6 +53,7 @@ export function buildProfiles(
     tables.web_events.filter((e) => e.user_id),
     (e) => e.user_id!,
   );
+  const trackedCampaigns = campaignsWithOpens(tables.email_events);
   const loyaltyById = new Map(tables.loyalty_members.map((m) => [m.member_no, m]));
 
   const profiles: Profile[] = [];
@@ -81,10 +82,13 @@ export function buildProfiles(
     const firstDays = dates.length ? daysBetween(dates[0], AS_OF) : null;
 
     // ---- loyalty ----
-    const loy = ids("loyalty")
+    // Tier and home store come from the card with the highest balance; the points of all cards add up.
+    const cards = ids("loyalty")
       .map((x) => loyaltyById.get(x))
       .filter((m) => m !== undefined)
-      .sort((a, b) => b.points - a.points)[0];
+      .sort((a, b) => b.points - a.points);
+    const loy = cards[0];
+    const loyaltyPoints = cards.reduce((sum, m) => sum + m.points, 0);
 
     // ---- support ----
     const tickets = ids("support").flatMap((r) => ticketsByReq.get(r) ?? []);
@@ -162,7 +166,7 @@ export function buildProfiles(
         byChannel,
         shopAccounts: shopIds.length,
       },
-      loyalty: loy ? { tier: loy.tier, points: loy.points, homeStore: STORES.find((s) => s.id === loy.home_store)?.name ?? loy.home_store } : null,
+      loyalty: loy ? { tier: loy.tier, points: loyaltyPoints, homeStore: STORES.find((s) => s.id === loy.home_store)?.name ?? loy.home_store } : null,
       support: { tickets: tickets.length, open: openTickets, avgCsat, lastTicket: tickets.map((t) => t.created_at).sort().pop() ?? null, lowCsat },
       email: { status: emailStatus, sent, opens, clicks, openRate: sent ? round2(opens / sent) : 0, clickRate: sent ? round2(clicks / sent) : 0 },
       web: {
@@ -184,7 +188,7 @@ export function buildProfiles(
       nba: { action: "", reason: "", channel: "", rule: "", inputs: [] },
       consent: { email: identity.emailConsent.value, rule: identity.emailConsent.rule, conflict: identity.emailConsent.conflict },
       dqFlags,
-      timeline: buildTimeline(orders, tickets, evs, web, loy?.joined_on ?? null),
+      timeline: buildTimeline(orders, tickets, evs, web, loy, trackedCampaigns),
       truthPersons: [...new Set(recs.map((r) => recordToPerson[r.key]).filter(Boolean))],
     };
     profiles.push(profile);
@@ -250,34 +254,6 @@ export function nextBestAction(p: Profile, highValueClv: number): Profile["nba"]
   }
 }
 
-function buildTimeline(
-  orders: SourceTables["shop_orders"],
-  tickets: SourceTables["support_tickets"],
-  emails: SourceTables["email_events"],
-  web: SourceTables["web_events"],
-  loyaltyJoined: string | null,
-): TimelineEvent[] {
-  const ev: TimelineEvent[] = [];
-  for (const o of orders)
-    ev.push({ ts: o.order_date, system: "E-commerce", type: o.status === "fulfilled" ? "Order" : `Order ${o.status}`, detail: `${catLabel(o.category)}, ${eur(o.total_eur, 2)} via ${o.channel}` });
-  for (const t of tickets) ev.push({ ts: t.created_at, system: "Support", type: "Ticket", detail: `${t.category} by ${t.channel}${t.csat ? `, CSAT ${t.csat}` : ""}` });
-  for (const e of emails)
-    if (e.type !== "sent")
-      ev.push({ ts: e.ts, system: "Email", type: e.type[0].toUpperCase() + e.type.slice(1), detail: CAMPAIGNS.find((c) => c.id === e.campaign_id)?.name ?? "Preference centre" });
-  const days = new Set<string>();
-  for (const w of web) {
-    const d = w.ts.slice(0, 10);
-    if (days.has(d) || w.ts > AS_OF.toISOString()) continue;
-    days.add(d);
-    ev.push({ ts: w.ts, system: "Web and app", type: "Visit", detail: `${w.device.replace("_", " ")}${w.category ? `, browsed ${catLabel(w.category).toLowerCase()}` : ""}` });
-  }
-  if (loyaltyJoined) ev.push({ ts: `${loyaltyJoined}T12:00:00Z`, system: "Loyalty", type: "Joined", detail: "Enrolled in Kestrel Rewards" });
-  return ev
-    .filter((e) => e.ts <= AS_OF.toISOString())
-    .sort((a, b) => b.ts.localeCompare(a.ts))
-    .slice(0, 30);
-}
-
 function cityFromPostcode(pc: string | null): string | null {
   const country = postcodeCountry(pc);
   if (!country) return null;
@@ -326,6 +302,7 @@ export function toLite(p: Profile): ProfileLite {
     emailConsent: p.consent.email,
     consentConflict: p.consent.conflict,
     loyaltyTier: p.loyalty?.tier ?? null,
+    loyaltyPoints: p.loyalty?.points ?? null,
     tickets: p.support.tickets,
     avgCsat: p.support.avgCsat,
     sources: p.sources,

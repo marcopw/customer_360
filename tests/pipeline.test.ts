@@ -5,10 +5,13 @@ import { agentDbFor } from "@/lib/warehouse/agent-db";
 import { answerDeterministic } from "@/lib/agent/planner";
 import { buildGoldenSet } from "@/lib/evals/golden";
 import { runEvals } from "@/lib/evals/runner";
+import type { Ontology } from "@/lib/ontology/types";
 import { V1, V2, V3 } from "@/lib/ontology/versions";
 import { validateOntology } from "@/lib/ontology/utils";
 import { runPipeline, type PipelineOutput } from "@/lib/pipeline";
+import { buildProfiles, toLite } from "@/lib/profile/build";
 import { NBA_RULES } from "@/lib/profile/nba-rules";
+import { buildIdentityRecords } from "@/lib/resolution/records";
 import { profileTable } from "@/lib/models/profile-schema";
 
 let r: PipelineOutput;
@@ -52,6 +55,35 @@ describe("end-to-end pipeline", () => {
       if (p.identity.email.value) expect(p.identity.email.sourceKey).toBeTruthy();
       if (p.consent.conflict) expect(p.consent.email).toBe(false);
     }
+  });
+});
+
+describe("loyalty points on the customer summary", () => {
+  it("adds up every card of a customer and stays empty without one", () => {
+    // nobody in the generated data holds two cards, so give one member a second card
+    const { clean } = r.warehouse;
+    const identities = buildIdentityRecords(clean);
+    const i = identities.findIndex((x) => x.source === "loyalty");
+    const card = clean.loyalty_members.find((m) => m.member_no === identities[i].sourceId)!;
+    const second = { ...card, member_no: "LY-SECOND", points: 250 };
+    const tables = { ...clean, loyalty_members: [...clean.loyalty_members, second] };
+    const all = [...identities, { ...identities[i], key: "loyalty:LY-SECOND", sourceId: "LY-SECOND" }];
+    const people = buildProfiles(tables, all, Int32Array.from([...identities.map((_, n) => n), i]), {}).map(toLite);
+    expect(people.filter((p) => p.records === 2).map((p) => p.loyaltyPoints)).toEqual([card.points + 250]);
+    expect(people.filter((p) => !p.sources.includes("loyalty")).every((p) => p.loyaltyPoints === null)).toBe(true);
+  });
+
+  it("can be bound to a property of a new class and answered", async () => {
+    const o: Ontology = JSON.parse(JSON.stringify(V3));
+    o.classes.push({ id: "points_account", label: "Points account", synonyms: ["points accounts"], description: "", owner: "Retail Operations", sourceTables: [] });
+    o.relations.push({ id: "customer_has_points_account", from: "customer", to: "points_account", label: "has", synonyms: [], cardinality: "1:1" });
+    o.properties.push({ id: "points_balance", classId: "points_account", label: "Points balance", synonyms: ["points balance"], description: "", binding: "loyaltyPoints", datatype: "number", pii: "none", filterable: true, groupable: false });
+    o.metrics.push({ id: "average_points_balance", label: "Average points balance", synonyms: ["average points balance"], description: "", calc: { kind: "avg", property: "points_balance" }, unit: "number" });
+    expect(validateOntology(o).filter((i) => i.level === "error")).toEqual([]);
+    const a = await answerDeterministic("What is the average points balance?", o, db, "analyst");
+    const members = r.lite.flatMap((p) => (p.loyaltyPoints === null ? [] : [p.loyaltyPoints]));
+    expect(a.status).toBe("answered");
+    expect(a.value).toBeCloseTo(members.reduce((s, n) => s + n, 0) / members.length, 3);
   });
 });
 
