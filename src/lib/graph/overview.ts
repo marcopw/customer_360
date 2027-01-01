@@ -8,6 +8,7 @@ import { CATEGORIES } from "../data/reference";
 import { eur } from "../money";
 import type { Ontology } from "../ontology/types";
 import type { ProfileLite } from "../profile/types";
+import { ownClasses, ownCount, OWN_CLASS } from "./own-classes";
 import type { GEdge, GNode, Graph } from "./build";
 
 export type SizeBy = "customers" | "revenue";
@@ -28,7 +29,7 @@ const hasProp = (o: Ontology, id: string) => o.properties.some((p) => p.id === i
 const SOURCE_NAME: Record<string, string> = { crm: "CRM", shop: "E-commerce", loyalty: "Loyalty and POS", support: "Customer support", esp: "Email platform" };
 
 /** Which customers a node of the overview stands for. */
-export function membersOf(nodeId: string, rows: ProfileLite[]): ProfileLite[] {
+export function membersOf(nodeId: string, rows: ProfileLite[], o?: Ontology): ProfileLite[] {
   const [kind, ...rest] = nodeId.split(":");
   const v = rest.join(":");
   switch (kind) {
@@ -46,6 +47,10 @@ export function membersOf(nodeId: string, rows: ProfileLite[]): ProfileLite[] {
       return rows.filter((r) => r.sources.includes(v as ProfileLite["sources"][number]));
     case "int":
       return rows.filter((r) => (v === "tickets" ? r.tickets > 0 : v === "loyalty" ? !!r.loyaltyTier : v === "email" ? r.emailSent > 0 : r.sessions30d > 0));
+    case "class": {
+      const own = o && ownClasses(o).find((x) => x.c.id === v);
+      return own ? rows.filter((r) => ownCount(own, r as unknown as Record<string, unknown>) > 0) : [];
+    }
     case "household":
       return rows.filter((r) => r.householdSize > 1);
     default:
@@ -59,7 +64,7 @@ export function overviewGraph(o: Ontology, rows: ProfileLite[], sizeBy: SizeBy =
   const total = rows.length;
   const totalRevenue = rows.reduce((s, r) => s + r.revenue, 0);
   const add = (id: string, type: string, label: string, relation: string, relLabel: string, from = "all") => {
-    const m = membersOf(id, rows);
+    const m = membersOf(id, rows, o);
     if (m.length === 0) return;
     const revenue = m.reduce((s, r) => s + r.revenue, 0);
     nodes.push({
@@ -107,6 +112,14 @@ export function overviewGraph(o: Ontology, rows: ProfileLite[], sizeBy: SizeBy =
   if (hasClass(o, "email_engagement") && hasRel(o, "customer_receives_email")) add("int:email", "email_engagement", "Email engagement", "customer_receives_email", "receives");
   if (hasClass(o, "web_session") && hasRel(o, "customer_has_session")) add("int:web", "web_session", "Recent web visits", "customer_has_session", "visits");
   if (hasClass(o, "household") && hasRel(o, "customer_in_household")) add("household", "household", "Shared households", "customer_in_household", "lives in");
+
+  // the visitor's own classes hang off the class they are connected to, when that is drawn
+  for (const x of ownClasses(o)) add(`class:${x.c.id}`, OWN_CLASS, x.c.label, x.relation.id, x.relation.label);
+  for (const x of ownClasses(o)) {
+    const edge = edges.find((e) => e.target === `class:${x.c.id}`);
+    const parent = nodes.find((n) => n.id === `class:${x.parent}` || n.type === x.parent);
+    if (edge && parent) edge.source = parent.id;
+  }
 
   // product categories hang off the segments whose customers buy them (multi-hop: customer, order, category)
   if (hasClass(o, "product_category") && hasRel(o, "order_contains_category") && hasClass(o, "order")) {
