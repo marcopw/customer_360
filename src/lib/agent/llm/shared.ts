@@ -13,8 +13,9 @@ import { disjoint } from "../../ontology/utils";
 import { offersInsteadOfRunning } from "../follow-up";
 import { buildLexicon, linkTokens, planQuestion, tokenize } from "../planner";
 import { AS_OF_DATE, periodWindows } from "../calendar";
-import { campaignNames, type CheckedRun, hasViews, RUN_CHECKED_SQL, runCheckedSql, sqlGuide } from "../checked-sql/run";
+import { campaignNames, type CheckedRun, hasViews, missingProblem, REPORT_MISSING, RUN_CHECKED_SQL, runCheckedSql, sqlGuide } from "../checked-sql/run";
 import { adoptRanking, completePlan, namedTermMismatch } from "./named-terms";
+import { undefinedJudgement } from "../checked-sql/terms";
 import { Redactor } from "./redact";
 import { loosenedAfterRejection, pickHeadline, type PlanRun } from "./retries";
 import { type AgentAnswer, type AgentSource, type EngineId, type Plan, sourceCtx, type TraceStep } from "../types";
@@ -163,7 +164,7 @@ export function catalogue(o: Ontology): string {
 
 export const SYSTEM = `You are the analytics agent of Kestrel Outdoor B.V.'s customer 360 platform.
 
-You answer questions about customers only through your tools, run_plan and (where it is offered) run_sql, which must use ids from the ontology catalogue below. The catalogue is the complete list of concepts you know. If a question needs a concept that is not in the catalogue, do not approximate it with a different concept: say which term is not defined in the ontology and suggest adding it in the Ontology Studio. Suggest the Ontology Studio only for a missing business term. When every term is defined and only the question's shape does not fit a plan (events in order, a window of days after an event), use run_sql if you have it; without it, say that the plan cannot express it and name the part: no ontology entry would fix that. Never invent numbers; every figure in your answer must come from a tool result.
+You answer questions about customers only through your tools, run_plan and (where it is offered) run_sql, which must use ids from the ontology catalogue below. The catalogue is the complete list of concepts you know. When the question does not fit a plan (the last 5 of something, events in order, a window of days, figures per campaign or device), use run_sql if you have it; without it, say that the plan cannot express it and name the part. Words that sort, limit, count or date things (last, latest, top, both, not, since) are never missing definitions, and neither is anything the views hold. Only when a question needs a business concept that neither the catalogue nor the views have (shoe size, profit margin) do you stop: do not approximate it with a different concept, say which term is not defined and suggest adding it in the Ontology Studio. Never invent numbers; every figure in your answer must come from a tool result.
 
 How to work:
 - Map the user's words to catalogue ids (labels and synonyms). Prefer segments and metrics over raw property filters when they match.
@@ -297,7 +298,6 @@ export async function answerWithProvider(
   // Questions no plan can hold go to checked SQL, unless a policy already refused this one (ADR 0043).
   const sqlRuns: CheckedRun[] = [];
   const sqlOffered = hasViews(o);
-  let planRejected = false;
   // "bought within two weeks after opening": a plan that answers without the order of events answers something else
   const timed = sqlOffered && !context ? (planQuestion(question, o).unplanned ?? []).filter((w) => BETWEEN_EVENTS.has(w)) : [];
   const timing = timed.length ? `the question puts events in order or counts time between them (${timed.map((w) => `"${w}"`).join(", ")}), which no plan can hold. Use ${RUN_CHECKED_SQL.name}.` : null;
@@ -322,7 +322,6 @@ export async function answerWithProvider(
     const plan = adoptRanking(question, completePlan(parsed.data, o), o);
     const mismatch = timing ?? orderCountMismatch(question, plan, o) ?? campaignMismatch(question, plan, o) ?? namedTermMismatch(question, plan, o);
     if (mismatch) {
-      planRejected = true;
       trace.push({ step: "Tool run_plan (rejected)", detail: `${JSON.stringify(plan)}: ${mismatch}` });
       return `Rejected before execution: ${mismatch}`;
     }
@@ -375,20 +374,28 @@ export async function answerWithProvider(
       out = { ...again, usage: { input: out.usage.input + again.usage.input, output: out.usage.output + again.usage.output } };
     }
   }
-  // A question whose words are all defined deserves the query, not a sentence about what a plan cannot do (ADR 0043).
+  // "Not defined" is the server's call, not the model's: without an answer, it is asked for the query once more and
+  // must either write it or name what is missing, which is checked (ADR 0044).
   const settled = runs.some((r) => r.res.status !== "abstained");
-  if (sqlOffered && !settled && !sqlRuns.length && !out.refused) {
-    const reading = context ? null : planQuestion(question, o);
-    if (planRejected || runs.length || (reading && !reading.plan && reading.unplanned?.length)) {
+  if (sqlOffered && !settled && !sqlRuns.some((r) => r.answer) && !out.refused) {
+    if (!undefinedJudgement(question, o)) {
+      const failed = sqlRuns[sqlRuns.length - 1];
       trace.push({ step: "No plan fits", detail: `No fixed plan holds this question, so ${p.label} was asked for SQL that uses the ontology's definitions` });
       const again = await p.loop({
         system,
-        user: `${user}\n\nNo run_plan contract fits this question. Answer it with ${RUN_CHECKED_SQL.name} now. Only if it needs a term the ontology does not define, or a word in it can mean several things, reply without the tool and say so.`,
+        user: `${user}\n\nNo run_plan contract fits this question. Answer it with ${RUN_CHECKED_SQL.name} now.${failed ? ` Your last query was rejected: ${failed.problem}\nIt was: ${failed.sql}` : ""} Only if the views and the catalogue really lack something it needs, call ${REPORT_MISSING.name} with the words it is about, then say so in one or two sentences.`,
         tool: RUN_CHECKED_SQL,
-        runTool: (input) => runTool(input, RUN_CHECKED_SQL.name),
+        extraTools: [REPORT_MISSING],
+        mustCall: true,
+        runTool: (input, name) => {
+          if (name !== REPORT_MISSING.name) return runTool(input, RUN_CHECKED_SQL.name);
+          const problem = missingProblem(input, question, o);
+          trace.push({ step: `Tool report_missing (${problem ? "rejected" : "accepted"})`, detail: `${JSON.stringify(input)}${problem ? `: ${problem}` : ""}` });
+          return problem ? `Rejected: ${problem}` : "Accepted. Tell the user what is missing.";
+        },
       });
       const usage = { input: out.usage.input + again.usage.input, output: out.usage.output + again.usage.output };
-      out = sqlRuns.length || (again.text && !out.text) ? { ...again, usage } : { ...out, usage };
+      out = sqlRuns.some((r) => r.answer) || again.text ? { ...again, usage } : { ...out, usage };
     }
   }
   const answeredSql = sqlRuns.flatMap((r) => (r.answer ? [r.answer] : [])).reverse();

@@ -1,6 +1,7 @@
 /** Checked SQL (ADR 0043): the five checks, the server's own arithmetic, and the model loop around it. */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { runCheckedSql, sqlGuide } from "@/lib/agent/checked-sql/run";
+import { missingProblem, runCheckedSql, sqlGuide } from "@/lib/agent/checked-sql/run";
+import { planQuestion } from "@/lib/agent/planner";
 import { answerWithProvider, type Provider, type ToolLoopArgs, unsupportedNumbers } from "@/lib/agent/llm/shared";
 import { BYPASSES, checkedSqlAnswerKey, EMAIL_INPUT, EMAIL_QUESTION } from "@/lib/evals/checked-sql";
 import { V1, V3 } from "@/lib/ontology/versions";
@@ -174,5 +175,73 @@ describe("the model loop", () => {
     expect(m.seen).toHaveLength(1);
     expect(m.seen[0].extraTools).toEqual([]);
     expect(m.seen[0].system).not.toMatch(/CHECKED SQL/);
+  });
+});
+
+/** Ordinary questions a marketer asks, each needing only what the views hold. */
+const ORDINARY = [
+  "Show email engagement metrics of the last 5 campaigns",
+  "What is the click rate per campaign?",
+  "Show the 10 most recent support tickets",
+  "How many customers unsubscribed last month?",
+  "Which device do customers use most?",
+  "How many customers bought both tents and footwear?",
+  "How many app opens did we have in October?",
+  "Average response time of support per category",
+  "How many customers added something to their basket but did not buy?",
+  "Which store sells the most tents?",
+  "What is the average number of items per order?",
+  "Show me the latest 10 orders",
+  "Which campaign brought in the most orders?",
+  "Which customers bought more than 3 times in the last 90 days?",
+  "What percentage of tickets is still open?",
+  "Show revenue by weekday",
+];
+const LAST_5 = {
+  sql: `WITH latest AS (SELECT campaign_id, min(event_date) AS sent_on FROM email_events WHERE event_type = 'sent' GROUP BY campaign_id ORDER BY sent_on DESC LIMIT 5)
+SELECT e.campaign_name, l.sent_on, count(*) FILTER (WHERE e.event_type = 'sent') AS sent, count(*) FILTER (WHERE e.event_type = 'open') AS opens, count(*) FILTER (WHERE e.event_type = 'click') AS clicks, count(DISTINCT e.profile_id) AS customers
+FROM email_events e JOIN latest l ON l.campaign_id = e.campaign_id GROUP BY e.campaign_name, l.sent_on ORDER BY l.sent_on DESC`,
+  reading: "Sends, opens and clicks of the 5 campaigns sent most recently.",
+  ratios: [{ label: "opened", numerator: "opens", base: "sent", base_label: "emails sent" }],
+};
+
+describe("false 'not defined' refusals (ADR 0044)", () => {
+  it.each(ORDINARY)("neither the parser nor a model may call this undefined: %s", (q) => {
+    const p = planQuestion(q, V3);
+    if (!p.plan) expect(p.unknown).toEqual([]);
+    const claim = q.replace(/[?]/g, "");
+    expect(missingProblem({ reason: "not_in_data", words: claim }, q, V3)).toMatch(/is not missing/);
+    expect(missingProblem({ reason: "several_readings", words: claim }, q, V3)).toMatch(/likelier reading/);
+    expect(missingProblem({ reason: "personal_data", words: claim }, q, V3) === null).toBe(false);
+  });
+  it("lets a real gap stand", () => {
+    expect(missingProblem({ reason: "not_in_data", words: "shoe size" }, "What is the average shoe size?", V3)).toBeNull();
+    expect(missingProblem({ reason: "not_in_data", words: "profit margin" }, "What is the profit margin per country?", V3)).toBeNull();
+    expect(missingProblem({ reason: "several_readings", words: "popular" }, "Which products are most popular?", V3)).toBeNull();
+    expect(missingProblem({ reason: "not_in_data", words: "horoscope" }, ORDINARY[0], V3)).toMatch(/Quote only/);
+  });
+  it("answers the last 5 campaigns after the model called them undefined twice", async () => {
+    const m = model([
+      { calls: [], text: 'The term "last 5 campaigns" is not defined in the ontology catalogue.' },
+      { calls: [["report_missing", { reason: "not_in_data", words: "last 5 campaigns" }], ["run_sql", LAST_5]] },
+    ]);
+    const a = await answerWithProvider(m.provider, ORDINARY[0], V3, db, "marketer");
+    expect(m.seen[1].mustCall).toBe(true);
+    expect(m.results[0]).toMatch(/is not missing/);
+    expect(a.status).toBe("answered");
+    const sent = new Map<string, string>();
+    for (const e of r.eventFacts.email) if (e.eventType === "sent" && e.campaignName) sent.set(e.campaignName, [sent.get(e.campaignName) ?? "9999", e.eventDate].sort()[0]);
+    expect(a.table!.rows.map((x) => x[0])).toEqual([...sent].sort((x, y) => y[1].localeCompare(x[1])).slice(0, 5).map(([n]) => n));
+  });
+  it("gives a rejected query one more try, with the reason", async () => {
+    const m = model([{ calls: [["run_sql", { ...LAST_5, sql: LAST_5.sql.replace("count(DISTINCT e.profile_id) AS customers", "1 AS x") }]], text: "I could not." }, { calls: [["run_sql", LAST_5]] }]);
+    const a = await answerWithProvider(m.provider, ORDINARY[0], V3, db, "marketer");
+    expect(m.seen[1].user).toMatch(/last query was rejected: Each row is a group/);
+    expect(a.table!.rows).toHaveLength(5);
+  });
+  it("does not take 'did we send' for a request to send", async () => {
+    const sql = "SELECT count(*) AS emails_sent FROM email_events WHERE event_type = 'sent' AND event_date BETWEEN DATE '2026-11-01' AND DATE '2026-11-30'";
+    const { answer: a } = await run("How many emails did we send in November?", sql, {}, "marketer");
+    expect(a!.value).toBe(r.eventFacts.email.filter((e) => e.eventType === "sent" && e.eventDate.startsWith("2026-11")).length);
   });
 });

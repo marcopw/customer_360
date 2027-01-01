@@ -53,7 +53,9 @@ describe("a model that offers instead of running", () => {
     const { provider, calls } = talker("Shoe size is not defined in the ontology.");
     const a = await answerWithProvider(provider, "what is the average shoe size", V3, rows, "analyst");
     expect(a.status).toBe("abstained");
-    expect(calls).toHaveLength(1);
+    expect(a.text).toBe("Shoe size is not defined in the ontology.");
+    // asked once more for the query, because models also call things undefined that the data holds (ADR 0044)
+    expect(calls).toHaveLength(2);
   });
   it("does not let the parser plan a follow-up it cannot see the context of", async () => {
     const { provider } = talker("I cannot say.");

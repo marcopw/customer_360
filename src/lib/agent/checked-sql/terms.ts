@@ -78,7 +78,9 @@ export function termProblem(question: string, a: Analysis, placeholders: Placeho
     }
     if (r.kind === "value") {
       const v = r.value.toLowerCase();
-      if (!literals.has(v) && !a.read.has(`order_facts.is_${v}`)) return `The question says "${l.text}", but the SQL has no condition on it. Add it.`;
+      // "app" in "app opens" is there as the event type app_open
+      const written = [...literals].some((x) => x === v || x.split(/[^a-z0-9]+/).includes(v));
+      if (!written && !a.read.has(`order_facts.is_${v}`)) return `The question says "${l.text}", but the SQL has no condition on it. Add it.`;
     }
   }
   return null;

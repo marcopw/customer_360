@@ -14,6 +14,7 @@ import { eventCalendarRows } from "../data/causal";
 import { activeDataset, countryCode } from "../dataset/config";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
 import type { StrategyModel } from "../strategy/types";
+import { dataWords, isDataWord } from "./data-words";
 import { type Link, type LinkRef, unrepresentedLinks } from "./coverage";
 import { baseWords, ORDER_INTENTS, metricGrain, propertyGrain } from "./validate";
 
@@ -30,9 +31,14 @@ const STRUCTURAL = new Set(
   ).split(" "),
 );
 
+/** Whether a word is only question scaffolding. */
+export const isStructural = (t: string) => STRUCTURAL.has(t);
+
 const RANK_WORDS = new Set(["top", "best", "highest", "most", "largest", "biggest", "lowest", "least", "smallest", "bottom"]);
 const ASC_WORDS = new Set(["lowest", "least", "smallest", "bottom"]);
-export const ACTIVATION_WORDS = new Set(["audience", "target", "send", "export", "activate", "build"]);
+const ACTIVATION_WORDS = new Set(["audience", "target", "send", "export", "activate", "build"]);
+/** Whether the question asks for people to contact. "How many emails did we send" looks back, so it does not. */
+export const asksForAudience = (tokens: string[]) => tokens.some((t, i) => ACTIVATION_WORDS.has(t) && !(t === "send" && tokens.slice(Math.max(0, i - 2), i).includes("did")));
 const LIST_WORDS = new Set(["list", "show", "who", "whom", "give"]);
 const GROUP_WORDS = new Set(["by", "per", "each", "across", "between"]);
 const QUESTION_GROUP_WORDS = new Set(["which", "what"]);
@@ -593,6 +599,15 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
     trace.push({ step: "Check coverage", detail: reason });
     return { plan: null, links, unknown: others, unplanned: sequence, trace, reason };
   }
+  // "last 5 campaigns", "click rate per campaign": the data has it, only the fixed plan does not
+  const held = dataWords(o);
+  const needsQuery = [...new Set(unknown.filter((t) => isDataWord(t, held)))];
+  if (needsQuery.length) {
+    const others = unknown.filter((t) => !needsQuery.includes(t));
+    const reason = `I can't fit ${needsQuery.map((u) => `"${u}"`).join(", ")} into a fixed plan. ${NEEDS_SQL}${others.length ? ` I also don't know ${others.map((u) => `"${u}"`).join(", ")} as a business term.` : ""}`;
+    trace.push({ step: "Check coverage", detail: reason });
+    return { plan: null, links, unknown: others, unplanned: needsQuery, trace, reason };
+  }
   if (unknown.length) {
     const reason = `I can't ground ${unknown.map((u) => `"${u}"`).join(", ")} in the ontology, so I won't guess. Add ${unknown.length > 1 ? "these terms" : "this term"} as a synonym in the Ontology Studio if ${unknown.length > 1 ? "they mean" : "it means"} something we track.`;
     trace.push({ step: "Check coverage", detail: `Unrecognised: ${unknown.join(", ")}` });
@@ -603,7 +618,7 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
   const has = (w: string) => tokens.includes(w);
   const linkAt = (i: number) => links.find((l) => l.start <= i && i < l.end);
   const plan: Plan = { intent: "aggregate", segments: [], filters: [], fields: [], purpose: "analysis" };
-  if (tokens.some((t) => ACTIVATION_WORDS.has(t))) plan.purpose = "activation";
+  if (asksForAudience(tokens)) plan.purpose = "activation";
 
   // comparators: "more than 5 orders", "lifetime value over €2000"
   const consumed = new Set<number>();
