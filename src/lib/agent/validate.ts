@@ -16,16 +16,17 @@
  */
 import type { OntMetric, OntProperty, Ontology } from "../ontology/types";
 import { bindingGrain, PLANNED } from "../ontology/types";
-import { describeWindow, previousPeriod, resolvePeriod } from "./calendar";
+import { describeWindow, periodByLabel, previousPeriod } from "./calendar";
 
 /** The window a period change compares with, in words. */
 export const previousPeriodLabel = (p: { from: string; to: string; label: string }) => {
   const prev = previousPeriod(p);
   return `${describeWindow(prev)}`;
 };
+import { disjoint } from "../ontology/utils";
 import { groupKeys, type Plan } from "./types";
 
-export type Slot = "metric" | "segments" | "filters" | "share" | "groupBy" | "only" | "rank" | "compare" | "pareto" | "period" | "entity" | "fields" | "base" | "node" | "country" | "decomposeBy" | "cause" | "benchmarkCountry" | "lever" | "size";
+export type Slot = "metric" | "segments" | "filters" | "share" | "groupBy" | "only" | "rank" | "compare" | "pareto" | "period" | "entity" | "fields" | "base" | "node" | "country" | "decomposeBy" | "cause" | "benchmarkCountry" | "lever" | "size" | "lowest";
 
 /** The grain a property is read on: one row per customer, or one row per order. */
 export const propertyGrain = (p: OntProperty): "customer" | "order" => (p.binding === PLANNED ? "customer" : bindingGrain(p.binding));
@@ -46,7 +47,7 @@ export type Intent = Plan["intent"];
 export const PLAN_CONTRACT: Record<Intent, { required: Slot[]; optional: Slot[]; meaning: string }> = {
   aggregate: { required: ["metric"], optional: ["segments", "filters", "share", "compare", "base", "period"], meaning: "one number: a metric over the matching customers (or orders, for an order metric)" },
   group: { required: ["metric", "groupBy"], optional: ["only", "segments", "filters", "share", "compare", "period"], meaning: "a metric for each value of one groupable property, or for each pair of values of two (or only for the named values, to compare them)" },
-  top_group: { required: ["metric", "groupBy"], optional: ["segments", "filters", "share", "period"], meaning: "the group with the highest metric (one grouping)" },
+  top_group: { required: ["metric", "groupBy"], optional: ["segments", "filters", "share", "period", "lowest"], meaning: "the group with the highest metric, or with lowest the group with the lowest (one grouping)" },
   rank: { required: ["rank"], optional: ["segments", "filters", "fields"], meaning: "the top N customers by a numeric property" },
   top_per_group: { required: ["rank", "groupBy"], optional: ["segments", "filters", "fields"], meaning: "the top N customers by a numeric property within each group" },
   pareto: { required: ["pareto"], optional: ["segments", "filters"], meaning: "the fewest customers whose combined measure reaches a percent of the total (how many customers make up 80% of revenue)" },
@@ -93,6 +94,7 @@ export function filledSlots(p: Plan): Slot[] {
   if (p.benchmarkCountry) out.push("benchmarkCountry");
   if (p.lever) out.push("lever");
   if (p.size !== undefined) out.push("size");
+  if (p.lowest) out.push("lowest");
   return out;
 }
 
@@ -117,7 +119,27 @@ const SLOT_WORDS: Record<Slot, string> = {
   benchmarkCountry: "a second country to compare with",
   lever: "a lever from the strategy model",
   size: "a lever size",
+  lowest: "the lowest instead of the highest group",
 };
+
+/**
+ * Conditions no customer or order can meet at once: two values of a property that holds one, or two
+ * segments that exclude each other. "Amsterdam or Rotterdam" planned this way counted 0 (ADR 0047).
+ */
+export function impossibleTogether(plan: Plan, o: Ontology): { slot: Slot; terms: string[]; message: string } | null {
+  const base = plan.base ?? { segments: [], filters: [] };
+  const fixed = [...(plan.filters ?? []), ...base.filters].filter((f) => f.op === "=" && o.properties.find((p) => p.id === f.property)?.datatype !== "list");
+  for (const [i, a] of fixed.entries()) {
+    const b = fixed.slice(i + 1).find((x) => x.property === a.property && String(x.value).toLowerCase() !== String(a.value).toLowerCase());
+    if (b) return { slot: "filters", terms: [String(a.value), String(b.value)], message: `"${a.value}" and "${b.value}" are two values of "${o.properties.find((p) => p.id === a.property)?.label ?? a.property}", which holds one, so nothing can match both. A plan has no "or".` };
+  }
+  const segments = o.segments.filter((s) => [...(plan.segments ?? []), ...base.segments].includes(s.id));
+  for (const [i, a] of segments.entries()) {
+    const b = segments.slice(i + 1).find((x) => disjoint(a, x));
+    if (b) return { slot: "segments", terms: [a.label, b.label], message: `No customer is in both "${a.label}" and "${b.label}", so nothing can match both. A plan has no "or".` };
+  }
+  return null;
+}
 
 const NUMERIC_OPS = new Set([">", ">=", "<", "<="]);
 
@@ -167,6 +189,9 @@ export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
     if (p.values && (p.datatype === "enum" || p.datatype === "list") && !p.values.some((v) => v.toLowerCase() === String(f.value).toLowerCase()))
       problems.push({ slot: "filters", message: `"${f.value}" is not an allowed value of ${label(p)}.` });
   }
+  const clash = impossibleTogether(plan, o);
+  // a filter that is refused anyway needs no second complaint
+  if (clash && !problems.some((p) => p.slot === clash.slot)) problems.push({ slot: clash.slot, message: clash.message });
   const keys = groupKeys(plan);
   if (Array.isArray(plan.groupBy) && (keys.length < 1 || keys.length > 2)) problems.push({ slot: "groupBy", message: "A grouping is one property or a pair of two; a third grouping is not supported." });
   if (keys.length === 2 && keys[0] === keys[1]) problems.push({ slot: "groupBy", message: "The two groupings must be different properties." });
@@ -250,9 +275,9 @@ export function validatePlan(plan: Plan, o: Ontology): PlanProblem[] {
   }
   if (plan.period) {
     const { from, to, label: periodLabel } = plan.period;
-    const agreed = resolvePeriod(String(periodLabel ?? ""));
+    const agreed = periodByLabel(String(periodLabel ?? ""));
     if (!metric || !orderGrain) problems.push({ slot: "period", message: `A period only applies to a metric computed over orders (with an order date)${metric ? `; "${metric.label}" is not one${metric.orderGrain ? `, use ${metric.orderGrain.metric}` : ""}` : ""}.` });
-    if (!agreed) problems.push({ slot: "period", message: `"${periodLabel}" is not an agreed period. Use one of: last month, this month, last quarter, this quarter, last year, this year, year to date, last 30 days, last 90 days, last 365 days.` });
+    if (!agreed) problems.push({ slot: "period", message: `"${periodLabel}" is not an agreed period. Use one of: last month, this month, last quarter, this quarter, last year, this year, year to date, last 30 days, last 90 days, last 365 days, a month such as march, or two months such as march to may.` });
     else if (agreed.from !== from || agreed.to !== to) problems.push({ slot: "period", message: `"${agreed.label}" is ${describeWindow(agreed)} (${agreed.from} to ${agreed.to}), not ${from} to ${to}.` });
   }
   if (plan.entity && !/^K-\d{5}$/.test(plan.entity)) problems.push({ slot: "entity", message: `"${plan.entity}" is not a customer id (K- followed by five digits).` });
@@ -307,7 +332,7 @@ export function explainPlan(plan: Plan, o: Ontology, applied?: Set<Slot>): strin
       );
       break;
     case "top_group":
-      parts.push(`the ${group} with the highest ${metric}`);
+      parts.push(`the ${group} with the ${plan.lowest && used("lowest") ? "lowest" : "highest"} ${metric}`);
       break;
     case "rank":
       parts.push(`customers, ${rank}`);

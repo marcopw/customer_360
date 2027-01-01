@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Mistral } from "@mistralai/mistralai";
 import { CAPS, RUN_PLAN, type Provider } from "./shared";
 
@@ -13,7 +14,7 @@ export const mistralProvider: Provider = {
   model: MODEL,
   keyEnv: "MISTRAL_API_KEY",
   available: () => !!process.env.MISTRAL_API_KEY,
-  async loop({ system, user, runTool, tool = RUN_PLAN, extraTools = [], mustCall, done }) {
+  async loop({ system, user, runTool, tool = RUN_PLAN, extraTools = [], mustCall, done, onUsage }) {
     const client = new Mistral({ apiKey: process.env.MISTRAL_API_KEY });
     const tools = [tool, ...extraTools].map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.parameters as unknown as Record<string, unknown> } }));
     const messages: Msg[] = [
@@ -21,10 +22,14 @@ export const mistralProvider: Provider = {
       { role: "user", content: user },
     ];
     const usage = { input: 0, output: 0 };
+    // Requests with the same instructions share a key, so Mistral can reuse what it has read (ADR 0046).
+    // The key is a hash of those instructions: no question, user or customer is in it.
+    const promptCacheKey = `c360-${createHash("sha256").update(system).digest("hex").slice(0, 32)}`;
     for (let turn = 0; turn < CAPS.maxTurns; turn++) {
-      const res = await client.chat.complete({ model: MODEL, maxTokens: CAPS.maxOutputTokens, temperature: 0, messages, tools, toolChoice: mustCall && turn === 0 ? "any" : "auto" });
+      const res = await client.chat.complete({ model: MODEL, maxTokens: CAPS.maxOutputTokens, temperature: 0, messages, tools, toolChoice: mustCall && turn === 0 ? "any" : "auto", promptCacheKey });
       usage.input += res.usage?.promptTokens ?? 0;
       usage.output += res.usage?.completionTokens ?? 0;
+      onUsage?.({ input: res.usage?.promptTokens ?? 0, output: res.usage?.completionTokens ?? 0, cached: res.usage?.promptTokensDetails?.cachedTokens ?? 0 });
       const msg = res.choices?.[0]?.message;
       if (!msg) return { text: "", turns: turn, usage };
       const calls = msg.toolCalls ?? [];

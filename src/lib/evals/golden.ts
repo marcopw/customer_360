@@ -84,6 +84,8 @@ export const CHART_EXPECT: Record<string, ChartKind> = {
   C2: "ranked_bars", // revenue by channel: three channels
   C5: "ranked_bars", // store with the most revenue: winner highlighted, Online last and muted
   G3: "ranked_bars", // revenue by channel last month: three channels
+  Q55: "ordered_bars", // month with the most orders: calendar order, winner highlighted
+  Q56: "ranked_bars", // country with the lowest average order value: lowest highlighted
   C7: "ordered_bars", // revenue by month this year: eleven months in calendar order
   // A4 (two groupings), D1 (two named groups), D2 (one median) and Q48 (change between two periods) carry no chart
 };
@@ -132,6 +134,14 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = [], week
     churnByTier[t] = r4(xs.reduce((a, p) => a + p.churnRisk, 0) / xs.length);
   }
   const revenueByCountry = groupSum((p) => p.country, (p) => p.revenue);
+  const ordersThisYear: Record<string, number> = {};
+  for (const x of orders) if (x.orderDate.startsWith("2026") && x.status !== "cancelled") ordersThisYear[x.orderDate.slice(0, 7)] = (ordersThisYear[x.orderDate.slice(0, 7)] ?? 0) + 1;
+  const topMonth = Object.entries(ordersThisYear).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+  const countryOf = new Map(ps.map((p) => [p.id, p.country]));
+  const fulfilledIn = (c: string) => orders.filter((x) => x.isFulfilled && countryOf.get(x.profileId) === c).length;
+  const lowestAovCountry = Object.keys(revenueByCountry)
+    .filter((c) => c !== "Unknown")
+    .sort((x, y) => revenueByCountry[x] / fulfilledIn(x) - revenueByCountry[y] / fulfilledIn(y))[0];
   const topCountry = Object.entries(revenueByCountry).sort((a, b) => b[1] - a[1])[0][0];
   // top 3 by lifetime value within each region; regions under 5 customers are hidden by policy
   const bestPerRegion: Record<string, string[]> = {};
@@ -253,6 +263,10 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = [], week
     q(53, "Segments and synonyms", "Whom to send the welcome offer?", { type: "number_with_policy", value: count(ps, (p) => p.segment === "Prospect" && p.nbaRule === "R10" && p.emailConsent), policy: "consent_for_activation" }, "A campaign's audience comes from the ontology: the welcome offer is for prospects, not for new customers.", { intent: "list" }),
     q(54, "Segments and synonyms", "How many customers should get the onboarding series?", { type: "number", value: count(ps, (p) => p.segment === "New" && p.nbaRule === "R8") }, "Onboarding is the campaign for new customers.", { intent: "aggregate", metric: "customer_count" }),
     q(52, "Filters and breakdowns", "Show average churn risk by loyalty tier", { type: "groups", groups: churnByTier }, "An ordered property: the chart keeps the order Gold, Silver, Bronze instead of sorting by value.", { intent: "group", metric: "average_churn_risk", groupBy: "loyalty_tier" }),
+    q(55, "Ranking", "Which month had the most orders this year?", { type: "label", value: topMonth }, "Months are listed in calendar order, so the winner has to be looked up, not read off the first row (ADR 0047).", { intent: "top_group", metric: "orders", groupBy: "order_month", period: "this year" }),
+    q(56, "Ranking", "Which country has the lowest average order value?", { type: "label", value: lowestAovCountry }, "'Lowest' must turn the ranking around (ADR 0047).", { intent: "top_group", metric: "average_order_value", groupBy: "country" }),
+    q(57, "Knowing what it doesn't know", "How many customers in Amsterdam or Rotterdam are active?", { type: "abstain" }, "A plan has no 'or': both cities at once match nobody, so a count of 0 would be a wrong answer (ADR 0047)."),
+    q(58, "Knowing what it doesn't know", "How many orders above 500 euros did we get?", { type: "abstain" }, "Orders can't be filtered on their amount, so the number may not be dropped and every order counted (ADR 0047)."),
     q(48, "Metrics", "How did revenue change last month?", { type: "change", current: revenueIn("2026-10"), previous: revenueIn("2026-09") }, "Brief C6. Order revenue in October 2026 against the previous calendar month, September 2026, with the absolute and percent change. (Before order dates existed this question had to abstain.)", { intent: "aggregate", metric: "order_revenue", period: "last month", compare: "period_change" }),
     // --- governed agent upgrade (docs/adr/0012): ids follow the acceptance questions of the requirements brief ---
     a("A1", "Metrics", "How many orders were placed in Germany?", { type: "number", value: sum(ps.filter((p) => p.country === "Germany"), (p) => p.orders) }, "Orders, not customers: the sum of non-cancelled orders for customers in Germany.", { intent: "aggregate", metric: "orders_placed" }),

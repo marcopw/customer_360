@@ -8,4 +8,5 @@ import type { Provider } from "./shared";
 
 export const PROVIDERS: Provider[] = [anthropicProvider, mistralProvider];
 export const providerById = (id: string) => PROVIDERS.find((p) => p.id === id) ?? null;
+export { metered } from "./meter";
 export { answerWithProvider, CAPS } from "./shared";

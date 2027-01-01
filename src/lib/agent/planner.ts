@@ -16,7 +16,7 @@ import { DEFAULT_STRATEGY } from "../strategy/versions";
 import type { StrategyModel } from "../strategy/types";
 import { dataWords, isDataWord } from "./data-words";
 import { type Link, type LinkRef, unrepresentedLinks } from "./coverage";
-import { baseWords, ORDER_INTENTS, metricGrain, propertyGrain } from "./validate";
+import { baseWords, impossibleTogether, ORDER_INTENTS, metricGrain, propertyGrain } from "./validate";
 
 const PRIORITY: Record<LinkRef["kind"], number> = { metric: 0, segment: 1, ranking: 2, value: 3, property: 4, relation: 5, class: 6 };
 
@@ -640,9 +640,15 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
         }
         return undefined;
       };
-      const after = linkAt(j + 1);
+      // "over 500 euros" compares money: never a count such as the number of orders
+      const euros = tokens[j - 1] === "€" || tokens[j + 1] === "€";
+      const fits = (l: Link | undefined) => {
+        const property = measureOf(l);
+        return !!property && (!euros || o.metrics.some((m) => m.unit === "eur" && "property" in m.calc && m.calc.property === property));
+      };
+      const after = linkAt(tokens[j + 1] === "€" ? j + 2 : j + 1);
       const before = linkAt(i - 1);
-      const target = measureOf(after) ? after : measureOf(before) ? before : undefined;
+      const target = fits(after) ? after : fits(before) ? before : undefined;
       if (target) {
         plan.filters.push({ property: measureOf(target)!, op, value });
         filterAt.push(target.start);
@@ -793,6 +799,7 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
   } else if (groupBy) {
     plan.groupBy = groupBy2 ? [groupBy, groupBy2] : groupBy;
     plan.intent = rankWord && QUESTION_GROUP_WORDS.has(tokens[0]) ? "top_group" : "group";
+    if (plan.intent === "top_group" && ASC_WORDS.has(rankWord!)) plan.lowest = true;
     // a winner over pairs ("which region and country has the most revenue") is not supported: say so
     if (plan.intent === "top_group" && groupBy2)
       return abstainWith(`Picking the top ${propOf(groupBy).label.toLowerCase()} and ${propOf(groupBy2).label.toLowerCase()} together is not supported; ask for the breakdown by both, or for the top ${propOf(groupBy).label.toLowerCase()}.`, [propOf(groupBy2).label.toLowerCase()]);
@@ -911,6 +918,8 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
     const heads = links.filter((l) => (l.ref.kind === "class" && l.ref.id === "customer") || l.ref.kind === "ranking");
     const singular = heads.length > 0 && heads.every((l) => isSingular(tokens[l.end - 1]));
     if (plan.rank && !n && singular) plan.rank.limit = 1;
+    const unused = unusedWords();
+    if (unused) return abstainWith(`${unused.reason} ${NEEDS_SQL}`, unused.terms);
     const missing = unrepresentedLinks(links, plan, o);
     if (missing.length) {
       const terms = [...new Set(missing.map((l) => l.text))];
@@ -922,6 +931,26 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
     trace.push({ step: "Check question coverage", detail: "Every grounded term is represented in the plan" });
     trace.push({ step: "Plan", detail: describePlan(plan, o) });
     return { plan, links, unknown: [], trace };
+  }
+
+  /**
+   * Words the links don't cover but that change the question: a number, a percentage, "fewer". A plan
+   * without them answers something else, and looks just as sure of itself (ADR 0047).
+   */
+  function unusedWords(): { reason: string; terms: string[] } | null {
+    const clash = impossibleTogether(plan, o);
+    if (clash) return { reason: clash.message, terms: clash.terms.map((t) => t.toLowerCase()) };
+    const used = [...plan.filters, ...(plan.base?.filters ?? [])].map((f) => f.value).concat(plan.rank?.limit ?? [], plan.share?.percent ?? [], plan.share?.count ?? [], plan.pareto?.percent ?? []).map(Number);
+    const number = tokens.find((t, i) => (isNum(t) || PERCENT_RE.test(t)) && !linkAt(i) && !(found && i >= found.start && i < found.end) && !used.includes(num(t.replace("%", ""))));
+    if (number) return { reason: `I can't fit "${number}" into the plan for this question.`, terms: [number] };
+    const metric = o.metrics.find((m) => m.id === plan.metric);
+    if (wantsShareOfTotal && !plan.compare && !plan.share && !plan.pareto && metric?.unit !== "pct") return { reason: "The question asks for a percentage, and the plan would show plain amounts.", terms: ["percentage"] };
+    // "percentage of orders returned in Belgium" is of Belgian orders, but the plan would divide by all orders
+    const ofOrders = links.some((l) => l.ref.kind !== "value" && ["order", "orders"].includes(tokens[l.start]) && PERCENT_WORDS.has(tokens[l.start - 2]) && tokens[l.start - 1] === "of");
+    if (plan.compare === "share_of_total" && !plan.base && ofOrders && plan.filters.length + plan.segments.length > 1) return { reason: "I can't tell which orders the percentage is of.", terms: ["percentage"] };
+    const more = tokens.find((t, i) => ["fewer", "less", "more"].includes(t) && tokens[i + 1] !== "than" && !linkAt(i));
+    if (more) return { reason: `"${more}" compares with something this question does not name.`, terms: [more] };
+    return null;
   }
 
   /**
@@ -978,6 +1007,7 @@ export function describePlan(p: Plan, o: Ontology): string {
   if (p.base) parts.push(`of=${baseWords(p.base, o)}`);
   if (p.period) parts.push(`period=${p.period.label}`);
   if (p.rank) parts.push(`rank=${name("property", p.rank.property)} ${p.rank.order} limit ${p.rank.limit}`);
+  if (p.lowest) parts.push("lowest");
   if (p.entity) parts.push(`entity=${p.entity}`);
   if (p.fields.length) parts.push(`fields=${p.fields.map((f) => name("property", f)).join(", ")}`);
   if (p.purpose === "activation") parts.push("purpose=activation");

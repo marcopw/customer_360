@@ -186,7 +186,7 @@ export function decideChart(plan: Plan, a: AgentAnswer, o: Ontology): ChartDecis
   }
   const top = ranked.reduce((b, g) => (g.value > b.value ? g : b), ranked[0]);
   const bottom = ranked.reduce((b, g) => (g.value < b.value ? g : b), ranked[0]);
-  const highlight = plan.intent === "top_group" ? [top.key] : undefined;
+  const highlight = plan.intent === "top_group" ? [a.label ?? top.key] : undefined;
   const kind = ordered ? "ordered_bars" : "ranked_bars";
   return {
     chart: {
@@ -213,5 +213,5 @@ export function describeChart(c: ChartSpec): string {
     concentration_curve: "concentration curve",
     part_of_whole: "part-of-whole bar",
   };
-  return `${what[c.kind]}${c.highlight?.length && c.kind === "ranked_bars" ? ", highest group highlighted" : ""}${c.notes.length ? ` (${c.notes.join(" ")})` : ""}`;
+  return `${what[c.kind]}${c.highlight?.length && c.kind === "ranked_bars" ? ", the answer highlighted" : ""}${c.notes.length ? ` (${c.notes.join(" ")})` : ""}`;
 }
