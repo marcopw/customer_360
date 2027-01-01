@@ -37,6 +37,22 @@ describe("the answer key", () => {
   });
 });
 
+describe("columns without a name", () => {
+  it("reads the figure of a bare count(*), also when it decides the group size", async () => {
+    const one = await run("How many customers bought exactly two times?", "SELECT count(*) FROM customers WHERE orders = 2");
+    expect(one.problem).toBeUndefined();
+    expect(one.answer!.value).toBe(r.lite.filter((p) => p.orders === 2).length);
+    const by = (await run("Which countries hold customers who bought exactly two times?", "SELECT country, count(*) FROM customers WHERE country IS NOT NULL AND orders = 2 GROUP BY country")).answer!;
+    expect(by.table!.rows.length).toBeGreaterThan(1);
+    expect(by.table!.rows.every((x) => typeof x[1] === "number")).toBe(true);
+  });
+  it("asks for names when it can't tell which figure is which", async () => {
+    const two = await run("How many customers and countries are there?", "SELECT count(*), count(DISTINCT country) FROM customers");
+    expect(two.answer).toBeUndefined();
+    expect(two.problem).toMatch(/name of its own with AS/);
+  });
+});
+
 describe("definitions", () => {
   const Q = "Which of our least valuable customers opened an email in November?";
   const sql = `SELECT r.profile_id, r.position FROM {{ranking:least_valuable}} r WHERE r.position <= 100 AND r.profile_id IN (${NOVEMBER}) ORDER BY r.position`;

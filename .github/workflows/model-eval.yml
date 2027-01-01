@@ -1,0 +1,44 @@
+name: Measure the language model
+
+# Spends Mistral credit, so only a person can start it (ADR 0049). Never add a schedule, push or pull request trigger.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model to measure
+        type: choice
+        default: mistral-large-4
+        options: [mistral-large-4, mistral-medium-3-5]
+      limit:
+        description: Number of questions (empty for all)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency: model-eval
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Ask the questions
+        env:
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          MODEL: ${{ inputs.model }}
+          LIMIT: ${{ inputs.limit }}
+        run: npm run evals:model -- --max-usd 5 ${MODEL:+--model "$MODEL"} ${LIMIT:+--limit "$LIMIT"}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-eval
+          path: model-eval/
+          if-no-files-found: ignore

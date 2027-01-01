@@ -70,6 +70,7 @@ Other scripts:
 npm run pipeline     # force-regenerate data/artifacts
 npm test             # unit + end-to-end tests
 npm run evals        # eval gate: fails if the default ontology drops below 90% or any governance case fails
+npm run evals:model  # asks a real Mistral model 144 everyday questions; needs MISTRAL_API_KEY and costs about $1 to $3
 npm run build        # pipeline + production build
 ```
 

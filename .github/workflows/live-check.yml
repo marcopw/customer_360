@@ -1,0 +1,56 @@
+name: Check the live site
+
+# The daily run calls no paid model: it asks the free parser and reads failures and cost from Langfuse (ADR 0049).
+# Only a person who starts it by hand can have it ask Mistral one question.
+# A problem opens an issue for the owner, so GitHub sends a message. It closes by itself once all is well.
+on:
+  workflow_dispatch:
+    inputs:
+      ask_mistral:
+        description: Also ask Mistral one question (costs about a cent)
+        type: boolean
+        default: false
+  schedule:
+    - cron: "23 6 * * *"
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: live-check
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - id: check
+        env:
+          ASK_MISTRAL: ${{ github.event_name == 'workflow_dispatch' && inputs.ask_mistral }}
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+        run: npm run live-check
+      - name: Open, update or close the alarm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          HEALTHY: ${{ steps.check.outputs.healthy }}
+          TITLE: "Alarm: the live site needs a look"
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          printf '\n[This check](%s)\n' "$RUN" >> live-check.md
+          open=$(gh issue list --state open --limit 200 --json number,title,author --jq '[.[] | select(.title == env.TITLE and .author.is_bot)][0].number // empty')
+          if [ "$HEALTHY" = "true" ]; then
+            if [ -n "$open" ]; then gh issue close "$open" --comment "$(cat live-check.md)"; fi
+          elif [ -n "$open" ]; then
+            gh issue comment "$open" --body-file live-check.md
+          else
+            gh issue create --title "$TITLE" --assignee "$OWNER" --body-file live-check.md
+          fi

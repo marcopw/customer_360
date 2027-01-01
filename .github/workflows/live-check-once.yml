@@ -1,0 +1,23 @@
+name: Check the live site once
+# Temporary: tries the Langfuse keys before the merge. Calls no paid model and opens no issue.
+on:
+  push:
+    branches: [claude/project-thread-ktoffw]
+    paths: [.github/workflows/live-check-once.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - env:
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+        run: npm run live-check

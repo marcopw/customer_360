@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { metered, PROVIDERS, providerById } from "@/lib/agent/llm";
+import { metered, MODEL_TIME_MS, PROVIDERS, providerById } from "@/lib/agent/llm";
 import { CAPS } from "@/lib/agent/llm/shared";
 import { answerUnverified } from "@/lib/agent/llm/unverified";
 import { reserve, verifyRequest } from "@/lib/server/ai-guard";
@@ -27,7 +27,8 @@ export async function POST(req: Request) {
     if (bot) return NextResponse.json({ error: bot }, { status: 403 });
     const slot = reserve();
     if (!slot.ok) return NextResponse.json({ error: slot.reason }, { status: 429 });
-    const meter = metered(provider);
+    const timeUp = AbortSignal.timeout(MODEL_TIME_MS);
+    const meter = metered(provider, timeUp);
     const log = { name: "ask-unverified" as const, question, role, engine: provider.id, session: body.session, startedAt, meter };
     try {
       const { tables } = await getCatalog();
@@ -48,6 +49,7 @@ export async function POST(req: Request) {
       return NextResponse.json(answer);
     } catch (e) {
       logQuestion({ ...log, failure: e instanceof Error ? e.message : String(e) });
+      if (timeUp.aborted) return NextResponse.json({ error: `${provider.label} took too long. Ask it again.` }, { status: 504 });
       throw e;
     } finally {
       slot.release(meter.billable());
