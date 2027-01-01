@@ -79,6 +79,11 @@ describe("keeping questions in Langfuse (ADR 0048)", () => {
     expect(JSON.parse(first.attrs["langfuse.observation.usage_details"])).toEqual({ input: 100, input_cached_tokens: 900, output: 20 });
     expect(JSON.parse(first.attrs["langfuse.observation.cost_details"]).total).toBeCloseTo((290 * 1.5) / 1e6, 8);
   });
+  it("groups the questions of one open page, and accepts nothing but a random id", () => {
+    const id = "3f0e6a52-5f0b-4c1e-9d55-0c8f6d1f7a10";
+    expect(spansOf(record({ session: id }))[0].attrs["langfuse.session.id"]).toBe(id);
+    for (const session of [undefined, 7, "jan@example.nl", `${id} jan`]) expect(spansOf(record({ session }))[0].attrs).not.toHaveProperty(["langfuse.session.id"]);
+  });
   it("masks contact details and leaves figures, dates and ids alone", () => {
     expect(maskContact("is jan@example.nl or +31 6 1234 5678 or 06-12345678 at 1012 AB, NL91 ABNA 0417 1643 00?")).toBe("is [email] or [phone] or [phone] at [postcode], [iban]?");
     const plain = "K-00804 from 2026-10-01 to 2026-10-31, over 1000 euros, 0.0967741935, year = 2026 OR year = 2025 AND x > 05";

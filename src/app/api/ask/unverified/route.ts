@@ -28,7 +28,7 @@ export async function POST(req: Request) {
     const slot = reserve();
     if (!slot.ok) return NextResponse.json({ error: slot.reason }, { status: 429 });
     const meter = metered(provider);
-    const log = { name: "ask-unverified" as const, question, role, engine: provider.id, startedAt, meter };
+    const log = { name: "ask-unverified" as const, question, role, engine: provider.id, session: body.session, startedAt, meter };
     try {
       const { tables } = await getCatalog();
       // the model only ever sees the masked analyst views, whatever the user's role

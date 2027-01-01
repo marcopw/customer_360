@@ -14,7 +14,9 @@ something goes wrong, but not with which question.
 * **Sent:** the question, the plan or SQL, the outcome, a refusal's reason, rejected tries, the time, and the tokens and
   cost of every model call.
 * **Not sent:** result rows, the text of an answer (a data steward's answer can hold customer names), an IP address, a
-  cookie or any other identifier. Questions from one visitor can't be linked.
+  cookie or anything else about the visitor.
+* **Grouped per open page** (Marco, 2027-01-01): a random id, held in the page's memory only. It shows follow-up questions
+  in order. A reload makes a new one, so a returning visitor is not recognised. The server accepts a UUID and nothing else.
 * Email addresses, phone numbers, IBANs and Dutch postcodes in a question are masked first. Names can't be recognised.
 * Ask shows a notice under the question box whenever this is on. Without both keys nothing is sent and no notice shows.
 * It is one request in OpenTelemetry's format, without a package. Langfuse being down never changes an answer.
