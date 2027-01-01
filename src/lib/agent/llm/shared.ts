@@ -16,6 +16,7 @@ import { AS_OF_DATE, periodGuide } from "../calendar";
 import { campaignNames, type CheckedRun, hasViews, missingProblem, nothingMissing, REPORT_MISSING, RUN_CHECKED_SQL, runCheckedSql, sqlGuide } from "../checked-sql/run";
 import { adoptRanking, completePlan, namedTermMismatch } from "./named-terms";
 import { undefinedJudgement } from "../checked-sql/terms";
+import { ABOUT_EARLIER, RECALL_KINDS, type RecallKind } from "../recall";
 import { Redactor } from "./redact";
 import { loosenedAfterRejection, pickHeadline, type PlanRun } from "./retries";
 import { type AgentAnswer, type AgentSource, type EngineId, type Plan, sourceCtx, type TraceStep } from "../types";
@@ -213,6 +214,8 @@ export interface ToolLoopArgs {
   mustCall?: boolean;
   /** Called after every model call with what it used, so a request is counted even when a later call fails. */
   onUsage?: (u: TokenUsage) => void;
+  /** True once nothing more is needed from the model, so the loop may stop after the tool call. */
+  done?: () => boolean;
   /** Runs one tool call and returns the tool result text for the model. The name says which tool, when there are several. */
   runTool: (input: unknown, name?: string) => string | Promise<string>;
 }
@@ -272,6 +275,8 @@ export async function answerWithProvider(
   source: AgentSource,
   role: Role,
   previous?: PreviousTurn,
+  /** The user has an earlier answer on screen, so the question may be about that answer (ADR 0045). */
+  earlier = false,
 ): Promise<AgentAnswer & { usage: { input: number; output: number } }> {
   const t0 = Date.now();
   const trace: TraceStep[] = [
@@ -326,7 +331,29 @@ export async function answerWithProvider(
     return JSON.stringify(toModel(run.answer));
   };
 
+  // The model only says that the question is about the earlier answer. The browser shows that answer, so the
+  // model cannot change a word or a figure of it.
+  let recalled: RecallKind | undefined;
+  const takeRecall = (input: unknown): string => {
+    const kind = z.object({ about: z.enum(RECALL_KINDS) }).safeParse(input);
+    const problem = !earlier
+      ? "There is no earlier answer."
+      : !kind.success
+        ? `Give about: ${RECALL_KINDS.join(", ")}.`
+        : runs.some((r) => r.res.status !== "abstained") || sqlRuns.some((r) => r.answer)
+          ? "You already have a result for this question. Answer from it."
+          : planQuestion(question, o).plan
+            ? `This is a question about the data that a plan can answer. Use ${RUN_PLAN.name}.`
+            : null;
+    trace.push({ step: `Tool ${ABOUT_EARLIER.name} (${problem ? "rejected" : "accepted"})`, detail: `${JSON.stringify(input)}${problem ? `: ${problem}` : ""}` });
+    if (problem || !kind.success) return `Rejected: ${problem}`;
+    recalled = kind.data.about;
+    return "Accepted. The earlier answer is shown to the user. Stop here.";
+  };
+
   const runTool = async (input: unknown, name?: string): Promise<string> => {
+    if (name === ABOUT_EARLIER.name) return takeRecall(input);
+    if (recalled) return "Rejected: the earlier answer is already shown. Stop here.";
     if (name === RUN_CHECKED_SQL.name) return sqlOffered ? runSql(input) : "Rejected: this ontology has no dated views to query.";
     const parsed = PlanSchema.safeParse(input);
     if (!parsed.success) return `Invalid plan: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
@@ -360,15 +387,21 @@ export async function answerWithProvider(
       const aside = notice ? ` Open "what ${p.label} wrote" under the answer to read it.` : text !== out.text ? ` The query's own words are shown, so that every percentage keeps its base group.` : "";
       trace.push({ step: "Check wording", detail: `${notice ?? `Every figure ${p.label} stated is in the result.`}${aside}` });
     }
-    return { ...a, text, ...(notice ? { notice } : {}), ...(out.text && text !== out.text ? { modelText: out.text } : {}), model: p.model, trace, citations: [...citations.values()], ...(followUpOf ? { followUpOf } : {}), latencyMs: Date.now() - t0, usage: out.usage };
+    return { ...a, text, ...(notice ? { notice } : {}), ...(out.text && text !== out.text ? { modelText: out.text } : {}), ...(out.text && text === out.text ? { modelWrote: true } : {}), model: p.model, trace, citations: [...citations.values()], ...(followUpOf ? { followUpOf } : {}), latencyMs: Date.now() - t0, usage: out.usage };
   };
 
   const campaigns = sqlOffered ? await campaignNames(source, role) : [];
   const system = `${SYSTEM}\n\n${catalogue(o)}${sqlOffered ? `\n\n${sqlGuide(o, campaigns)}` : ""}`;
-  const extraTools = sqlOffered ? [RUN_CHECKED_SQL] : [];
-  const user = `User role: ${role}\n${context}Question: ${question}`;
-  let out = await p.loop({ system, user, extraTools, runTool });
+  const recallTools = earlier ? [ABOUT_EARLIER] : [];
+  const extraTools = [...(sqlOffered ? [RUN_CHECKED_SQL] : []), ...recallTools];
+  const aside = earlier ? `An earlier answer is on the user's screen. If the question is about that answer itself, in any language or wording, call ${ABOUT_EARLIER.name} first and nothing else. A question that needs figures or customers that answer does not show is a question about the data, also when it builds on that answer.\n` : "";
+  const user = `User role: ${role}\n${context}${aside}Question: ${question}`;
+  const done = () => !!recalled;
+  const shownEarlier = () => ({ status: "answered" as const, text: "This question is about the earlier answer.", recall: recalled, policies: [], citations: [], confidence: 0.75, engine: p.id, model: p.model, role, trace, latencyMs: Date.now() - t0, usage: out.usage });
+  let out = await p.loop({ system, user, extraTools, runTool, done });
+  if (recalled && !out.refused) return shownEarlier();
   const notices: string[] = [];
+  let serverText = false;
   // A model may stop without running anything, or offer to run a plan. The user asked for the answer (ADR 0036).
   if (!runs.length && !sqlRuns.length && !out.refused) {
     // A follow-up can lean on the previous turn, which the parser cannot see, so only the model may plan it.
@@ -383,10 +416,11 @@ export async function answerWithProvider(
       out = { ...out, text: "", turns: 0 };
     } else if (offersInsteadOfRunning(out.text)) {
       trace.push({ step: "Offer instead of an answer", detail: `${p.label} offered to run a plan, so it was asked to run it now` });
-      const again = await p.loop({ system, user: `${user}\n\nYou replied without running a plan: "${out.text.slice(0, 600)}"\nThe user agrees. Run that plan now with ${RUN_PLAN.name} and answer from its result.`, extraTools, runTool, mustCall: true });
+      const again = await p.loop({ system, user: `${user}\n\nYou replied without running a plan: "${out.text.slice(0, 600)}"\nThe user agrees. Run that plan now with ${RUN_PLAN.name} and answer from its result.`, extraTools, runTool, mustCall: true, done });
       out = { ...again, usage: { input: out.usage.input + again.usage.input, output: out.usage.output + again.usage.output } };
     }
   }
+  if (recalled && !out.refused) return shownEarlier();
   // "Not defined" is the server's call, not the model's: without an answer, it is asked for the query once more and
   // must either write it or name what is missing, which is checked (ADR 0044).
   const settled = runs.some((r) => r.res.status !== "abstained");
@@ -398,11 +432,13 @@ export async function answerWithProvider(
       trace.push({ step: "No plan fits", detail: `No fixed plan holds this question, so ${p.label} was asked for SQL that uses the ontology's definitions` });
       const again = await p.loop({
         system,
-        user: `${user}\n\nNo run_plan contract fits this question. Answer it with ${RUN_CHECKED_SQL.name} now.${failed ? ` Your last query was rejected: ${failed.problem}\nIt was: ${failed.sql}` : ""} ${onlyQuery ? "Nothing it needs is missing: the views and the catalogue hold all of it. Do not say that a term is not defined." : `Only if the views and the catalogue really lack something it needs, call ${REPORT_MISSING.name} with the words it is about, then say so in one or two sentences.`}`,
+        user: `${user}\n\nNo run_plan contract fits this question. Answer it with ${RUN_CHECKED_SQL.name} now.${failed ? ` Your last query was rejected: ${failed.problem}\nIt was: ${failed.sql}` : ""} ${onlyQuery ? "Nothing it needs is missing: the views and the catalogue hold all of it. Do not say that a term is not defined." : `Only if the views and the catalogue really lack something it needs, call ${REPORT_MISSING.name} with the words it is about, then say so in one or two sentences.`}${earlier ? ` If the question is about the earlier answer itself, call ${ABOUT_EARLIER.name} instead.` : ""}`,
         tool: RUN_CHECKED_SQL,
-        extraTools: onlyQuery ? [] : [REPORT_MISSING],
+        extraTools: [...(onlyQuery ? [] : [REPORT_MISSING]), ...recallTools],
         mustCall: true,
+        done,
         runTool: (input, name) => {
+          if (name === ABOUT_EARLIER.name) return runTool(input, name);
           if (name !== REPORT_MISSING.name) return runTool(input, RUN_CHECKED_SQL.name);
           const problem = missingProblem(input, question, o, campaigns);
           claim = problem ? "rejected" : "accepted";
@@ -412,12 +448,14 @@ export async function answerWithProvider(
       });
       const usage = { input: out.usage.input + again.usage.input, output: out.usage.output + again.usage.output };
       out = sqlRuns.some((r) => r.answer) || again.text ? { ...again, usage } : { ...out, usage };
+      if (recalled && !out.refused) return shownEarlier();
       if (out.refused || sqlRuns.some((r) => r.answer) || runs.some((r) => r.res.status === "refused")) break;
       // silence is not a claim either way: only a claim that does not hold earns the second try
       if (claim !== "rejected" && !nothingMissing(question, o, campaigns)) break;
       claim = "rejected";
     }
     if (!sqlRuns.some((r) => r.answer) && !out.refused && !undefinedJudgement(question, o) && nothingMissing(question, o, campaigns)) {
+      serverText = true;
       out = { ...out, text: `${p.label} did not manage to write a query for this question that passes the checks. Nothing is missing from your ontology, so you don't need to add anything. Ask it again, or name the figures you want to see.` };
       trace.push({ step: "Check refusal", detail: "Every word of the question is in the catalogue or the views, so the model's own refusal is not shown." });
     }
@@ -466,6 +504,7 @@ export async function answerWithProvider(
       text = answer.text;
     } else trace.push({ step: "Check wording", detail: "Every figure in the answer comes from the result." });
   }
+  const modelWrote = !!out.text && !serverText && text === redactor.restore(out.text);
   if (notice) notices.push(notice);
   if (answer) delete answer.personal;
   return {
@@ -473,6 +512,7 @@ export async function answerWithProvider(
     ...base,
     ...(notices.length ? { notice: notices.join(" ") } : {}),
     ...(modelText ? { modelText } : {}),
+    ...(modelWrote ? { modelWrote } : {}),
     status: answer ? answer.status : "abstained",
     text,
     citations: [...citations.values()],

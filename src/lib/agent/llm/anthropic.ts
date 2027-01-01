@@ -11,7 +11,7 @@ export const anthropicProvider: Provider = {
   model: MODEL,
   keyEnv: "ANTHROPIC_API_KEY",
   available: () => !!process.env.ANTHROPIC_API_KEY,
-  async loop({ system, user, runTool, tool = RUN_PLAN, extraTools = [], onUsage }) {
+  async loop({ system, user, runTool, tool = RUN_PLAN, extraTools = [], done, onUsage }) {
     const client = new Anthropic();
     const tools: Anthropic.Beta.BetaTool[] = [tool, ...extraTools].map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters as unknown as Anthropic.Beta.BetaTool.InputSchema }));
     const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: user }];
@@ -50,6 +50,7 @@ export const anthropicProvider: Provider = {
           }),
         ),
       });
+      if (done?.()) return { text: "", turns: turn + 1, usage };
     }
     return { text: "", turns: CAPS.maxTurns, usage };
   },

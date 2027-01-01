@@ -4,6 +4,7 @@ import { ArrowUp, Bot, ChevronDown, Cpu, ShieldAlert, Sparkles, User } from "luc
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { pendingQuestion } from "@/lib/agent/follow-up";
+import { type Recall, recall, recalledTurn, recallKind } from "@/lib/agent/recall";
 import type { UnverifiedAnswer } from "@/lib/agent/llm/unverified";
 import type { AgentAnswer, CheckedSql, EngineId } from "@/lib/agent/types";
 import { requirementIssueUrl } from "@/lib/site";
@@ -17,6 +18,8 @@ interface Turn {
   question: string;
   answer?: AgentAnswer;
   error?: string;
+  /** A question about an earlier answer, answered from that answer without a new query (ADR 0045). */
+  recalled?: { question: string; recall: Recall; by?: string } | "none";
   ontologyLabel: string;
 }
 
@@ -72,18 +75,32 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const ask = async (question: string) => {
+  const ask = async (question: string, aboutData = false) => {
     const q = question.trim();
     if (!q || busy) return;
     const id = Date.now();
+    const kind = aboutData ? null : recallKind(q);
+    if (kind) {
+      const past = recalledTurn(q, turns);
+      setTurns((t) => [...t, { id, question: q, ontologyLabel: ontology.label, recalled: past ? { question: past.question, recall: recall(kind, past.answer) } : "none" }]);
+      setInput("");
+      return;
+    }
     setTurns((t) => [...t, { id, question: q, ontologyLabel: ontology.label }]);
     setInput("");
     setBusy(true);
     try {
       const previous = context ? { question: context.question, plan: context.answer!.plan } : undefined;
       // an unanswered question goes back too, so "yes" has something to refer to
-      const pending = pendingQuestion(turns.map((t) => ({ question: t.question, status: t.answer?.status })));
-      const answer = await post<AgentAnswer>("/api/ask", { question: q, engine, challenge: ai?.challenge, website: honeypot, previous, pending });
+      const pending = pendingQuestion(turns.filter((t) => !t.recalled).map((t) => ({ question: t.question, status: t.answer?.status })));
+      const answer = await post<AgentAnswer>("/api/ask", { question: q, engine, challenge: ai?.challenge, website: honeypot, previous, pending, earlier: !aboutData && turns.some((t) => t.answer) });
+      // the model only recognised the question: what it is about is shown from the answer held here
+      const past = answer.recall ? recalledTurn(q, turns) : undefined;
+      if (past) {
+        setTurns((t) => t.map((x) => (x.id === id ? { ...x, recalled: { question: past.question, recall: recall(answer.recall!, past.answer), by: answer.engine === "claude" ? "Claude" : "Mistral" } } : x)));
+        void refreshAi();
+        return;
+      }
       setDetached(false);
       setTurns((t) => t.map((x) => (x.id === id ? { ...x, answer } : x)));
       if (engine !== "deterministic") void refreshAi();
@@ -154,6 +171,8 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
                 <div className="min-w-0 flex-1">
                   {t.error ? (
                     <p className="rounded-2xl border-2 border-fg bg-[#ff9aa6] px-4 py-3 text-[13.5px] text-s8">{t.error}</p>
+                  ) : t.recalled ? (
+                    <RecallCard r={t.recalled} askData={busy ? undefined : () => void ask(t.question, true)} />
                   ) : t.answer ? (
                     <AnswerCard
                       a={t.answer}
@@ -245,6 +264,44 @@ function UnverifiedBox({ u }: { u: UnverifiedAnswer }) {
       <p className="text-[13.5px]">{u.text}</p>
       {u.table && u.table.rows.length > 0 && <Table dense className="mt-2 max-h-60" columns={u.table.columns} rows={u.table.rows.map((r) => r.map((c) => c ?? "–"))} />}
       {u.sql && <pre className="mt-2 overflow-x-auto rounded-lg border border-fg/40 bg-paper/70 p-2 font-mono text-[11px] scrollbar-thin">{u.sql}</pre>}
+    </div>
+  );
+}
+
+/** An earlier answer's own words, query or sources. Nothing ran and no model was asked (ADR 0045). */
+function RecallCard({ r, askData }: { r: NonNullable<Turn["recalled"]>; askData?: () => void }) {
+  if (r === "none") return <p className="rounded-2xl rounded-tl-md border border-line-2 bg-panel-2/50 px-4 py-3 text-[14px] text-fg/90">There is no earlier answer in this chat yet. Ask a question about the customers first.</p>;
+  const { parts, table } = r.recall;
+  return (
+    <div className="space-y-3 rounded-2xl rounded-tl-md border border-line bg-panel-2/40 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge>Earlier answer</Badge>
+        <span className="text-[11.5px] text-faint">{r.by ? `${r.by} recognised the question. The text below is the stored answer` : "No new query, no language model"}</span>
+      </div>
+      <p className="text-[12.5px] text-muted">
+        About your question <span className="text-fg">“{r.question}”</span>
+      </p>
+      {parts.map((p) => (
+        <div key={p.heading}>
+          <p className="text-[12.5px] font-medium text-fg">{p.heading}</p>
+          {p.code ? (
+            <pre className="mt-1 overflow-x-auto rounded-lg border border-line bg-paper/70 p-2 font-mono text-[11px] text-fg scrollbar-thin">{p.text}</pre>
+          ) : (
+            <p className="mt-0.5 whitespace-pre-line text-[14px] leading-relaxed text-fg/90">
+              <Rich text={p.text} />
+            </p>
+          )}
+        </div>
+      ))}
+      {table && table.rows.length > 0 && <Table dense className="max-h-72" columns={table.columns} rows={table.rows.map((row) => row.map((c) => c ?? "–"))} />}
+      {r.by && (
+        <p className="text-[12.5px] text-muted">
+          Did you mean the customer data?{" "}
+          <button type="button" onClick={askData} disabled={!askData} className="underline hover:text-fg disabled:opacity-50">
+            Ask it as a new question
+          </button>
+        </p>
+      )}
     </div>
   );
 }

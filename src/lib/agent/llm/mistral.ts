@@ -14,7 +14,7 @@ export const mistralProvider: Provider = {
   model: MODEL,
   keyEnv: "MISTRAL_API_KEY",
   available: () => !!process.env.MISTRAL_API_KEY,
-  async loop({ system, user, runTool, tool = RUN_PLAN, extraTools = [], mustCall, onUsage }) {
+  async loop({ system, user, runTool, tool = RUN_PLAN, extraTools = [], mustCall, done, onUsage }) {
     const client = new Mistral({ apiKey: process.env.MISTRAL_API_KEY });
     const tools = [tool, ...extraTools].map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.parameters as unknown as Record<string, unknown> } }));
     const messages: Msg[] = [
@@ -49,6 +49,7 @@ export const mistralProvider: Provider = {
         }
         messages.push({ role: "tool", name: call.function.name, toolCallId: call.id, content: await runTool(input, call.function.name) });
       }
+      if (done?.()) return { text: "", turns: turn + 1, usage };
     }
     return { text: "", turns: CAPS.maxTurns, usage };
   },

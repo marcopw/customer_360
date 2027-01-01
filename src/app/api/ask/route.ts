@@ -85,7 +85,7 @@ export async function POST(req: Request) {
     const slot = reserve();
     if (!slot.ok) return reply(await fallback(slot.reason));
     try {
-      const answer = await answerWithProvider(provider, question, ontology, db, role, previous);
+      const answer = await answerWithProvider(provider, question, ontology, db, role, previous, body.earlier === true);
       return reply(withCost(answer));
     } catch (e) {
       console.error(`[ask] ${provider.id} failed`, e instanceof Error ? e.message : e);
