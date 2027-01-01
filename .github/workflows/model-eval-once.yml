@@ -1,0 +1,36 @@
+name: First measurement (temporary)
+
+# Runs from this branch only, so the models can be measured before the merge. Removed afterwards.
+on:
+  push:
+    branches: [claude/project-thread-ktoffw]
+    paths: [.github/workflows/model-eval-once.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [mistral-medium-3-5, mistral-large-4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Check the key with 5 questions
+        env:
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+        run: npm run evals:model -- --model ${{ matrix.model }} --max-usd 1 --limit 5
+      - name: Ask all questions
+        env:
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+        run: npm run evals:model -- --model ${{ matrix.model }} --max-usd 5
+      - if: always()
+        run: cat model-eval/*.json
