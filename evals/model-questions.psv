@@ -16,7 +16,7 @@ T|num|What is the average order size in euros for store purchases?|select sum(ne
 T|num|How much money did cycling bring in last year?|select sum(net_eur) from order_facts where category='cycling' and order_date between '2025-01-01' and '2025-12-31'
 T|num|How many at-risk customers can still be emailed?|select count(*) from customers where segment='At risk' and email_consent
 T|num|What's the mean CLV of loyal customers in Antwerpen?|select avg(clv) from customers where segment='Loyal' and city='Antwerpen'
-U|none|Revenue from the Hamburg store last month|
+T|num|Revenue from the Hamburg store last month|select coalesce(sum(net_eur),0) from order_facts where store_name='Kestrel Hamburg' and order_date between '2026-10-01' and '2026-10-31'
 T|num|How many orders were sent back this year?|select sum(is_returned) from order_facts where order_date>='2026-01-01'
 T|num|What percent of Dutch customers have given email permission?|select avg(case when email_consent then 1.0 else 0 end) from customers where country='Netherlands'
 T|num|Number of clients with a churn risk above 50%|select count(*) from customers where churn_risk>0.5
