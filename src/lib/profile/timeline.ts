@@ -142,7 +142,7 @@ export function buildTimeline(
       detail: "Enrolled in Kestrel Rewards",
       facts: [
         { label: "Tier today", value: loyalty.tier },
-        { label: "Points today", value: num(loyalty.points) },
+        { label: "Points on this card today", value: num(loyalty.points) },
         { label: "Home store", value: STORES.find((s) => s.id === loyalty.home_store)?.name ?? loyalty.home_store },
       ],
     });

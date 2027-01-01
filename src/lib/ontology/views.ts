@@ -33,6 +33,7 @@ export const VIEWS: OntView[] = [
       { id: "categories", description: "List of categories with a fulfilled order. Test with list_contains(categories, 'tents')." },
       { id: "email_consent", description: "Provable email consent, true or false." },
       { id: "loyalty_tier", description: "Loyalty tier, empty for non-members.", values: ["Gold", "Silver", "Bronze"] },
+      { id: "loyalty_points", description: "Loyalty points today over all cards, empty for non-members." },
       { id: "tickets", description: "Support tickets raised." },
       { id: "avg_csat", description: "Average satisfaction score, 1 to 5." },
       { id: "email_sent", description: "Marketing emails received." },

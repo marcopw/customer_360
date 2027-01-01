@@ -82,10 +82,13 @@ export function buildProfiles(
     const firstDays = dates.length ? daysBetween(dates[0], AS_OF) : null;
 
     // ---- loyalty ----
-    const loy = ids("loyalty")
+    // Tier and home store come from the card with the highest balance; the points of all cards add up.
+    const cards = ids("loyalty")
       .map((x) => loyaltyById.get(x))
       .filter((m) => m !== undefined)
-      .sort((a, b) => b.points - a.points)[0];
+      .sort((a, b) => b.points - a.points);
+    const loy = cards[0];
+    const loyaltyPoints = cards.reduce((sum, m) => sum + m.points, 0);
 
     // ---- support ----
     const tickets = ids("support").flatMap((r) => ticketsByReq.get(r) ?? []);
@@ -163,7 +166,7 @@ export function buildProfiles(
         byChannel,
         shopAccounts: shopIds.length,
       },
-      loyalty: loy ? { tier: loy.tier, points: loy.points, homeStore: STORES.find((s) => s.id === loy.home_store)?.name ?? loy.home_store } : null,
+      loyalty: loy ? { tier: loy.tier, points: loyaltyPoints, homeStore: STORES.find((s) => s.id === loy.home_store)?.name ?? loy.home_store } : null,
       support: { tickets: tickets.length, open: openTickets, avgCsat, lastTicket: tickets.map((t) => t.created_at).sort().pop() ?? null, lowCsat },
       email: { status: emailStatus, sent, opens, clicks, openRate: sent ? round2(opens / sent) : 0, clickRate: sent ? round2(clicks / sent) : 0 },
       web: {
@@ -299,6 +302,7 @@ export function toLite(p: Profile): ProfileLite {
     emailConsent: p.consent.email,
     consentConflict: p.consent.conflict,
     loyaltyTier: p.loyalty?.tier ?? null,
+    loyaltyPoints: p.loyalty?.points ?? null,
     tickets: p.support.tickets,
     avgCsat: p.support.avgCsat,
     sources: p.sources,
