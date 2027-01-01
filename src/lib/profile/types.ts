@@ -20,6 +20,10 @@ export interface TimelineEvent {
   system: string;
   type: string;
   detail: string;
+  /** What the source system recorded beyond the line, shown when the event is opened. Nothing personal. */
+  facts: { label: string; value: string }[];
+  /** A visit's steps in order, with the time of day (UTC). */
+  steps?: { time: string; label: string }[];
 }
 
 export interface Profile {

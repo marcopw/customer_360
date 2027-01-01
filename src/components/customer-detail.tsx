@@ -11,6 +11,7 @@ import { CATEGORIES } from "@/lib/data/reference";
 import { SimpleBars } from "./charts";
 import { useApp } from "./providers";
 import { SimilarCustomers } from "./similar-customers";
+import { Timeline } from "./timeline";
 import { Badge, Card, eur, Meter, num, Stat, Table } from "./ui";
 import { ForceGraph } from "./viz/force-graph";
 import { fixed } from "@/lib/money";
@@ -141,12 +142,11 @@ export function CustomerDetail({ id }: { id: string }) {
           )}
         </Card>
         <Card className="xl:col-span-2" title="Knowledge graph" subtitle={`What the active ontology (${ontology.label.split(" · ")[0]}) lets the agent see around this customer. Point at a segment, city, tier or category to compare this customer with the others in it; click another customer to jump.`}>
-          {graph ? <>
-              <ForceGraph graph={graph} focusId={p.id} width={480} height={540} />
-              <SimilarCustomers similar={graph.similar ?? []} />
-            </> : <div className="h-[420px] animate-pulse rounded-xl bg-panel-2/40" />}
+          {graph ? <ForceGraph graph={graph} focusId={p.id} width={480} height={540} /> : <div className="h-[420px] animate-pulse rounded-xl bg-panel-2/40" />}
         </Card>
       </div>
+
+      {graph && <SimilarCustomers similar={graph.similar ?? []} />}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <Card title="How this profile was built" subtitle={`${data.records.length} source records, linked by ${data.pairs.length} scored pairs. Pairs at or above ${data.threshold} bits were merged; weaker pairs joined through a chain of stronger ones.`}>
@@ -180,20 +180,8 @@ export function CustomerDetail({ id }: { id: string }) {
             </ul>
           )}
         </Card>
-        <Card title="Unified timeline" subtitle="Events from every system, in one sequence. This is the view a service agent never had.">
-          <ol className="relative max-h-[460px] overflow-y-auto scrollbar-thin pr-1">
-            {p.timeline.map((e, i) => (
-              <li key={i} className="relative ml-2 border-l-2 border-fg/20 pb-4 pl-5">
-                <span className="absolute -left-[8px] top-1 h-3.5 w-3.5 rounded-full border-2 border-fg bg-pink" aria-hidden />
-                <p className="text-[11.5px] text-faint">
-                  {e.ts.slice(0, 10)} · {e.system}
-                </p>
-                <p className="text-[13.5px] text-fg">
-                  {e.type} <span className="text-muted">· {e.detail}</span>
-                </p>
-              </li>
-            ))}
-          </ol>
+        <Card title="Unified timeline" subtitle="Events from every system, in one sequence. This is the view a service agent never had. Open an event for its details.">
+          <Timeline events={p.timeline} />
         </Card>
       </div>
 
