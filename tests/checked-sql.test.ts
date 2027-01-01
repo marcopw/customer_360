@@ -242,9 +242,11 @@ describe("false 'not defined' refusals (ADR 0044)", () => {
     expect(good.notice).toBeUndefined();
     expect(good.text).toBe(real);
     expect(good.modelText).toBeUndefined();
+    expect(good.modelWrote).toBe(true);
     const bad = await say(`${real} That is 987654 more than last year.`);
     expect(bad.notice).toMatch(/stated "987654", which/);
     expect(bad.modelText).toMatch(/987654/);
+    expect(bad.modelWrote).toBeUndefined();
     expect(bad.text).not.toMatch(/987654/);
   });
   const LIVE = "Show customer engagement metrics of the five last campaigns"; // refused on the live site, 2027-01-01

@@ -119,6 +119,8 @@ export interface AgentAnswer {
   keyFindings?: { what: string; figures: string[] }[];
   /** What the language model wrote when its wording is not the answer (the number check rejected it, or the query's own words are shown). Shown on request. */
   modelText?: string;
+  /** The text of this answer is the language model's own. Absent when the server wrote it. */
+  modelWrote?: boolean;
   role: Role;
   latencyMs?: number;
   /** The chart chosen from the executed plan (see chart-spec.ts). Absent means no chart; the trace says why. */

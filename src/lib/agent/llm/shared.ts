@@ -349,7 +349,7 @@ export async function answerWithProvider(
       const aside = notice ? ` Open "what ${p.label} wrote" under the answer to read it.` : text !== out.text ? ` The query's own words are shown, so that every percentage keeps its base group.` : "";
       trace.push({ step: "Check wording", detail: `${notice ?? `Every figure ${p.label} stated is in the result.`}${aside}` });
     }
-    return { ...a, text, ...(notice ? { notice } : {}), ...(out.text && text !== out.text ? { modelText: out.text } : {}), model: p.model, trace, citations: [...citations.values()], ...(followUpOf ? { followUpOf } : {}), latencyMs: Date.now() - t0, usage: out.usage };
+    return { ...a, text, ...(notice ? { notice } : {}), ...(out.text && text !== out.text ? { modelText: out.text } : {}), ...(out.text && text === out.text ? { modelWrote: true } : {}), model: p.model, trace, citations: [...citations.values()], ...(followUpOf ? { followUpOf } : {}), latencyMs: Date.now() - t0, usage: out.usage };
   };
 
   const campaigns = sqlOffered ? await campaignNames(source, role) : [];
@@ -358,6 +358,7 @@ export async function answerWithProvider(
   const user = `User role: ${role}\n${context}Question: ${question}`;
   let out = await p.loop({ system, user, extraTools, runTool });
   const notices: string[] = [];
+  let serverText = false;
   // A model may stop without running anything, or offer to run a plan. The user asked for the answer (ADR 0036).
   if (!runs.length && !sqlRuns.length && !out.refused) {
     // A follow-up can lean on the previous turn, which the parser cannot see, so only the model may plan it.
@@ -407,6 +408,7 @@ export async function answerWithProvider(
       claim = "rejected";
     }
     if (!sqlRuns.some((r) => r.answer) && !out.refused && !undefinedJudgement(question, o) && nothingMissing(question, o, campaigns)) {
+      serverText = true;
       out = { ...out, text: `${p.label} did not manage to write a query for this question that passes the checks. Nothing is missing from your ontology, so you don't need to add anything. Ask it again, or name the figures you want to see.` };
       trace.push({ step: "Check refusal", detail: "Every word of the question is in the catalogue or the views, so the model's own refusal is not shown." });
     }
@@ -455,6 +457,7 @@ export async function answerWithProvider(
       text = answer.text;
     } else trace.push({ step: "Check wording", detail: "Every figure in the answer comes from the result." });
   }
+  const modelWrote = !!out.text && !serverText && text === redactor.restore(out.text);
   if (notice) notices.push(notice);
   if (answer) delete answer.personal;
   return {
@@ -462,6 +465,7 @@ export async function answerWithProvider(
     ...base,
     ...(notices.length ? { notice: notices.join(" ") } : {}),
     ...(modelText ? { modelText } : {}),
+    ...(modelWrote ? { modelWrote } : {}),
     status: answer ? answer.status : "abstained",
     text,
     citations: [...citations.values()],
