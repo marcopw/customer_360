@@ -2,16 +2,20 @@ import { createHash } from "node:crypto";
 import { Mistral } from "@mistralai/mistralai";
 import { CAPS, RUN_PLAN, type Provider } from "./shared";
 
-const MODEL = process.env.MISTRAL_MODEL ?? "mistral-medium-latest";
+/**
+ * A fixed version, never a "-latest" alias: an alias can start to point to another model without notice (ADR 0049).
+ * Change it only after `npm run evals:model` has measured the new one.
+ */
+export const PINNED_MODEL = "mistral-medium-3-5";
 
 type Msg = Parameters<Mistral["chat"]["complete"]>[0]["messages"][number];
 
 /** Mistral (EU-hosted) through the official @mistralai/mistralai SDK. Key in MISTRAL_API_KEY. */
-export const mistralProvider: Provider = {
+export const mistralWith = (model: string): Provider => ({
   id: "mistral",
   label: "Mistral",
   vendor: "Mistral AI",
-  model: MODEL,
+  model,
   keyEnv: "MISTRAL_API_KEY",
   available: () => !!process.env.MISTRAL_API_KEY,
   async loop({ system, user, runTool, tool = RUN_PLAN, extraTools = [], mustCall, done, onUsage }) {
@@ -26,7 +30,7 @@ export const mistralProvider: Provider = {
     // The key is a hash of those instructions: no question, user or customer is in it.
     const promptCacheKey = `c360-${createHash("sha256").update(system).digest("hex").slice(0, 32)}`;
     for (let turn = 0; turn < CAPS.maxTurns; turn++) {
-      const res = await client.chat.complete({ model: MODEL, maxTokens: CAPS.maxOutputTokens, temperature: 0, messages, tools, toolChoice: mustCall && turn === 0 ? "any" : "auto", promptCacheKey });
+      const res = await client.chat.complete({ model, maxTokens: CAPS.maxOutputTokens, temperature: 0, messages, tools, toolChoice: mustCall && turn === 0 ? "any" : "auto", promptCacheKey });
       usage.input += res.usage?.promptTokens ?? 0;
       usage.output += res.usage?.completionTokens ?? 0;
       onUsage?.({ input: res.usage?.promptTokens ?? 0, output: res.usage?.completionTokens ?? 0, cached: res.usage?.promptTokensDetails?.cachedTokens ?? 0 });
@@ -53,4 +57,6 @@ export const mistralProvider: Provider = {
     }
     return { text: "", turns: CAPS.maxTurns, usage };
   },
-};
+});
+
+export const mistralProvider = mistralWith(process.env.MISTRAL_MODEL || PINNED_MODEL);

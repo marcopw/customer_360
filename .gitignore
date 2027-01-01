@@ -6,3 +6,5 @@ data/artifacts
 !.env.example
 .vercel
 coverage
+model-eval/
+live-check.md

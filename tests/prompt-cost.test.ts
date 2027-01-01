@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { periodByLabel, periodGuide, periodWindows, resolvePeriod } from "@/lib/agent/calendar";
-import { billableTokens, metered } from "@/lib/agent/llm/meter";
-import { mistralProvider } from "@/lib/agent/llm/mistral";
+import { billableTokens, costUsd, metered } from "@/lib/agent/llm/meter";
+import { mistralProvider, PINNED_MODEL } from "@/lib/agent/llm/mistral";
 import { completePlan } from "@/lib/agent/llm/named-terms";
 import { PlanSchema, type Provider } from "@/lib/agent/llm/shared";
 import type { Plan } from "@/lib/agent/types";
@@ -35,6 +35,15 @@ describe("what a question costs (ADR 0046)", () => {
     expect(m.billable()).toBe(290);
     expect(m.summary()).toMatch(/read 1,000 tokens, 900 of them from its cache, and wrote 20: about \$0\.0004/);
     expect(m.summary()).not.toMatch(/Anna/);
+  });
+  it("weighs a written token by the price of the model in use", () => {
+    expect(billableTokens({ input: 1000, output: 100 }, "mistral-medium-3-5")).toBe(1500);
+    expect(billableTokens({ input: 1000, output: 100 }, "mistral-large-4")).toBe(1300);
+    expect(costUsd("mistral-large-4", { input: 1_000_000, output: 1_000_000, cached: 500_000 })).toBeCloseTo(0.35 + 0.035 + 2.1);
+  });
+  it("never runs on an alias that can move to another model", () => {
+    expect(PINNED_MODEL).not.toMatch(/latest/);
+    expect(costUsd(PINNED_MODEL, { input: 1, output: 0 })).toBeGreaterThan(0);
   });
   it("shows no price for a model it has none for", () => {
     expect(metered({ ...mistralProvider, model: "other" } as Provider).summary()).not.toMatch(/\$/);

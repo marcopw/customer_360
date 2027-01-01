@@ -269,6 +269,14 @@ export async function runCheckedSql(input: unknown, ctx: { question: string; ont
   } catch (e) {
     return reject(`The query failed: ${firstLine(e)}`);
   }
+  // DuckDB names "count(*)" without AS its own way. Without this, such a column reads as empty.
+  const nameless = rows.length ? a.columns.filter((c) => !(c.name in rows[0])) : [];
+  if (nameless.length) {
+    const known = new Set(a.columns.map((c) => c.name));
+    const keys = Object.keys(rows[0]).filter((k) => !known.has(k));
+    if (nameless.length > 1 || keys.length !== 1) return reject("Give every output column a name of its own with AS.");
+    rows = rows.map(({ [keys[0]]: v, ...rest }) => ({ ...rest, [nameless[0].name]: v }));
+  }
   let hidden = 0;
   if (policy && a.grain === "groups" && size) {
     const before = rows.length;

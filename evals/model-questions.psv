@@ -1,0 +1,149 @@
+# Real-world wordings for the live model check (npm run evals:model, ADR 0049).
+# type | kind | question | query for the right answer, run as analyst.
+# T: a fixed plan can hold it. Q: needs checked SQL. U: the data does not hold it, so the only right answer is none.
+# These questions may not be used to write prompts or parser rules for; add fresh ones instead.
+T|num|count of customers in Utrecht|select count(*) from customers where city='Utrecht'
+T|num|Can you tell me how many orders we've had in total?|select count(*) from order_facts where is_placed=1
+T|num|I'd like to know the revenue of the web shop for this quarter|select sum(net_eur) from order_facts where channel='web' and order_date>='2026-10-01'
+T|num|how many custmers are in Germny|select count(*) from customers where country='Germany'
+T|num|sales in the Netherlands in September|select sum(net_eur) from order_facts where country='Netherlands' and order_date between '2026-09-01' and '2026-09-30'
+T|num|What fraction of customers are champions?|select avg(case when segment='Champion' then 1.0 else 0 end) from customers
+T|num|How many people signed up for Gold?|select count(*) from customers where loyalty_tier='Gold'
+T|num|How many buyers have sent back an order?|select count(*) from customers where returns>=1
+T|num|How many customers have placed two or more orders?|select count(*) from customers where orders>=2
+T|num|How many customers never placed an order?|select count(*) from customers where orders=0
+T|num|What is the average order size in euros for store purchases?|select sum(net_eur)/sum(is_fulfilled) from order_facts where channel='store'
+T|num|How much money did cycling bring in last year?|select sum(net_eur) from order_facts where category='cycling' and order_date between '2025-01-01' and '2025-12-31'
+T|num|How many at-risk customers can still be emailed?|select count(*) from customers where segment='At risk' and email_consent
+T|num|What's the mean CLV of loyal customers in Antwerpen?|select avg(clv) from customers where segment='Loyal' and city='Antwerpen'
+T|num|Revenue from the Hamburg store last month|select sum(net_eur) from order_facts where store_name='Kestrel Hamburg' and order_date between '2026-10-01' and '2026-10-31'
+T|num|How many orders were sent back this year?|select sum(is_returned) from order_facts where order_date>='2026-01-01'
+T|num|What percent of Dutch customers have given email permission?|select avg(case when email_consent then 1.0 else 0 end) from customers where country='Netherlands'
+T|num|Number of clients with a churn risk above 50%|select count(*) from customers where churn_risk>0.5
+T|num|How many customers spend between 500 and 1000 euros?|select count(*) from customers where revenue between 500 and 1000
+T|num|How many customers bought climbing gear?|select count(*) from customers where list_contains(categories,'climbing')
+T|num|How many non-loyalty members do we have in Belgium?|select count(*) from customers where loyalty_tier is null and country='Belgium'
+T|num|How many customers live in Köln or Düsseldorf?|select count(*) from customers where city in ('Köln','Düsseldorf')
+T|num|How many customers are neither lapsed nor at risk?|select count(*) from customers where segment not in ('Lapsed','At risk')
+T|num|What do we earn on average per order in the app?|select sum(net_eur)/sum(is_fulfilled) from order_facts where channel='app'
+T|num|What is the CSAT of high value customers?|select avg(avg_csat) from customers where clv>=1500
+T|num|Total number of complaints from Belgian customers|select sum(tickets) from customers where country='Belgium'
+T|num|Revenue excluding Germany|select sum(net_eur) from order_facts where country<>'Germany' or country is null
+T|num|How many VIPs haven't opened a single email?|select count(*) from customers where segment='Champion' and email_opens=0
+T|num|How many customers would the win-back offer go to?|select count(*) from customers where nba_rule='R5'
+T|num|What share of orders is placed in store?|select avg(case when channel='store' then 1.0 else 0 end) from order_facts where is_placed=1
+T|groups|customers per city|select city, count(*) from customers where city is not null group by 1
+T|groups|Break down orders by sales channel|select channel, count(*) from order_facts where is_placed=1 group by 1
+T|groups|I want to see average spend per order by country|select country, sum(net_eur)/sum(is_fulfilled) from order_facts where country is not null group by 1
+T|groups|How are our customers spread over the lifecycle segments?|select segment, count(*) from customers group by 1
+T|groups|Monthly sales in Belgium this year|select order_month, sum(net_eur) from order_facts where country='Belgium' and order_date>='2026-01-01' group by 1
+T|groups|How many VIPs does each country have?|select country, count(*) from customers where segment='Champion' and country is not null group by 1
+T|groups|What is the share of returned orders per channel?|select channel, sum(is_returned)/sum(is_placed) from order_facts group by 1
+T|groups|lifetime value by region|select region, avg(clv) from customers where region is not null group by 1
+T|groups|Turnover by store this year|select store_name, sum(net_eur) from order_facts where order_date>='2026-01-01' group by 1
+T|groups|Number of support tickets by segment|select segment, sum(tickets) from customers group by 1
+T|groups|Compare champions with loyal customers on churn risk|select segment, avg(churn_risk) from customers where segment in ('Champion','Loyal') group by 1
+T|groups|Netherlands versus Germany: revenue|select country, sum(net_eur) from order_facts where country in ('Netherlands','Germany') group by 1
+T|label|Where do our best paying customers live, which city has the highest revenue?|select city from order_facts where city is not null group by 1 order by sum(net_eur) desc limit 1
+T|label|Which region has the fewest customers?|select region from customers where region is not null group by 1 order by count(*) limit 1
+T|label|Which product category is returned the most?|select category from order_facts group by 1 order by sum(is_returned) desc limit 1
+T|label|What is our strongest sales channel?|select channel from order_facts group by 1 order by sum(net_eur) desc limit 1
+T|label|Which country has the smallest average order value?|select country from order_facts where country is not null group by 1 order by sum(net_eur)/sum(is_fulfilled) limit 1
+T|label|Which month had the most orders this year?|select order_month from order_facts where is_placed=1 and order_date>='2026-01-01' group by 1 order by count(*) desc limit 1
+T|label|Which shop performs best on revenue?|select store_name from order_facts where store_name<>'Online' group by 1 order by sum(net_eur) desc limit 1
+T|label|What segment does customer K-01345 belong to?|select segment from customers where id='K-01345'
+T|ids|Top 10 customers on revenue|select id from customers order by revenue desc limit 10
+T|ids|Give me the 5 champions with the highest churn risk|select id from customers where segment='Champion' order by churn_risk desc limit 5
+T|ids|Who spent the most in Amsterdam?|select id from customers where city='Amsterdam' order by revenue desc limit 1
+T|ids|Which Gold members in Leuven are lapsed?|select id from customers where loyalty_tier='Gold' and city='Leuven' and segment='Lapsed'
+T|ids|Three customers with the most support tickets|select id from customers order by tickets desc limit 3
+T|change|By how much did orders grow in October?|select count(*) filter (where order_month='2026-10'), count(*) filter (where order_month='2026-09') from order_facts where is_placed=1
+T|change|How did the return rate change last month?|select sum(is_returned) filter (where order_month='2026-10')/sum(is_placed) filter (where order_month='2026-10'), sum(is_returned) filter (where order_month='2026-09')/sum(is_placed) filter (where order_month='2026-09') from order_facts
+T|num|How many orders has customer K-00804 placed?|select orders from customers where id='K-00804'
+T|num|How many customers should receive the loyalty invite?|select count(*) from customers where nba_rule='R4'
+Q|num|How many customers ordered only in the store?|select count(*) from (select profile_id from order_facts where is_placed=1 group by 1 having count(*) filter (where channel<>'store')=0)
+Q|num|How many customers ordered last month?|select count(distinct profile_id) from order_facts where is_placed=1 and order_date between '2026-10-01' and '2026-10-31'
+Q|num|How many customers bought tents this year?|select count(distinct profile_id) from order_facts where is_fulfilled=1 and category='tents' and order_date>='2026-01-01'
+Q|num|How many customers bought something in the Rotterdam store?|select count(distinct profile_id) from order_facts where is_placed=1 and store_name='Kestrel Rotterdam'
+Q|num|What was the average revenue per customer last year?|select sum(net_eur)/count(distinct profile_id) from order_facts where order_date between '2025-01-01' and '2025-12-31'
+Q|num|How many customers opened an email last month?|select count(distinct profile_id) from email_events where event_type='open' and event_date between '2026-10-01' and '2026-10-31'
+Q|num|What was the open rate last month?|select count(*) filter (where event_type='open')/count(*) filter (where event_type='sent') from email_events where event_date between '2026-10-01' and '2026-10-31'
+Q|num|How many support tickets were raised this month?|select count(*) from support_tickets where opened_date>='2026-11-01'
+Q|num|What is the average number of items per order?|select avg(items) from order_facts where is_placed=1
+Q|num|How many customers returned their first order?|select count(*) from (select profile_id, arg_min(is_returned, ordered_at) r from order_facts where is_placed=1 group by 1) where r=1
+Q|num|What is the highest order value we ever had?|select max(net_eur) from order_facts
+Q|num|How much revenue do we make on weekends?|select sum(net_eur) from order_facts where dayofweek(order_date) in (0,6)
+Q|num|How many orders above 500 euros did we get?|select count(*) from order_facts where is_placed=1 and net_eur>500
+Q|label|Which store has the highest share of returns from champions?|select store_name from order_facts where segment='Champion' and store_name<>'Online' group by 1 order by sum(is_returned)/sum(is_placed) desc limit 1
+Q|ids|Who bought the most expensive tent?|select profile_id from order_facts where category='tents' and is_placed=1 order by total_eur desc limit 1
+Q|num|What percentage of revenue comes from repeat orders?|select sum(net_eur) filter (where is_repeat=1)/sum(net_eur) from order_facts
+Q|num|How many households have more than one customer?|select count(*) from (select household_id from customers where household_id is not null group by 1 having count(*)>1)
+Q|num|What is revenue per day in November?|select sum(net_eur)/30 from order_facts where order_month='2026-11'
+Q|num|How many customers received the Sinterklaas gift guide?|select count(distinct profile_id) from email_events where event_type='sent' and campaign_name ilike '%sinterklaas%'
+Q|groups|Top 3 cities by revenue|select city, sum(net_eur) from order_facts where city is not null group by 1 order by 2 desc limit 3
+Q|num|How many German customers have bought tents and live in Berlin or Hamburg?|select count(*) from customers where country='Germany' and city in ('Berlin','Hamburg') and list_contains(categories,'tents')
+Q|num|What is the average discount on app orders?|select avg(discount_eur) from order_facts where channel='app' and is_placed=1
+Q|num|How many customers visited the site more than 5 times in the last 30 days?|select count(*) from customers where sessions_30d>5
+U|none|How many customers are vegetarian?|
+U|none|What is the revenue target for this year?|
+U|none|How many tents are in stock?|
+U|none|Which supplier delivers the most?|
+U|none|What is the average delivery time?|
+U|none|How many customers bought a gift card?|
+U|none|What did competitors sell last month?|
+U|none|How many orders used free shipping?|
+U|none|Which customers complained about price?|
+U|none|What is our revenue in France?|
+T|num|How many customers are there in Rotterdam?|select count(*) from customers where city='Rotterdam'
+T|num|What did we turn over in August?|select sum(net_eur) from order_facts where order_month='2026-08'
+T|num|How many purchases were made in our shops last year?|select count(*) from order_facts where is_placed=1 and channel='store' and order_date between '2025-01-01' and '2025-12-31'
+T|num|How many Belgian clients are emailable?|select count(*) from customers where country='Belgium' and email_consent
+T|num|What proportion of customers in Germany is at risk?|select avg(case when segment='At risk' then 1.0 else 0 end) from customers where country='Germany'
+T|num|How many customers have more than 2 support tickets?|select count(*) from customers where tickets>2
+T|num|How many customers have a lifetime value below 100 euro?|select count(*) from customers where clv<100
+T|num|average churn risk of silver members in the netherlands|select avg(churn_risk) from customers where loyalty_tier='Silver' and country='Netherlands'
+T|num|How many bronze members never opened an email?|select count(*) from customers where loyalty_tier='Bronze' and email_opens=0
+T|num|What is our revenue without store sales?|select sum(net_eur) from order_facts where channel<>'store'
+T|num|How many customers live in Gent, Leuven or Brussel?|select count(*) from customers where city in ('Gent','Leuven','Brussel')
+T|num|How many customers bought exactly two times?|select count(*) from customers where orders=2
+T|num|How many jackets orders came back in October?|select sum(is_returned) from order_facts where category='jackets' and order_month='2026-10'
+T|num|What percentage of orders gets returned in Belgium?|select sum(is_returned)/sum(is_placed) from order_facts where country='Belgium'
+T|num|What is a loyal customer worth on average?|select avg(clv) from customers where segment='Loyal'
+T|num|How many new customers came from Germany?|select count(*) from customers where segment='New' and country='Germany'
+T|num|How much did prospects spend?|select sum(revenue) from customers where segment='Prospect'
+T|num|How many customers should get the reactivation campaign?|select count(*) from customers where nba_rule='R7'
+T|num|How many orders did our customers in München place this year?|select count(*) from order_facts where is_placed=1 and city='München' and order_date>='2026-01-01'
+T|num|How many customers haven't ordered for over a year?|select count(*) from customers where recency_days>365
+T|groups|Show me orders per country for last month|select country, count(*) from order_facts where is_placed=1 and order_month='2026-10' and country is not null group by 1
+T|groups|average basket per product category|select category, sum(net_eur)/sum(is_fulfilled) from order_facts group by 1
+T|groups|How do the channels compare on return rate?|select channel, sum(is_returned)/sum(is_placed) from order_facts group by 1
+T|groups|Number of emailable customers by segment|select segment, count(*) from customers where email_consent group by 1
+T|groups|How does customer satisfaction differ between countries?|select country, avg(avg_csat) from customers where country is not null group by 1
+T|groups|What's the revenue of tents by country?|select country, sum(net_eur) from order_facts where category='tents' and country is not null group by 1
+T|groups|Cancelled orders per channel this year|select channel, count(*) from order_facts where status='cancelled' and order_date>='2026-01-01' group by 1
+T|groups|Gold members by country|select country, count(*) from customers where loyalty_tier='Gold' and country is not null group by 1
+T|label|Which city has the most champions?|select city from customers where segment='Champion' and city is not null group by 1 order by count(*) desc limit 1
+T|label|Which category makes the least money?|select category from order_facts group by 1 order by sum(net_eur) limit 1
+T|label|Where is churn risk highest, by country?|select country from customers where country is not null group by 1 order by avg(churn_risk) desc limit 1
+T|label|Which loyalty tier returns the most orders?|select loyalty_tier from order_facts where loyalty_tier is not null group by 1 order by sum(is_returned) desc limit 1
+T|label|In what month did we sell the least this year?|select order_month from order_facts where order_date>='2026-01-01' group by 1 order by sum(net_eur) limit 1
+T|ids|List our top 8 customers by lifetime value|select id from customers order by clv desc limit 8
+T|ids|Which five customers in Berlin spent the most?|select id from customers where city='Berlin' order by revenue desc limit 5
+T|ids|Which champions in Groningen have no email consent?|select id from customers where segment='Champion' and city='Groningen' and not email_consent
+T|change|How did app revenue develop last month versus the month before?|select sum(net_eur) filter (where order_month='2026-10'), sum(net_eur) filter (where order_month='2026-09') from order_facts where channel='app'
+T|change|Did we get fewer orders last quarter?|select count(*) filter (where order_date between '2026-07-01' and '2026-09-30'), count(*) filter (where order_date between '2026-04-01' and '2026-06-30') from order_facts where is_placed=1
+T|num|What is the churn risk of K-00042?|select churn_risk from customers where id='K-00042'
+T|num|How many customers spent over 2000 euros and are lapsed?|select count(*) from customers where revenue>2000 and segment='Lapsed'
+Q|num|How many champions ordered this month?|select count(distinct profile_id) from order_facts where is_placed=1 and segment='Champion' and order_date>='2026-11-01'
+Q|num|How many customers shopped in the app last quarter?|select count(distinct profile_id) from order_facts where is_placed=1 and channel='app' and order_date between '2026-07-01' and '2026-09-30'
+Q|num|How many orders over 300 euros came from Germany?|select count(*) from order_facts where is_placed=1 and net_eur>300 and country='Germany'
+Q|num|What is the largest discount we gave?|select max(discount_eur) from order_facts
+Q|num|How many tickets were about returns?|select count(*) from support_tickets where category ilike '%return%'
+Q|num|Average revenue per month this year|select sum(net_eur)/11 from order_facts where order_date>='2026-01-01'
+Q|ids|Which customers in Köln bought both packs and climbing gear?|select id from customers where city='Köln' and list_contains(categories,'packs') and list_contains(categories,'climbing')
+U|none|How many customers have a dog?|
+U|none|How many customers wear size XL?|
+U|none|What is the return on our TV ads?|
+U|none|How many orders were delivered late?|
+U|none|What is the revenue per square metre of our stores?|
+U|none|How many customers are friends of each other?|

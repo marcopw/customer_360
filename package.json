@@ -15,6 +15,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "evals": "tsx scripts/eval-gate.ts",
+    "evals:model": "tsx scripts/ensure-artifacts.ts && tsx scripts/eval-model.ts",
+    "live-check": "tsx scripts/live-check.ts",
     "import": "tsx scripts/import.ts"
   },
   "dependencies": {

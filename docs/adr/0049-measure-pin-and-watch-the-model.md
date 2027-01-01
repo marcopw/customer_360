@@ -1,0 +1,38 @@
+# ADR 0049: Measure the language model, pin its version and watch the live site
+
+Status: accepted (Marco chose step 1 of the to-be architecture, "meten en vastzetten", on 2027-01-01)
+
+## Context
+
+Ask used `mistral-medium-latest`. Mistral may point such a name to another model without notice. CI never calls a model,
+so nobody knew how often Mistral answers rightly. Nobody was told when Ask broke or became expensive.
+
+Mistral has also announced that Medium 3.5, the model behind that name, stops on 30 April 2027. Its successor is Large 4.
+
+## Decision
+
+* **Pinned:** `mistral-medium-3-5`, the same model as before. `MISTRAL_MODEL` can still override it.
+* **Measured:** `npm run evals:model` asks a real model 145 everyday questions and compares each answer with a
+  hand-written query. An answer is right, wrong or missing. 16 questions have no answer in the data, so refusing is right.
+* It costs money, so it is not in CI. The workflow "Measure the language model" runs it on request and once a month. It
+  stops at $5 and works for Medium 3.5 and Large 4.
+* **Accepted score:** `evals/model-baseline.json`. A run fails when right answers drop more than 5 points below it, or
+  wrong answers rise more than 3 points above it. It is empty until Marco accepts a first score.
+* **Watched:** the workflow "Check the live site" asks one simple question a day, through Mistral and through the parser,
+  and reads the last 24 hours from Langfuse. It opens an issue for the owner when Mistral does not answer, the answers
+  differ, the model is not the pinned one, 3 or more questions failed, or the cost passed $1. It closes the issue itself.
+* **Priced per model:** the daily budget weighs tokens with the prices of the model in use.
+
+## Alternatives
+
+* Langfuse alerts: they go to Slack, a webhook or GitHub, and do not notice that the site is down.
+* Measuring in every pull request: about $1 to $3 a time, and a fork's pull request has no key.
+
+## Consequences
+
+* The check's issue and log are public, like the repository. They hold counts and cost, never a visitor's question.
+* The daily question uses one of the 150 free requests and shows up in Langfuse.
+* GitHub pauses scheduled workflows in a public repository after 60 days without activity.
+* The questions may not be used to tune prompts or parser rules. Then they no longer measure anything.
+* Checked SQL with an unnamed column, such as `SELECT count(*)`, was shown as "no value". Trying out the measurement
+  showed this. It is fixed.
