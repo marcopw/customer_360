@@ -59,6 +59,16 @@ describe("DuckDB warehouse", () => {
     expect(of("steward.customers.email")).not.toContain("Masked");
   });
 
+  it("computes the country order value per fulfilled order, not per customer", async () => {
+    const back = await rows("SELECT country, avg_order_value_eur AS aov FROM marts.country_summary");
+    expect(back.length).toBeGreaterThan(3);
+    for (const { country, aov } of back) {
+      const fulfilled = r.orderFacts.filter((o) => (o.country ?? "Unknown") === country && o.isFulfilled === 1);
+      if (!fulfilled.length) expect(aov).toBeNull();
+      else expect(aov as number).toBeCloseTo(fulfilled.reduce((s, o) => s + o.netEur, 0) / fulfilled.length, 1);
+    }
+  });
+
   it("masks personal data in the analyst views", async () => {
     const [x] = await rows("SELECT email, phone, age FROM analyst.customers WHERE email IS NOT NULL AND phone IS NOT NULL LIMIT 1");
     expect(String(x.email)).toContain("•••@");
