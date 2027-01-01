@@ -80,6 +80,7 @@ const CUSTOMER: Columns = {
   email_consent: "True only when the email platform shows subscribed and no record shows unsubscribed or bounced",
   consent_conflict: "True when the customer opted in at checkout but unsubscribed or bounced on the email platform",
   loyalty_tier: "Bronze, Silver or Gold. Empty for customers without a loyalty card",
+  loyalty_points: "Loyalty points today, all cards of the customer added up. Empty for customers without a loyalty card",
   tickets: "Number of support tickets",
   avg_csat: "Average satisfaction score, 1 to 5. Scores outside that range are ignored. Empty without a score",
   sources: "Source systems the customer was found in",

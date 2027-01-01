@@ -9,7 +9,7 @@ import type { OrderFact } from "../profile/order-facts";
 export const PROFILE_COLUMNS: Record<string, string> = {
   id: "VARCHAR", name: "VARCHAR", email: "VARCHAR", phone: "VARCHAR", city: "VARCHAR", region: "VARCHAR", country: "VARCHAR", segment: "VARCHAR",
   orders: "BIGINT", revenue: "DOUBLE", clv: "DOUBLE", churnRisk: "DOUBLE", churnBand: "VARCHAR", recencyDays: "BIGINT", topCategory: "VARCHAR",
-  emailConsent: "BOOLEAN", consentConflict: "BOOLEAN", loyaltyTier: "VARCHAR", tickets: "BIGINT", avgCsat: "DOUBLE", sources: "VARCHAR[]", records: "BIGINT",
+  emailConsent: "BOOLEAN", consentConflict: "BOOLEAN", loyaltyTier: "VARCHAR", loyaltyPoints: "BIGINT", tickets: "BIGINT", avgCsat: "DOUBLE", sources: "VARCHAR[]", records: "BIGINT",
   householdSize: "BIGINT", householdId: "VARCHAR", sessions30d: "BIGINT", nba: "VARCHAR", nbaRule: "VARCHAR", postcode: "VARCHAR", age: "BIGINT",
   fulfilledOrders: "BIGINT", returns: "BIGINT", aov: "DOUBLE", categories: "VARCHAR[]", emailSent: "BIGINT", emailOpens: "BIGINT",
 };

@@ -89,6 +89,8 @@ export interface ProfileLite {
   emailConsent: boolean;
   consentConflict: boolean;
   loyaltyTier: string | null;
+  /** Points on all loyalty cards of the customer together. Null without a card. */
+  loyaltyPoints: number | null;
   tickets: number;
   avgCsat: number | null;
   sources: IdentitySource[];

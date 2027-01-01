@@ -16,6 +16,7 @@ import {
   type Op,
 } from "@/lib/ontology/types";
 import { relationPath } from "@/lib/ontology/utils";
+import { toSnake } from "@/lib/warehouse/layers";
 import { Badge } from "./ui";
 
 export type CreatableKey = "classes" | "properties" | "relations" | "metrics" | "segments" | "rankings";
@@ -276,7 +277,7 @@ export function Creator({
           <Field label="Owner">
             <input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. E-commerce" className={input} />
           </Field>
-          <Field label="Source tables" hint="Leave empty if the data does not exist yet.">
+          <Field label="Source tables" hint="Documentation only: naming a table here does not add its columns. Leave empty if the data does not exist yet.">
             <input value={tables} onChange={(e) => setTables(e.target.value)} placeholder="raw.shop_reviews" className={input} />
           </Field>
           <div className="flex flex-wrap items-end gap-2 md:col-span-2">
@@ -303,7 +304,7 @@ export function Creator({
       {tab === "properties" && (
         <div className="grid gap-3 md:grid-cols-3">
           <Field label="Belongs to">{classSelect(classId, setClassId, "Class")}</Field>
-          <Field label="Bound to column" hint={binding === PLANNED ? "Planned: the agent knows the word but abstains until a column exists." : `Reads core profile_summary.${binding}`}>
+          <Field label="Bound to column" hint={binding === PLANNED ? "Columns come from the customer summary table (profile_summary), whatever the class. Is yours missing? Keep it planned: the agent knows the word but abstains until the column is added to that table." : `Reads marts.profile_summary.${toSnake(binding)}, one value per customer.`}>
             <select value={binding} onChange={(e) => setBinding(e.target.value)} className={input}>
               <option value={PLANNED}>Planned (no column yet)</option>
               {BINDINGS.map((b) => (
