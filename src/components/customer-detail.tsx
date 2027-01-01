@@ -10,6 +10,7 @@ import type { AttributeLineage } from "@/lib/resolution/survivorship";
 import { CATEGORIES } from "@/lib/data/reference";
 import { SimpleBars } from "./charts";
 import { useApp } from "./providers";
+import { SimilarCustomers } from "./similar-customers";
 import { Badge, Card, eur, Meter, num, Stat, Table } from "./ui";
 import { ForceGraph } from "./viz/force-graph";
 import { fixed } from "@/lib/money";
@@ -104,7 +105,7 @@ export function CustomerDetail({ id }: { id: string }) {
         <Stat label="RFM" value={`${p.rfm.r}${p.rfm.f}${p.rfm.m}`} sub="Recency, frequency, monetary quintiles (5 is best)" />
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-5">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
         <Card className="xl:col-span-3" title="Golden record and lineage" subtitle="Every value shows the source record it came from, the rule that chose it, and how many candidates competed.">
           <Table
             dense
@@ -130,7 +131,7 @@ export function CustomerDetail({ id }: { id: string }) {
             {idn.emailConsent.conflict && <span className="text-warn"> Systems disagreed; the most restrictive answer was kept.</span>}
           </p>
           {p.dqFlags.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
+            <div className="mt-3 flex flex-wrap gap-1.5 max-sm:[&>span]:whitespace-normal">
               {p.dqFlags.map((f) => (
                 <Badge key={f} tone="warn">
                   ! {f}
@@ -139,12 +140,15 @@ export function CustomerDetail({ id }: { id: string }) {
             </div>
           )}
         </Card>
-        <Card className="xl:col-span-2" title="Knowledge graph" subtitle={`What the active ontology (${ontology.label.split(" · ")[0]}) lets the agent see around this customer. Hover a node; click another customer to jump.`}>
-          {graph ? <ForceGraph graph={graph} focusId={p.id} width={480} height={540} /> : <div className="h-[420px] animate-pulse rounded-xl bg-panel-2/40" />}
+        <Card className="xl:col-span-2" title="Knowledge graph" subtitle={`What the active ontology (${ontology.label.split(" · ")[0]}) lets the agent see around this customer. Point at a segment, city, tier or category to compare this customer with the others in it; click another customer to jump.`}>
+          {graph ? <>
+              <ForceGraph graph={graph} focusId={p.id} width={480} height={540} />
+              <SimilarCustomers similar={graph.similar ?? []} />
+            </> : <div className="h-[420px] animate-pulse rounded-xl bg-panel-2/40" />}
         </Card>
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <Card title="How this profile was built" subtitle={`${data.records.length} source records, linked by ${data.pairs.length} scored pairs. Pairs at or above ${data.threshold} bits were merged; weaker pairs joined through a chain of stronger ones.`}>
           <Table
             dense
@@ -193,7 +197,7 @@ export function CustomerDetail({ id }: { id: string }) {
         </Card>
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
         <Card title="Spend by category" subtitle="Net fulfilled revenue, in euro.">
           {cats.length ? <SimpleBars data={cats} horizontal height={Math.max(140, cats.length * 34)} fmt={(v) => eur(v)} name="Net revenue" /> : <p className="text-[13px] text-muted">No orders yet.</p>}
         </Card>

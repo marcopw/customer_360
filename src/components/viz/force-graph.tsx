@@ -1,9 +1,11 @@
 "use client";
 
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, type SimulationLinkDatum, type SimulationNodeDatum } from "d3-force";
+import clsx from "clsx";
 import { useRouter } from "next/navigation";
 import { Fragment, useMemo, useState } from "react";
 import type { Graph } from "@/lib/graph/build";
+import type { Benchmark } from "@/lib/graph/compare";
 import { INK, Legend, SERIES } from "../charts";
 
 /** Node types folded into eight categorical groups, assigned in fixed palette order. */
@@ -26,6 +28,7 @@ interface N extends SimulationNodeDatum {
   size: number;
   detail?: string;
   facts?: [string, string][];
+  benchmark?: Benchmark;
 }
 type L = SimulationLinkDatum<N> & { label: string; relation: string; weight?: number };
 
@@ -61,6 +64,10 @@ function placeLabels(nodes: N[], focusId: string, W: number, H: number): Map<str
   }
   return out;
 }
+
+const centre = (el: HTMLDivElement | null) => {
+  if (el) el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
+};
 
 export function ForceGraph({
   graph,
@@ -110,7 +117,9 @@ export function ForceGraph({
   return (
     <div>
       <div className="relative">
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full rounded-xl border border-line bg-ink/50" role="img" aria-label={`Knowledge graph around ${graph.nodes.find((n) => n.id === focusId)?.label ?? "the customer"}: ${graph.nodes.length} nodes, ${graph.edges.length} relationships`}>
+        {/* a wide graph scrolls sideways on a phone, starting at its middle, so its labels stay readable */}
+        <div className="overflow-x-auto" ref={centre}>
+        <svg viewBox={`0 0 ${W} ${H}`} className={clsx("w-full rounded-xl border border-line bg-ink/50", W >= 600 && "max-sm:w-[570px] max-sm:max-w-none")} role="img" aria-label={`Knowledge graph around ${graph.nodes.find((n) => n.id === focusId)?.label ?? "the customer"}: ${graph.nodes.length} nodes, ${graph.edges.length} relationships`}>
           <g>
             {layout.links.map((l, i) => {
               const s = l.source as N;
@@ -133,11 +142,15 @@ export function ForceGraph({
                   tabIndex={0}
                   role="button"
                   aria-label={`${n.label}, ${GROUPS.find((g) => g.types.includes(n.type))?.label ?? n.type}`}
-                  onMouseEnter={() => setHover(n)}
-                  onMouseLeave={() => setHover(null)}
+                  // only a mouse can leave: after a tap the card below pushes the page, and a "leave" would close it again
+                  onPointerEnter={(e) => e.pointerType === "mouse" && setHover(n)}
+                  onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)}
                   onFocus={() => setHover(n)}
                   onBlur={() => setHover(null)}
-                  onClick={go}
+                  onClick={() => {
+                    setHover(n);
+                    go();
+                  }}
                   onKeyDown={(e) => e.key === "Enter" && go()}
                   className="outline-none [&:focus-visible>circle:nth-child(2)]:stroke-[#ffd23f]"
                   style={{ cursor: clickable ? "pointer" : "default", opacity: dim ? 0.3 : 1 }}
@@ -161,6 +174,7 @@ export function ForceGraph({
             })}
           </g>
         </svg>
+        </div>
         {hover && <HoverCard node={hover} focusId={focusId} links={layout.links} W={W} H={H} hint={onSelect ? "Click to list these customers" : undefined} />}
       </div>
       <div className="mt-3">
@@ -170,7 +184,7 @@ export function ForceGraph({
   );
 }
 
-/** The insight card next to a hovered or focused node. */
+/** The insight card next to a hovered or focused node. On a phone it sits below the graph, where it has room. */
 function HoverCard({ node, focusId, links, W, H, hint }: { node: N; focusId: string; links: L[]; W: number; H: number; hint?: string }) {
   const group = GROUPS.find((g) => g.types.includes(node.type));
   const groups = new Map<string, { label: string; relation: string; others: string[] }>();
@@ -189,7 +203,7 @@ function HoverCard({ node, focusId, links, W, H, hint }: { node: N; focusId: str
   const top = (node.y ?? 0) > H * 0.45;
   const style: React.CSSProperties = { [left ? "left" : "right"]: 8, [top ? "top" : "bottom"]: 8 };
   return (
-    <div className="pointer-events-none absolute z-10 w-64 max-w-[70%] rounded-2xl border-2 border-fg bg-paper p-3 text-[12px] shadow-[4px_4px_0_#1d1b4b]" style={style} role="tooltip">
+    <div className={clsx("pointer-events-none z-10 mt-3 rounded-2xl border-2 border-fg bg-paper p-3 text-[12px] shadow-[4px_4px_0_#1d1b4b] sm:absolute sm:mt-0 sm:max-w-[70%]", W < 600 ? "sm:w-64" : "sm:w-72")} style={style} role="tooltip">
       <div className="flex items-center gap-2">
         <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: colorOf(node.type) }} aria-hidden />
         <span className="text-[11px] font-bold uppercase tracking-wider text-muted">{group?.label ?? node.type}</span>
@@ -207,18 +221,52 @@ function HoverCard({ node, focusId, links, W, H, hint }: { node: N; focusId: str
       ) : (
         node.detail && <p className="mt-1 text-muted">{node.detail}</p>
       )}
+      {node.benchmark && <BenchmarkTable b={node.benchmark} />}
       {rels.length > 0 && (
         <div className="mt-2 border-t border-line pt-1.5 text-[11.5px] text-muted">
           <p className="mb-0.5 text-[10.5px] font-bold uppercase tracking-wider text-faint">Ontology relations</p>
           {rels.map((g) => (
             <p key={g.relation} className="leading-snug">
               <span className="font-bold text-fg">{g.label}</span> {g.others.length > 2 ? `${g.others.slice(0, 2).join(", ")} and ${g.others.length - 2} more` : g.others.join(", ")}
-              <span className="ml-1 font-mono text-[10.5px] text-faint">{g.relation}</span>
+{" "}
+              <span className="inline-block max-w-full break-all font-mono text-[10.5px] text-faint">{g.relation}</span>
             </p>
           ))}
         </div>
       )}
       {hint ? <p className="mt-1.5 font-bold text-pink">{hint}</p> : node.type === "customer" && node.id !== focusId && <p className="mt-1.5 font-bold text-pink">Click to open this profile</p>}
+    </div>
+  );
+}
+
+/** This customer next to a typical one in the same group. */
+function BenchmarkTable({ b }: { b: Benchmark }) {
+  return (
+    <div className="mt-2 border-t border-line pt-1.5">
+      {b.rows.length > 0 && (
+        <table className="w-full">
+          <thead>
+            <tr className="text-right text-[10.5px] text-faint">
+              <td />
+              <th scope="col" className="pl-2 font-bold">This customer</th>
+              <th scope="col" className="pl-2 font-bold">Typical</th>
+            </tr>
+          </thead>
+          <tbody>
+            {b.rows.map((r) => (
+              <tr key={r.label} className="align-top">
+                <th scope="row" className="py-0.5 text-left font-normal leading-tight text-muted">{r.label}</th>
+                <td className="py-0.5 pl-2 text-right leading-tight tabular-nums">
+                  <span className="block font-bold text-fg">{r.mine}</span>
+                  <span className="block whitespace-nowrap text-[10.5px] text-muted">{r.standing}</span>
+                </td>
+                <td className="py-0.5 pl-2 text-right leading-tight tabular-nums text-fg">{r.typical}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p className="mt-0.5 text-[10.5px] leading-snug text-faint">{b.note}</p>
     </div>
   );
 }

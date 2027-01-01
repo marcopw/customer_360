@@ -7,6 +7,7 @@ import { membersOf, overviewGraph, type SizeBy } from "@/lib/graph/overview";
 import type { ProfileLite } from "@/lib/profile/types";
 import { SERIES } from "./charts";
 import { useApp } from "./providers";
+import { SimilarCustomers } from "./similar-customers";
 import { Badge, Card, eur, num, Pill, Table } from "./ui";
 import { ForceGraph } from "./viz/force-graph";
 
@@ -56,13 +57,13 @@ export function GraphExplorer() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="grid gap-6 xl:grid-cols-[1fr_400px]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_400px]">
         <Card
           title={mode === "overview" ? "The whole graph" : "One customer"}
           subtitle={
             mode === "overview"
               ? "Every segment, region, product category, source system and interaction type as one node, sized by what it holds. Line width shows how many customers connect. Click a node to list its customers."
-              : "Two hops around one golden profile: its source records, orders, categories, interactions, household and lookalikes. Elements missing from the active ontology simply do not appear, which is what the agent experiences too."
+              : "Two hops around one golden profile: its source records, orders, categories, interactions, household and similar customers. Point at a segment, city, tier or category to compare this customer with the others in it. Elements missing from the active ontology simply do not appear, which is what the agent experiences too."
           }
           action={
             <div className="relative flex flex-wrap items-center justify-end gap-2">
@@ -118,7 +119,10 @@ export function GraphExplorer() {
               {overview ? <ForceGraph graph={overview} focusId="all" height={600} spread={1.7} onSelect={(id) => setPicked(id === picked ? null : id)} selectedId={picked} /> : <div className="h-[560px] animate-pulse rounded-xl bg-panel-2/40" />}
             </>
           ) : graph ? (
-            <ForceGraph graph={graph} focusId={focus} height={520} />
+            <>
+              <ForceGraph graph={graph} focusId={focus} height={520} />
+              <SimilarCustomers similar={graph.similar ?? []} />
+            </>
           ) : (
             <div className="h-[520px] animate-pulse rounded-xl bg-panel-2/40" />
           )}

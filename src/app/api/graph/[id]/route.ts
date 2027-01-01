@@ -13,6 +13,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const body = await req.json().catch(() => ({}));
   const ontology = parseOntology(body.ontology);
   const g = customerGraph(ontology, p, getLite(), getProfileMap());
-  if (masksFor(ontology, parseRole(body.role))) for (const n of g.nodes) if (n.type === "customer") n.label = maskValue("name", n.label);
+  if (masksFor(ontology, parseRole(body.role))) {
+    for (const n of g.nodes) if (n.type === "customer") n.label = maskValue("name", n.label);
+    for (const s of g.similar ?? []) s.name = maskValue("name", s.name);
+  }
   return NextResponse.json(g);
 }
