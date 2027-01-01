@@ -4,7 +4,20 @@
  */
 import type { AgentAnswer, EngineId } from "./types";
 
-export type RecallKind = "wording" | "query" | "origin";
+export const RECALL_KINDS = ["wording", "query", "origin"] as const;
+export type RecallKind = (typeof RECALL_KINDS)[number];
+
+/** How a language model says that a question is about the earlier answer, whatever its wording or language. */
+export const ABOUT_EARLIER = {
+  name: "about_earlier_answer",
+  description:
+    "Only when the question is about the earlier answer itself, not about the customers or campaigns: what you said or wrote, the query behind it, or where its figures come from. The app then shows the stored answer. You do not repeat it. Examples: 'can you say that again', 'hoe kom je aan die cijfers', 'which SQL was that'. Not for: 'and in Belgium?', 'how many of those opened it?', 'why did revenue drop?'.",
+  parameters: {
+    type: "object",
+    properties: { about: { type: "string", enum: [...RECALL_KINDS], description: "wording = what was said or written, or why a text was not used. query = the SQL or plan. origin = where the figures come from or how they were worked out." } },
+    required: ["about"],
+  },
+} as const;
 
 const WHO = "(?:mistrals?|claudes?|the models?|the ais?|your|its|je|jouw)";
 const WHO_DID = "(?:mistral|claude|the model|the ai|you|it)";

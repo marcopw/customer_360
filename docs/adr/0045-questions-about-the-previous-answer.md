@@ -18,5 +18,21 @@ the ontology. The answer was still on the screen, in the browser.
 
 ## Consequences
 
-* The word lists are finite (English, with a few Dutch forms). A phrasing outside them still goes to the engine.
+* The word lists are finite (English, with a few Dutch forms). They are the free route, not the only one: see below.
 * The chat is not kept after a reload, so neither is the earlier answer.
+
+## Amendment (2027-01-01): a language model recognises every other phrasing
+
+Status: accepted (Marco, 2027-01-01)
+
+A list of phrasings does not scale. When an earlier answer is on the screen and Claude or Mistral is chosen, the model also
+gets the tool `about_earlier_answer`. It only says what the question is about: the words, the query or the origin.
+
+* **The model classifies, the browser answers.** The stored answer is shown, so the model cannot change a word or a figure.
+  The server tells the model only that an earlier answer exists, not what it says.
+* **The server checks the claim.** It is rejected when a plan can answer the question, or when a result is already there.
+* **A wrong guess is one click to undo.** The card offers to ask it as a new question, and the tool is then left out.
+* There is no separate call to classify: the tool sits beside `run_plan` and `run_sql`, and the loop stops once it is used.
+* The fixed phrasings stay as the free and instant route, and as the only one for the ontology parser.
+
+It costs one AI question. How often Mistral recognises these questions is not measured in CI, where no model is called.

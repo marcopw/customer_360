@@ -83,7 +83,7 @@ export async function POST(req: Request) {
     if (!slot.ok) return reply(await fallback(slot.reason));
     let tokens = 0;
     try {
-      const answer = await answerWithProvider(provider, question, ontology, db, role, previous);
+      const answer = await answerWithProvider(provider, question, ontology, db, role, previous, body.earlier === true);
       tokens = answer.usage.input + answer.usage.output;
       return reply(answer);
     } catch (e) {
