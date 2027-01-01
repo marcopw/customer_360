@@ -3,6 +3,7 @@ import { metered, PROVIDERS, providerById } from "@/lib/agent/llm";
 import { CAPS } from "@/lib/agent/llm/shared";
 import { answerUnverified } from "@/lib/agent/llm/unverified";
 import { reserve, verifyRequest } from "@/lib/server/ai-guard";
+import { logQuestion } from "@/lib/server/question-log";
 import { getCatalog, runConsoleQuery } from "@/lib/server/db";
 import { parseRole } from "@/lib/server/governance";
 import { ROLE_SCHEMAS } from "@/lib/warehouse/layers";
@@ -12,6 +13,7 @@ export const maxDuration = 60;
 
 /** Opt-in, labelled text-to-SQL answer for a question the grounded agent abstained on. */
 export async function POST(req: Request) {
+  const startedAt = Date.now();
   try {
     const body = await req.json();
     const question = String(body.question ?? "").trim();
@@ -26,6 +28,7 @@ export async function POST(req: Request) {
     const slot = reserve();
     if (!slot.ok) return NextResponse.json({ error: slot.reason }, { status: 429 });
     const meter = metered(provider);
+    const log = { name: "ask-unverified" as const, question, role, engine: provider.id, startedAt, meter };
     try {
       const { tables } = await getCatalog();
       // the model only ever sees the masked analyst views, whatever the user's role
@@ -41,7 +44,11 @@ export async function POST(req: Request) {
         (sql) => runConsoleQuery(sql, "analyst"),
         role === "analyst" ? undefined : (sql) => runConsoleQuery(sql.replace(/\banalyst\./g, `${ROLE_SCHEMAS[role][0]}.`), role),
       );
+      logQuestion({ ...log, answer: { status: answer.status, sql: answer.sql, model: answer.model } });
       return NextResponse.json(answer);
+    } catch (e) {
+      logQuestion({ ...log, failure: e instanceof Error ? e.message : String(e) });
+      throw e;
     } finally {
       slot.release(meter.billable());
       console.info(`[ask/unverified] ${meter.summary()}`);

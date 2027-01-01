@@ -79,12 +79,16 @@ Copy `.env.example` to `.env.local` and set `ANTHROPIC_API_KEY` and/or `MISTRAL_
 
 Visitors can use the configured models for free within limits:
 
-- one global daily budget (`AI_DAILY_REQUESTS`, `AI_DAILY_TOKENS`, weighed by what each kind of token costs); nothing about visitors is stored,
+- one global daily budget (`AI_DAILY_REQUESTS`, `AI_DAILY_TOKENS`, weighed by what each kind of token costs); nothing that identifies a visitor is stored,
 - per-request caps: 300 characters per question, 3 tool rounds, 2,000 output tokens, at most 25 customers per answer,
 - a light bot check (signed, timestamped challenge, same-origin check, honeypot field),
 - when the budget is spent, a key is missing or the provider fails, the question is answered by the deterministic engine with a notice.
 
 Set a monthly spend limit in each provider's console as the hard stop: on serverless hosting each instance counts its own budget.
+
+### Optional: keep the questions (Langfuse)
+
+Set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` to send every question, its plan, its outcome and its cost to [Langfuse](https://langfuse.com). Ask then tells visitors so. Result rows and the answers' own text are not sent, and nothing identifies the visitor. Without the keys nothing is sent. See ADR 0048.
 
 ### Connect another AI assistant (MCP)
 

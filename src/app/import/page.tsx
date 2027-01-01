@@ -111,7 +111,7 @@ export default function ImportPage() {
         </div>
       </Card>
 
-      <Card title="How to import" subtitle="One JSON file maps your columns, statuses and countries. The import runs as a command, because the deployed app is read-only and stores no visitor data.">
+      <Card title="How to import" subtitle="One JSON file maps your columns, statuses and countries. The import runs as a command, because the deployed app is read-only.">
         <div className="grid gap-5 lg:grid-cols-2">
           <pre className="overflow-x-auto rounded-xl border-2 border-fg bg-fg p-4 font-mono text-[12px] leading-relaxed text-paper">{MAPPING}</pre>
           <ol className="flex list-decimal flex-col gap-2 pl-5 text-[14px] leading-snug">

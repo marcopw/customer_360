@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { answerWithProvider, CAPS, metered, providerById } from "@/lib/agent/llm";
+import { answerWithProvider, CAPS, type Meter, metered, providerById } from "@/lib/agent/llm";
 import { narrateStrategy } from "@/lib/agent/llm/narrate";
 import { isGoAhead } from "@/lib/agent/follow-up";
 import { answerDeterministic, isStrategyQuestion } from "@/lib/agent/planner";
 import type { AgentAnswer } from "@/lib/agent/types";
 import { reserve, verifyRequest } from "@/lib/server/ai-guard";
+import { logQuestion } from "@/lib/server/question-log";
 import { getAgentDb } from "@/lib/server/db";
 import { parseOntology, parseRole, parseStrategy } from "@/lib/server/governance";
 
@@ -12,14 +13,19 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function POST(req: Request) {
+  const startedAt = Date.now();
+  let meter: Meter | null = null;
+  let failure: string | undefined;
   try {
     const body = await req.json();
     const typed = String(body.question ?? "").slice(0, 500).trim();
     // "Yes" after an unanswered question means: answer that question. The browser sends it back; nothing is stored here.
     const pending = String(body.pending ?? "").slice(0, 500).trim();
     const question = pending && isGoAhead(typed) ? pending : typed;
-    const reply = <T extends { notice?: string }>(a: T) =>
-      NextResponse.json(question === typed ? a : { ...a, notice: [`Answering your earlier question: “${question}”.`, a.notice].filter(Boolean).join(" ") });
+    const reply = (a: AgentAnswer) => {
+      logQuestion({ name: "ask", question, role: a.role, engine: String(body.engine ?? "deterministic"), followUp: !!previous, startedAt, answer: a, meter, failure });
+      return NextResponse.json(question === typed ? a : { ...a, notice: [`Answering your earlier question: “${question}”.`, a.notice].filter(Boolean).join(" ") });
+    };
     if (!question) return NextResponse.json({ error: "Question is required" }, { status: 400 });
     const ontology = parseOntology(body.ontology);
     const role = parseRole(body.role);
@@ -40,7 +46,7 @@ export async function POST(req: Request) {
 
     // every model call of this question is counted here, also when a later one fails (ADR 0046)
     const chosen = providerById(engine);
-    const meter = chosen && metered(chosen);
+    meter = chosen && metered(chosen);
     const provider = meter?.provider ?? null;
     const withCost = <T extends AgentAnswer>(a: T): T => ({ ...a, trace: [...a.trace, { step: "Cost", detail: meter!.summary() }] });
     // Why, headroom and simulate questions run on the strategy operators, which the language model's
@@ -68,6 +74,7 @@ export async function POST(req: Request) {
         const reason = `${n.reason}, so the operators' own answer is shown instead.`;
         return reply(withCost({ ...fixed, notice: `${fixed.notice} ${reason}`, ...(n.text ? { modelText: n.text } : {}), trace: [...a.trace, { step: "Check wording", detail: reason }] }));
       } catch (e) {
+        failure = e instanceof Error ? e.message : String(e);
         console.error(`[ask] ${provider.id} narration failed`, e instanceof Error ? e.message : e);
         return reply({ ...fixed, notice: `${fixed.notice} ${provider.label} could not be reached to retell it.` });
       } finally {
@@ -88,6 +95,7 @@ export async function POST(req: Request) {
       const answer = await answerWithProvider(provider, question, ontology, db, role, previous, body.earlier === true);
       return reply(withCost(answer));
     } catch (e) {
+      failure = e instanceof Error ? e.message : String(e);
       console.error(`[ask] ${provider.id} failed`, e instanceof Error ? e.message : e);
       return reply(await fallback(`${provider.label} could not be reached. Answered by the ontology parser instead.`));
     } finally {
