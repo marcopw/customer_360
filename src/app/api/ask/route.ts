@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { answerWithProvider, CAPS, type Meter, metered, providerById } from "@/lib/agent/llm";
+import { answerWithProvider, CAPS, type Meter, metered, MODEL_TIME_MS, providerById } from "@/lib/agent/llm";
 import { narrateStrategy } from "@/lib/agent/llm/narrate";
 import { isGoAhead } from "@/lib/agent/follow-up";
 import { answerDeterministic, isStrategyQuestion } from "@/lib/agent/planner";
@@ -46,7 +46,9 @@ export async function POST(req: Request) {
 
     // every model call of this question is counted here, also when a later one fails (ADR 0046)
     const chosen = providerById(engine);
-    meter = chosen && metered(chosen);
+    const timeUp = AbortSignal.timeout(MODEL_TIME_MS);
+    meter = chosen && metered(chosen, timeUp);
+    const unavailable = () => (timeUp.aborted ? "took too long" : "could not be reached");
     const provider = meter?.provider ?? null;
     const withCost = <T extends AgentAnswer>(a: T): T => ({ ...a, trace: [...a.trace, { step: "Cost", detail: meter!.summary() }] });
     // Why, headroom and simulate questions run on the strategy operators, which the language model's
@@ -76,7 +78,7 @@ export async function POST(req: Request) {
       } catch (e) {
         failure = e instanceof Error ? e.message : String(e);
         console.error(`[ask] ${provider.id} narration failed`, e instanceof Error ? e.message : e);
-        return reply({ ...fixed, notice: `${fixed.notice} ${provider.label} could not be reached to retell it.` });
+        return reply({ ...fixed, notice: `${fixed.notice} ${provider.label} ${unavailable()} to retell it.` });
       } finally {
         slot.release(meter!.billable());
         console.info(`[ask] ${meter!.summary()}`);
@@ -97,7 +99,7 @@ export async function POST(req: Request) {
     } catch (e) {
       failure = e instanceof Error ? e.message : String(e);
       console.error(`[ask] ${provider.id} failed`, e instanceof Error ? e.message : e);
-      return reply(await fallback(`${provider.label} could not be reached. Answered by the ontology parser instead.`));
+      return reply(await fallback(`${provider.label} ${unavailable()}. Answered by the ontology parser instead.`));
     } finally {
       slot.release(meter!.billable());
       console.info(`[ask] ${meter!.summary()}`);

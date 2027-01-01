@@ -77,7 +77,7 @@ describe("keeping questions in Langfuse (ADR 0048)", () => {
     const [root, first, second] = spansOf(record({ meter, engine: "mistral" }));
     expect(second.parentSpanId).toBe(root.spanId);
     expect(JSON.parse(first.attrs["langfuse.observation.usage_details"])).toEqual({ input: 100, input_cached_tokens: 900, output: 20 });
-    expect(JSON.parse(first.attrs["langfuse.observation.cost_details"]).total).toBeCloseTo((290 * 1.5) / 1e6, 8);
+    expect(JSON.parse(first.attrs["langfuse.observation.cost_details"]).total).toBeCloseTo((100 * 0.7 + 900 * 0.07 + 20 * 2.1) / 1e6, 8);
   });
   it("groups the questions of one open page, and accepts nothing but a random id", () => {
     const id = "3f0e6a52-5f0b-4c1e-9d55-0c8f6d1f7a10";

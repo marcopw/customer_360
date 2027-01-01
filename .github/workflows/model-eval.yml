@@ -7,8 +7,8 @@ on:
       model:
         description: Model to measure
         type: choice
-        default: mistral-medium-3-5
-        options: [mistral-medium-3-5, mistral-large-4]
+        default: mistral-large-4
+        options: [mistral-large-4, mistral-medium-3-5]
       limit:
         description: Number of questions (empty for all)
         type: string

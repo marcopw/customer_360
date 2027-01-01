@@ -32,8 +32,8 @@ describe("what a question costs (ADR 0046)", () => {
     await m.provider.loop(args("rules", "a question about Anna"));
     await expect(m.provider.loop(args("rules", "another"))).rejects.toThrow("down");
     expect(m.usage).toEqual({ input: 1000, output: 20, cached: 900 });
-    expect(m.billable()).toBe(290);
-    expect(m.summary()).toMatch(/read 1,000 tokens, 900 of them from its cache, and wrote 20: about \$0\.0004/);
+    expect(m.billable()).toBe(250);
+    expect(m.summary()).toMatch(/read 1,000 tokens, 900 of them from its cache, and wrote 20: about \$0\.0002/);
     expect(m.summary()).not.toMatch(/Anna/);
   });
   it("weighs a written token by the price of the model in use", () => {
@@ -44,6 +44,14 @@ describe("what a question costs (ADR 0046)", () => {
   it("never runs on an alias that can move to another model", () => {
     expect(PINNED_MODEL).not.toMatch(/latest/);
     expect(costUsd(PINNED_MODEL, { input: 1, output: 0 })).toBeGreaterThan(0);
+  });
+  it("gives all calls of a question one time limit", async () => {
+    complete.mockResolvedValue(reply);
+    const { signal } = new AbortController();
+    const m = metered(mistralProvider, signal);
+    await m.provider.loop(args("rules", "one"));
+    await m.provider.loop(args("rules", "two"));
+    expect(complete.mock.calls.map(([, options]) => options.fetchOptions.signal)).toEqual([signal, signal]);
   });
   it("shows no price for a model it has none for", () => {
     expect(metered({ ...mistralProvider, model: "other" } as Provider).summary()).not.toMatch(/\$/);

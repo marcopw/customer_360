@@ -11,7 +11,7 @@ export const anthropicProvider: Provider = {
   model: MODEL,
   keyEnv: "ANTHROPIC_API_KEY",
   available: () => !!process.env.ANTHROPIC_API_KEY,
-  async loop({ system, user, runTool, tool = RUN_PLAN, extraTools = [], done, onUsage }) {
+  async loop({ system, user, runTool, tool = RUN_PLAN, extraTools = [], done, onUsage, signal }) {
     const client = new Anthropic();
     const tools: Anthropic.Beta.BetaTool[] = [tool, ...extraTools].map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters as unknown as Anthropic.Beta.BetaTool.InputSchema }));
     const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: user }];
@@ -26,7 +26,7 @@ export const anthropicProvider: Provider = {
         system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
         tools,
         messages,
-      });
+      }, { signal });
       usage.input += response.usage.input_tokens + (response.usage.cache_read_input_tokens ?? 0) + (response.usage.cache_creation_input_tokens ?? 0);
       usage.output += response.usage.output_tokens;
       onUsage?.({ input: response.usage.input_tokens + (response.usage.cache_read_input_tokens ?? 0) + (response.usage.cache_creation_input_tokens ?? 0), output: response.usage.output_tokens, cached: response.usage.cache_read_input_tokens ?? 0 });

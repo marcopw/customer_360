@@ -6,7 +6,7 @@ import { CAPS, RUN_PLAN, type Provider } from "./shared";
  * A fixed version, never a "-latest" alias: an alias can start to point to another model without notice (ADR 0049).
  * Change it only after `npm run evals:model` has measured the new one.
  */
-export const PINNED_MODEL = "mistral-medium-3-5";
+export const PINNED_MODEL = "mistral-large-4";
 
 type Msg = Parameters<Mistral["chat"]["complete"]>[0]["messages"][number];
 
@@ -18,7 +18,7 @@ export const mistralWith = (model: string): Provider => ({
   model,
   keyEnv: "MISTRAL_API_KEY",
   available: () => !!process.env.MISTRAL_API_KEY,
-  async loop({ system, user, runTool, tool = RUN_PLAN, extraTools = [], mustCall, done, onUsage }) {
+  async loop({ system, user, runTool, tool = RUN_PLAN, extraTools = [], mustCall, done, onUsage, signal }) {
     const client = new Mistral({ apiKey: process.env.MISTRAL_API_KEY });
     const tools = [tool, ...extraTools].map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.parameters as unknown as Record<string, unknown> } }));
     const messages: Msg[] = [
@@ -30,7 +30,7 @@ export const mistralWith = (model: string): Provider => ({
     // The key is a hash of those instructions: no question, user or customer is in it.
     const promptCacheKey = `c360-${createHash("sha256").update(system).digest("hex").slice(0, 32)}`;
     for (let turn = 0; turn < CAPS.maxTurns; turn++) {
-      const res = await client.chat.complete({ model, maxTokens: CAPS.maxOutputTokens, temperature: 0, messages, tools, toolChoice: mustCall && turn === 0 ? "any" : "auto", promptCacheKey });
+      const res = await client.chat.complete({ model, maxTokens: CAPS.maxOutputTokens, temperature: 0, messages, tools, toolChoice: mustCall && turn === 0 ? "any" : "auto", promptCacheKey }, signal && { fetchOptions: { signal } });
       usage.input += res.usage?.promptTokens ?? 0;
       usage.output += res.usage?.completionTokens ?? 0;
       onUsage?.({ input: res.usage?.promptTokens ?? 0, output: res.usage?.completionTokens ?? 0, cached: res.usage?.promptTokensDetails?.cachedTokens ?? 0 });

@@ -214,6 +214,8 @@ export interface ToolLoopArgs {
   mustCall?: boolean;
   /** Called after every model call with what it used, so a request is counted even when a later call fails. */
   onUsage?: (u: TokenUsage) => void;
+  /** Stops the model call when the question has taken too long; the loop then throws. */
+  signal?: AbortSignal;
   /** True once nothing more is needed from the model, so the loop may stop after the tool call. */
   done?: () => boolean;
   /** Runs one tool call and returns the tool result text for the model. The name says which tool, when there are several. */

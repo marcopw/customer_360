@@ -51,7 +51,14 @@ export interface Meter {
   summary: () => string;
 }
 
-export function metered(p: Provider): Meter {
+/**
+ * How long the language model may work on one question on the site. The server stops a request after 60 seconds
+ * (`maxDuration`) and the visitor would get nothing, so this leaves time for the ontology parser to answer instead.
+ */
+export const MODEL_TIME_MS = 50_000;
+
+/** With a signal, every call of this question stops when it fires, so the calls share one time limit. */
+export function metered(p: Provider, signal?: AbortSignal): Meter {
   const usage = { input: 0, output: 0, cached: 0 };
   const calls: MeteredCall[] = [];
   const provider: Provider = {
@@ -60,6 +67,7 @@ export function metered(p: Provider): Meter {
       let startedAt = Date.now();
       return p.loop({
         ...args,
+        signal,
         onUsage: (u) => {
           const endedAt = Date.now();
           calls.push({ input: u.input, output: u.output, cached: u.cached ?? 0, startedAt, endedAt });

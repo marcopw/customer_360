@@ -11,7 +11,9 @@ Mistral has also announced that Medium 3.5, the model behind that name, stops on
 
 ## Decision
 
-* **Pinned:** `mistral-medium-3-5`, the same model as before. `MISTRAL_MODEL` can still override it.
+* **Pinned:** `mistral-large-4`. Marco chose it after the measurement below. Until then it was Medium 3.5. `MISTRAL_MODEL` can still override it.
+* **Time limit:** the model gets 50 seconds per question, all its calls together. After that the free ontology parser
+  answers and the visitor reads why. The site itself stops a request after 60 seconds.
 * **Measured:** `npm run evals:model` asks a real model 144 everyday questions and compares each answer with a
   hand-written query. An answer is right, wrong or missing. 16 questions have no answer in the data, so refusing is right.
 * **Nothing that costs Mistral credit starts by itself** (Marco, 2027-01-01). The workflow "Measure the language model"
@@ -35,6 +37,7 @@ Mistral has also announced that Medium 3.5, the model behind that name, stops on
 These are counted after reading every answer the script did not score as right, because its first version missed some
 right ones. The script's own score is stricter, so these numbers are not the accepted score in `model-baseline.json`.
 Each question was asked once. Two questions took Large 4 longer than the 60 seconds the live site allows.
+The measurement has no time limit, so on the site those two would get the parser's answer.
 
 ## Alternatives
 
@@ -43,6 +46,9 @@ Each question was asked once. Two questions took Large 4 longer than the 60 seco
 
 ## Consequences
 
+* Answers take longer: typically 5 seconds instead of 2.5.
+* A model call that is stopped reports no usage, so its cost is missing from the daily budget and from Langfuse.
+* A follow-up question that runs out of time goes to the parser, which does not know the earlier question.
 * The check's issue and log are public, like the repository. They hold counts and cost, never a visitor's question.
 * A Mistral outage is only seen once visitors' questions fail. Without visitors nobody is told.
 * The daily question shows up in Langfuse, answered by the parser.
