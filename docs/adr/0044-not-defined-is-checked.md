@@ -16,6 +16,8 @@ sequence word such as "after". The parser itself also called "last", "click" and
   missing.
 * **A model that gives no answer is asked once more, always.** It must write the query, or call `report_missing` with
   the words of the question it is about. The server checks that claim and sends a false one back with the reason.
+* **After a false claim, only the query tool is left** for one last try. If that fails too, the answer says that no query
+  passed and that nothing is missing. The model's own "not defined" is not shown.
 * **A query that was rejected gets one more try** in the same way, with the reason.
 * The prompt says that sorting, limits and dates are never definitions, and that a broad request ("engagement metrics")
   asks for the usual figures.

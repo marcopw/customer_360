@@ -592,15 +592,15 @@ export function planQuestion(question: string, o: Ontology, model: StrategyModel
   }
   const unknown = tokens.filter((t, i) => !covered[i] && !STRUCTURAL.has(t));
   // words that put events in order ("within two weeks after") are not business terms anyone could define
+  const held = dataWords(o);
   const sequence = [...new Set(unknown.filter((t) => SEQUENCE_WORDS.has(t)))];
   if (sequence.length) {
-    const others = unknown.filter((t) => !SEQUENCE_WORDS.has(t));
+    const others = unknown.filter((t) => !SEQUENCE_WORDS.has(t) && !isDataWord(t, held));
     const reason = `This question puts events in order or counts the time between them (${sequence.map((u) => `"${u}"`).join(", ")}). ${NEEDS_SQL}${others.length ? ` I also don't know ${others.map((u) => `"${u}"`).join(", ")} as a business term.` : ""}`;
     trace.push({ step: "Check coverage", detail: reason });
     return { plan: null, links, unknown: others, unplanned: sequence, trace, reason };
   }
   // "last 5 campaigns", "click rate per campaign": the data has it, only the fixed plan does not
-  const held = dataWords(o);
   const needsQuery = [...new Set(unknown.filter((t) => isDataWord(t, held)))];
   if (needsQuery.length) {
     const others = unknown.filter((t) => !needsQuery.includes(t));

@@ -23,7 +23,9 @@ const measured = (m: OntMetric): string[] => (m.calc.kind === "count" ? [] : m.c
 export function undefinedJudgement(question: string, o: Ontology): string | undefined {
   const { links } = questionLinks(question, o);
   const tokens = tokenize(question);
-  return tokens.find((t, i) => JUDGEMENTS.has(t) && !links.some((l) => i >= l.start && i < l.end));
+  // engaged with emails or campaigns has a measure: the sends, opens and clicks
+  const email = links.some((l) => l.ref.kind === "class" && l.ref.id === "email_engagement");
+  return tokens.find((t, i) => JUDGEMENTS.has(t) && !(t === "engaged" && email) && !links.some((l) => i >= l.start && i < l.end));
 }
 
 /** "Opened an email" is also a row in email_events: whether the query reads that fact from its dated view. */
