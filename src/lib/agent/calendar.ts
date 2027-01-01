@@ -71,6 +71,24 @@ export function periodWindows(asOf: Date = AS_OF): Record<string, Period> {
   return out;
 }
 
+/** The window of a period label, as a plan names it. Here "may" can only be the month. */
+export const periodByLabel = (label: string, asOf: Date = AS_OF): Period | null => periodWindows(asOf)[label.toLowerCase().trim()] ?? resolvePeriod(label, asOf);
+
+/**
+ * The same windows in a few lines, for a language model (ADR 0046). Listing every pair of months took
+ * over a quarter of the prompt. Months are a rule, and the server works out the dates.
+ */
+export function periodGuide(asOf: Date = AS_OF): string[] {
+  const all = Object.values(periodWindows(asOf));
+  const months = all.filter((p) => /^[a-z]+$/.test(p.label)).sort((a, b) => a.from.localeCompare(b.from));
+  const fixed = all.filter((p) => /\b(month|quarter|year|days|date)\b/.test(p.label));
+  return [
+    ...fixed.map((p) => `- ${p.label}: from ${p.from} to ${p.to}`),
+    `- one month by its name alone: ${months.map((p) => `${p.label} (${p.from.slice(0, 7)})`).join(", ")}`,
+    `- two of those months of the same calendar year, the earlier one first: "march to may" or "march and may". Both run from the first day of the first month to the last day of the second, with every month in between`,
+  ];
+}
+
 /** Phrases that mean the same window. */
 const ALIASES: Record<string, string> = {
   "previous month": "last month",

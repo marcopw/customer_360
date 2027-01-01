@@ -12,7 +12,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 | Identity records → golden profiles | 5,084 → 1,643 (1,500 real people in the answer key) |
 | Matching quality | F1 96.1%, precision 99.4%, unsupervised, on Dutch, Flemish and German names |
 | Warehouse | One DuckDB file: raw, staging, core, marts and masked role views (33 tables, 30 views) |
-| Agent eval score | 43% → 83% → 99% as the ontology matures (same agent, same data, 98 golden questions) |
+| Agent eval score | 43% → 83% → 99% as the ontology matures (same agent, same data, 102 golden questions) |
 | Full rebuild | about 3 seconds, including the DuckDB file |
 
 ## What's inside
@@ -30,7 +30,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 | **Ontology studio** | Edit synonyms, definitions, conditions, PII classes and policies; validate, diff, save a version and see which eval cases it fixes or breaks |
 | **Knowledge graph** | Ego networks and whole-graph counts that change with the ontology version |
 | **Ask the agent** | Plain-English questions answered with a plan, trace, citations and policy decisions. Deterministic engine by default, Claude optional |
-| **Evals** | 98 golden questions in eight capability areas, per version, with a live re-run; breakdowns are also checked for the right metric and grouping, and every answer for the expected chart (or no chart) |
+| **Evals** | 102 golden questions in eight capability areas, per version, with a live re-run; breakdowns are also checked for the right metric and grouping, and every answer for the expected chart (or no chart) |
 | **Governance** | Role matrix, policies, PII catalogue, data card, model card and the controls a production deployment would add |
 
 ## Architecture
@@ -79,7 +79,7 @@ Copy `.env.example` to `.env.local` and set `ANTHROPIC_API_KEY` and/or `MISTRAL_
 
 Visitors can use the configured models for free within limits:
 
-- one global daily budget (`AI_DAILY_REQUESTS`, `AI_DAILY_TOKENS`); nothing about visitors is stored,
+- one global daily budget (`AI_DAILY_REQUESTS`, `AI_DAILY_TOKENS`, weighed by what each kind of token costs); nothing about visitors is stored,
 - per-request caps: 300 characters per question, 3 tool rounds, 2,000 output tokens, at most 25 customers per answer,
 - a light bot check (signed, timestamped challenge, same-origin check, honeypot field),
 - when the budget is spent, a key is missing or the provider fails, the question is answered by the deterministic engine with a notice.

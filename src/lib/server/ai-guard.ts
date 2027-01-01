@@ -1,7 +1,9 @@
 /**
  * Free, limited use of the language-model engines on a public demo, without tracking anyone.
  *
- * - One global daily budget (requests and tokens) shared by all visitors. No IP addresses,
+ * - One global daily budget (requests and tokens) shared by all visitors. Tokens are weighed by
+ *   what they cost: one from the provider's cache counts for a tenth, a written one for five
+ *   (see agent/llm/meter.ts). No IP addresses,
  *   cookies or visitor ids are stored, so nobody is profiled. When the budget is spent,
  *   questions are answered by the deterministic engine until midnight UTC.
  * - A light bot check: the page fetches a signed, timestamped challenge and must send it

@@ -613,8 +613,9 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
       // customers without a value for the grouping are listed, but not ranked as highest or lowest
       const known = out.filter((g) => g.key !== "Unknown");
       const ranked = known.length >= 2 ? known : out;
-      const hi = ranked[0];
-      const lo = ranked[ranked.length - 1];
+      // months are listed by date, so the ends of the list are not the extremes
+      const hi = winner(ranked)!;
+      const lo = winner(ranked, true)!;
       comparison = { overall, highest: hi.key, lowest: lo.key, gap: round(hi.value - lo.value) };
       applied.add("compare");
       trace.push({ step: "Compare groups", detail: `Overall ${fmtNumber(overall, unit)}; gap between highest and lowest ${fmtNumber(comparison.gap, unit)}` });
@@ -665,11 +666,12 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
       };
     }
     if (plan.intent === "top_group") {
-      const top = out[0];
+      if (plan.lowest) applied.add("lowest");
+      const top = winner(out.filter((g) => g.key !== "Unknown"), plan.lowest);
       return {
         ...base,
         status: top ? "answered" : "abstained",
-        text: top ? `${label(top.key)} leads on ${metric!.label.toLowerCase()} with ${fmtNumber(top.value, unit)}${scopeText()}.` : "No groups to compare.",
+        text: top ? `${label(top.key)} ${plan.lowest ? "is lowest" : "leads"} on ${metric!.label.toLowerCase()} with ${fmtNumber(top.value, unit)}${scopeText()}.${hiddenText}` : "No groups to compare.",
         label: top?.key,
         value: top?.value,
         unit,
@@ -987,12 +989,13 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     const online = gp.binding === "order.storeName" && out.some((g) => g.key === ONLINE) ? ` Web and app orders have no store and are shown as "${ONLINE}".` : "";
     if (plan.intent === "top_group") {
       const contenders = out.filter((g) => !(gp.binding === "order.storeName" && g.key === ONLINE) && g.key !== "Unknown");
-      const top = contenders[0];
+      if (plan.lowest) applied.add("lowest");
+      const top = winner(contenders, plan.lowest);
       if (!top) return abstain("No groups to compare.", 0.5);
       return {
         ...base,
         status: "answered",
-        text: `${label(top.key)} leads on ${metric!.label.toLowerCase()}${windowText} with ${fmtNumber(top.value, unitO)}${scope}${cancelled}.${online}${hiddenText}`,
+        text: `${label(top.key)} ${plan.lowest ? "is lowest" : "leads"} on ${metric!.label.toLowerCase()}${windowText} with ${fmtNumber(top.value, unitO)}${scope}${cancelled}.${online}${hiddenText}`,
         label: top.key,
         value: top.value,
         unit: unitO,
@@ -1007,8 +1010,9 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
       const all = await run1({ conditions: conds, groupBy: [], period: true });
       const overall = r4(Number(all[0]?.value ?? 0));
       const ranked = out.filter((g) => g.key !== "Unknown" && g.key !== ONLINE).length >= 2 ? out.filter((g) => g.key !== "Unknown" && g.key !== ONLINE) : out;
-      const hi = ranked[0];
-      const lo = ranked[ranked.length - 1];
+      // months are listed by date, so the ends of the list are not the extremes
+      const hi = winner(ranked)!;
+      const lo = winner(ranked, true)!;
       const c = { overall, highest: hi.key, lowest: lo.key, gap: r4(hi.value - lo.value) };
       applied.add("compare");
       return {
@@ -1073,6 +1077,10 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     };
   }
 }
+
+/** The group with the highest (or lowest) value, whatever order the groups are listed in. */
+const winner = <T extends { key: string; value: number }>(groups: T[], lowest = false): T | undefined =>
+  [...groups].sort((a, b) => (lowest ? a.value - b.value : b.value - a.value) || a.key.localeCompare(b.key))[0];
 
 /** The what-next critic (slice 3.4, ADR 0034): an answer that breaks a rule is not shown. */
 async function criticGate(a: AgentAnswer, role: Role, plan: Plan, trace: TraceStep[], model: StrategyModel): Promise<AgentAnswer> {

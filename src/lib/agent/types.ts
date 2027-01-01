@@ -21,6 +21,8 @@ export interface Plan {
   base?: { segments: string[]; filters: Condition[] };
   /** Operator: the fewest customers whose combined measure reaches a percent of the total (a Pareto question). */
   pareto?: { property: string; percent: number };
+  /** top_group only: the group with the lowest value instead of the highest (ADR 0047). */
+  lowest?: boolean;
   /** Order date window (inclusive, YYYY-MM-DD) from the calendar module, for order-grain metrics only. */
   period?: { from: string; to: string; label: string };
   purpose: "analysis" | "activation";

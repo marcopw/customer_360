@@ -8,6 +8,7 @@
  * must be used as the ontology defines it.
  */
 import type { Condition, Ontology, OntMetric } from "../../ontology/types";
+import { periodByLabel } from "../calendar";
 import type { Link } from "../coverage";
 import { buildLexicon, linkTokens, percentageBase, relativeToAverage, tokenize } from "../planner";
 import { groupKeys, type Plan } from "../types";
@@ -24,8 +25,15 @@ export const NEGATION = /\b(?:not|no|never|without|except|excluding|exclude|othe
 const conditionText = (cs: Condition[], o: Ontology) => cs.map((c) => `${o.properties.find((p) => p.id === c.property)?.label.toLowerCase() ?? c.property} ${c.op} ${c.value}`).join(" and ");
 const measured = (m: OntMetric | undefined): string[] => (!m || m.calc.kind === "count" ? [] : m.calc.kind === "ratio" ? [m.calc.numerator, m.calc.denominator] : [m.calc.property]);
 
-/** Fills in a ranking named by id: what it ranks by, the order and the default length come from the ontology. */
+/** Fills in what a model only has to name: the dates of a period (ADR 0046), and a ranking's definition. */
 export function completePlan(raw: unknown, o: Ontology): Plan {
+  const plan = completeRanking(raw, o);
+  const w = plan.period && plan.period.from === undefined && plan.period.to === undefined ? periodByLabel(String(plan.period.label)) : null;
+  return w ? { ...plan, period: { from: w.from, to: w.to, label: w.label } } : plan;
+}
+
+/** A ranking named by id: what it ranks by, the order and the default length come from the ontology. */
+function completeRanking(raw: unknown, o: Ontology): Plan {
   const plan = raw as Plan;
   const r = plan.rank?.ranking ? o.rankings.find((x) => x.id === plan.rank!.ranking) : undefined;
   if (!r) return plan;

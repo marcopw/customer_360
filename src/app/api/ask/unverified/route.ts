@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { PROVIDERS, providerById } from "@/lib/agent/llm";
+import { metered, PROVIDERS, providerById } from "@/lib/agent/llm";
 import { CAPS } from "@/lib/agent/llm/shared";
 import { answerUnverified } from "@/lib/agent/llm/unverified";
 import { reserve, verifyRequest } from "@/lib/server/ai-guard";
@@ -25,7 +25,7 @@ export async function POST(req: Request) {
     if (bot) return NextResponse.json({ error: bot }, { status: 403 });
     const slot = reserve();
     if (!slot.ok) return NextResponse.json({ error: slot.reason }, { status: 429 });
-    let tokens = 0;
+    const meter = metered(provider);
     try {
       const { tables } = await getCatalog();
       // the model only ever sees the masked analyst views, whatever the user's role
@@ -35,16 +35,16 @@ export async function POST(req: Request) {
         .join("\n")
         .slice(0, 12000);
       const answer = await answerUnverified(
-        provider,
+        meter.provider,
         question,
         catalog,
         (sql) => runConsoleQuery(sql, "analyst"),
         role === "analyst" ? undefined : (sql) => runConsoleQuery(sql.replace(/\banalyst\./g, `${ROLE_SCHEMAS[role][0]}.`), role),
       );
-      tokens = answer.usage.input + answer.usage.output;
       return NextResponse.json(answer);
     } finally {
-      slot.release(tokens);
+      slot.release(meter.billable());
+      console.info(`[ask/unverified] ${meter.summary()}`);
     }
   } catch (e) {
     console.error("[ask/unverified]", e instanceof Error ? e.message : e);

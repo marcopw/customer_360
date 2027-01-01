@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { answerWithProvider, CAPS, providerById } from "@/lib/agent/llm";
+import { answerWithProvider, CAPS, metered, providerById } from "@/lib/agent/llm";
 import { narrateStrategy } from "@/lib/agent/llm/narrate";
 import { isGoAhead } from "@/lib/agent/follow-up";
 import { answerDeterministic, isStrategyQuestion } from "@/lib/agent/planner";
@@ -38,9 +38,13 @@ export async function POST(req: Request) {
       return reply(strategy && isStrategyQuestion(question, strategy) ? { ...a, notice: edited.trim() } : a);
     }
 
+    // every model call of this question is counted here, also when a later one fails (ADR 0046)
+    const chosen = providerById(engine);
+    const meter = chosen && metered(chosen);
+    const provider = meter?.provider ?? null;
+    const withCost = <T extends AgentAnswer>(a: T): T => ({ ...a, trace: [...a.trace, { step: "Cost", detail: meter!.summary() }] });
     // Why, headroom and simulate questions run on the strategy operators, which the language model's
     // tool does not offer. Answer them directly rather than let the model refuse a question we can answer.
-    const provider = providerById(engine);
     if (!previous && isStrategyQuestion(question, strategy)) {
       const a = await answerDeterministic(question, ontology, db, role, strategy);
       const fixed = { ...a, notice: `A strategy question: computed by the governed strategy operators.${edited}` };
@@ -48,12 +52,10 @@ export async function POST(req: Request) {
       if (!provider?.available() || a.status !== "answered" || verifyRequest(req, body)) return reply(fixed);
       const slot = reserve();
       if (!slot.ok) return reply({ ...fixed, notice: `${fixed.notice} ${slot.reason}` });
-      let tokens = 0;
       try {
         const n = await narrateStrategy(provider, question, a);
-        tokens = n.usage.input + n.usage.output;
         if (n.status === "narrated") {
-          return reply({
+          return reply(withCost({
             ...a,
             text: n.text,
             fixedText: a.text,
@@ -61,15 +63,16 @@ export async function POST(req: Request) {
             model: provider.model,
             notice: `${provider.label} retold the governed strategy operators' answer. Every figure in it was checked against the result.${edited}`,
             trace: [...a.trace, { step: "Narrate", detail: `${provider.label} retold the computed answer` }, { step: "Check wording", detail: "Every figure in the answer comes from the result." }],
-          });
+          }));
         }
         const reason = `${n.reason}, so the operators' own answer is shown instead.`;
-        return reply({ ...fixed, notice: `${fixed.notice} ${reason}`, ...(n.text ? { modelText: n.text } : {}), trace: [...a.trace, { step: "Check wording", detail: reason }] });
+        return reply(withCost({ ...fixed, notice: `${fixed.notice} ${reason}`, ...(n.text ? { modelText: n.text } : {}), trace: [...a.trace, { step: "Check wording", detail: reason }] }));
       } catch (e) {
         console.error(`[ask] ${provider.id} narration failed`, e instanceof Error ? e.message : e);
         return reply({ ...fixed, notice: `${fixed.notice} ${provider.label} could not be reached to retell it.` });
       } finally {
-        slot.release(tokens);
+        slot.release(meter!.billable());
+        console.info(`[ask] ${meter!.summary()}`);
       }
     }
 
@@ -81,16 +84,15 @@ export async function POST(req: Request) {
 
     const slot = reserve();
     if (!slot.ok) return reply(await fallback(slot.reason));
-    let tokens = 0;
     try {
       const answer = await answerWithProvider(provider, question, ontology, db, role, previous);
-      tokens = answer.usage.input + answer.usage.output;
-      return reply(answer);
+      return reply(withCost(answer));
     } catch (e) {
       console.error(`[ask] ${provider.id} failed`, e instanceof Error ? e.message : e);
       return reply(await fallback(`${provider.label} could not be reached. Answered by the ontology parser instead.`));
     } finally {
-      slot.release(tokens);
+      slot.release(meter!.billable());
+      console.info(`[ask] ${meter!.summary()}`);
     }
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "Unexpected error" }, { status: 400 });

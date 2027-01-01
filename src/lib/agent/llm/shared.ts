@@ -12,7 +12,7 @@ import { explainPlan, PLAN_CONTRACT, rankingWords } from "../validate";
 import { disjoint } from "../../ontology/utils";
 import { offersInsteadOfRunning } from "../follow-up";
 import { buildLexicon, linkTokens, planQuestion, tokenize } from "../planner";
-import { AS_OF_DATE, periodWindows } from "../calendar";
+import { AS_OF_DATE, periodGuide } from "../calendar";
 import { campaignNames, type CheckedRun, hasViews, missingProblem, nothingMissing, REPORT_MISSING, RUN_CHECKED_SQL, runCheckedSql, sqlGuide } from "../checked-sql/run";
 import { adoptRanking, completePlan, namedTermMismatch } from "./named-terms";
 import { undefinedJudgement } from "../checked-sql/terms";
@@ -50,7 +50,9 @@ export const PlanSchema = z.object({
   compare: z.enum(["spread", "share_of_total", "period_change"]).optional(),
   base: z.object({ segments: z.array(z.string()).default([]), filters: z.array(FilterSchema).default([]) }).optional(),
   pareto: z.object({ property: z.string(), percent: z.number() }).optional(),
-  period: z.object({ from: z.string(), to: z.string(), label: z.string() }).optional(),
+  /** A model names the period; the server fills in its dates (ADR 0046). */
+  period: z.object({ from: z.string().optional(), to: z.string().optional(), label: z.string() }).optional(),
+  lowest: z.boolean().optional(),
 });
 
 /** JSON Schema of the single tool, shared by every provider. */
@@ -120,10 +122,11 @@ export const RUN_PLAN = {
       },
       period: {
         type: "object",
-        description: "Order date window for an order-grain metric (order_revenue, orders, order_average_value, order_return_rate). Copy from, to and label exactly from the PERIODS list in the catalogue; any other window is rejected.",
-        properties: { from: { type: "string" }, to: { type: "string" }, label: { type: "string", enum: Object.keys(periodWindows()) } },
-        required: ["from", "to", "label"],
+        description: "Order date window for an order-grain metric (order_revenue, orders, order_average_value, order_return_rate). Give the label as PERIODS in the catalogue describes it; the server fills in the dates. Any other window is rejected.",
+        properties: { label: { type: "string" } },
+        required: ["label"],
       },
+      lowest: { type: "boolean", description: "For top_group only: true for the group with the lowest value instead of the highest ('which country has the lowest return rate')." },
     },
     required: ["intent"],
   },
@@ -155,7 +158,7 @@ export function catalogue(o: Ontology): string {
   lines.push("\nGRAIN. Properties bound to order.* are on the order grain (one row per order): only order-grain metrics can filter or group by them. Questions with a period, channel, store, order category or order status use the order-grain metric (each customer metric names its order-grain equivalent below). Customer attributes (segment, country, region, city, tier, consent) can still filter or group order metrics.");
   for (const m of o.metrics.filter((x) => x.orderGrain)) lines.push(`- ${m.id} on orders = ${m.orderGrain!.metric}${m.orderGrain!.status ? ` with order_status = ${m.orderGrain!.status}` : ""}`);
   lines.push(`\nPERIODS (the only windows a plan may use; the data runs to ${AS_OF_DATE})`);
-  for (const p of Object.values(periodWindows())) lines.push(`- ${p.label}: from ${p.from} to ${p.to}`);
+  lines.push(...periodGuide());
   lines.push("\nPOLICIES (enforced by the tools, not by you)");
   for (const p of o.policies) lines.push(`- ${p.id}: ${p.label}. ${p.description}`);
   if (!o.policies.length) lines.push("- none");
@@ -208,8 +211,16 @@ export interface ToolLoopArgs {
   extraTools?: ToolSpec[];
   /** Make the model call the tool in its first turn, where the provider supports it. */
   mustCall?: boolean;
+  /** Called after every model call with what it used, so a request is counted even when a later call fails. */
+  onUsage?: (u: TokenUsage) => void;
   /** Runs one tool call and returns the tool result text for the model. The name says which tool, when there are several. */
   runTool: (input: unknown, name?: string) => string | Promise<string>;
+}
+/** Tokens of a model call. `cached` is the part of `input` that the provider read from its cache. */
+export interface TokenUsage {
+  input: number;
+  output: number;
+  cached?: number;
 }
 export interface ToolLoopResult {
   text: string;
