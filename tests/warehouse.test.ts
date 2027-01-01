@@ -46,6 +46,19 @@ describe("DuckDB warehouse", () => {
     expect(p).toBe(r.profiles.length);
   });
 
+  it("describes every table, view and column", async () => {
+    const objects = await rows(`
+      SELECT schema_name || '.' || table_name AS name, comment FROM duckdb_tables()
+      UNION ALL SELECT schema_name || '.' || view_name, comment FROM duckdb_views() WHERE NOT internal`);
+    const columns = await rows("SELECT schema_name || '.' || table_name || '.' || column_name AS name, comment FROM duckdb_columns() WHERE NOT internal");
+    expect(columns.length).toBeGreaterThan(400);
+    expect([...objects, ...columns].filter((x) => !x.comment).map((x) => x.name)).toEqual([]);
+    const of = (name: string) => columns.find((x) => x.name === name)?.comment;
+    expect(of("staging.crm_contacts.phone")).toBe(of("raw.crm_contacts.phone"));
+    expect(of("analyst.customers.email")).toContain("Masked");
+    expect(of("steward.customers.email")).not.toContain("Masked");
+  });
+
   it("masks personal data in the analyst views", async () => {
     const [x] = await rows("SELECT email, phone, age FROM analyst.customers WHERE email IS NOT NULL AND phone IS NOT NULL LIMIT 1");
     expect(String(x.email)).toContain("•••@");

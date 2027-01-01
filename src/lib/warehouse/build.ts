@@ -9,6 +9,7 @@ import { DuckDBInstance, type DuckDBConnection } from "@duckdb/node-api";
 import type { PipelineOutput } from "../pipeline";
 import { CONTRACTS } from "../quality/contracts";
 import { createAgentLayer } from "./agent-layer";
+import { describeWarehouse } from "./descriptions";
 import { LAYERS, toSnake } from "./layers";
 
 const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
@@ -39,16 +40,15 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
       const contract = CONTRACTS.find((c) => c.table === table);
       if (contract) {
         await con.run(`COMMENT ON TABLE raw.${table} IS ${q(`${contract.system}: ${contract.description}`)}`);
-        for (const f of contract.fields) await con.run(`COMMENT ON COLUMN raw.${table}.${f.name} IS ${q(`${f.description}${f.pii !== "none" ? ` (${f.pii})` : ""}`)}`).catch(() => undefined);
       } else {
-        await con.run(`COMMENT ON TABLE raw.${table} IS 'Behavioural events, no data contract.'`);
+        await con.run(`COMMENT ON TABLE raw.${table} IS 'Email sends, opens, clicks, bounces and unsubscribes per subscriber. No data contract.'`);
       }
     }
 
     // staging: rows that passed the contracts, standardised identity records and the quarantine
     for (const [table, rows] of Object.entries(w.clean)) {
       await loadRows(con, tmp, `staging.${table}`, rows as unknown as Record<string, unknown>[]);
-      await con.run(`COMMENT ON TABLE staging.${table} IS ${q(`raw.${table} without the rows quarantined by a critical contract check.`)}`);
+      await con.run(`COMMENT ON TABLE staging.${table} IS ${q(CONTRACTS.some((c) => c.table === table) ? `raw.${table} without the rows quarantined by a critical contract check.` : `Same rows as raw.${table}: it has no data contract, so nothing is quarantined.`)}`);
     }
     await loadRows(con, tmp, "staging.identity_records", w.records.map(snakeRow));
     await con.run(`COMMENT ON TABLE staging.identity_records IS 'One row per customer record in any source system, after standardisation (E.164 phones, NL/BE/DE postcodes, surname particles, call names).'`);
@@ -98,7 +98,7 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
     await loadRows(con, tmp, "marts.event_calendar", w.eventCalendar);
     await con.run(`COMMENT ON TABLE marts.event_calendar IS 'Known business events: campaigns, price changes and programme pauses. Describes what happened, not what it caused.'`);
     await loadRows(con, tmp, "marts.campaign_exposures", w.campaignExposures.map(snakeRow));
-    await con.run(`COMMENT ON TABLE marts.campaign_exposures IS 'NL spring campaign assignment per golden profile, with the random holdout flag. No personal data.'`);
+    await con.run(`COMMENT ON TABLE marts.campaign_exposures IS 'Who was sent the NL spring or DE autumn email campaign and who was held out at random, per golden profile. No personal data.'`);
     await loadRows(con, tmp, "marts.source_daily_volume", w.sourceDailyVolume.map(snakeRow));
     await con.run(`COMMENT ON TABLE marts.source_daily_volume IS 'Rows delivered per source table and day, including days with zero rows. A feed gap shows up here as a volume drop.'`);
 
@@ -108,7 +108,7 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
     await loadRows(con, tmp, "answer_key.causal_stories", w.causal.stories.map(snakeRow));
     await con.run(`COMMENT ON TABLE answer_key.causal_stories IS 'Planted causal stories and the noise-only control period. Used to score diagnosis, never by the agent.'`);
     await loadRows(con, tmp, "answer_key.campaign_holdout", w.causal.holdout.map(snakeRow));
-    await con.run(`COMMENT ON TABLE answer_key.campaign_holdout IS 'NL spring campaign holdout assignment per true person.'`);
+    await con.run(`COMMENT ON TABLE answer_key.campaign_holdout IS 'Holdout assignment of the NL spring and DE autumn email campaigns, per true person.'`);
     await loadRows(con, tmp, "answer_key.withheld_orders", w.causal.withheldOrders as unknown as Record<string, unknown>[]);
     await con.run(`COMMENT ON TABLE answer_key.withheld_orders IS 'Shop orders that happened during the feed outage and never arrived in the extract.'`);
     if (w.causal.withheldRepeats.length) {
@@ -127,6 +127,8 @@ export async function buildWarehouse(r: PipelineOutput, file: string) {
     }
     await con.run(`CREATE VIEW marketer.email_audience AS SELECT id, name, email, segment, city, country, nba_rule, nba FROM marketer.customers WHERE email_consent`);
     await con.run(`COMMENT ON VIEW marketer.email_audience IS 'consent_for_activation policy: only customers with provable email consent.'`);
+
+    await describeWarehouse(con);
 
     await con.run("CHECKPOINT");
     const tables = (

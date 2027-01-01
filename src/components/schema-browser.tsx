@@ -81,9 +81,12 @@ export function SchemaBrowser({ layers, tables, role, onPick }: { layers: LayerI
                               {t.comment && <p className="py-1 text-[11.5px] leading-snug text-muted">{t.comment}</p>}
                               <ul>
                                 {t.columns.map((c) => (
-                                  <li key={c.name} className="flex items-baseline gap-2 py-0.5 text-[11.5px]" title={c.comment ?? undefined}>
-                                    <span className="font-mono text-fg">{c.name}</span>
-                                    <span className="ml-auto font-mono text-faint">{c.type.toLowerCase()}</span>
+                                  <li key={c.name} className="py-1 text-[11.5px]">
+                                    <span className="flex items-baseline gap-2">
+                                      <span className="font-mono text-fg">{c.name}</span>
+                                      <span className="ml-auto font-mono text-faint">{c.type.toLowerCase()}</span>
+                                    </span>
+                                    {c.comment && <span className="block leading-snug text-muted">{c.comment}</span>}
                                   </li>
                                 ))}
                               </ul>
