@@ -149,7 +149,7 @@ describe("MCP strategy tools", () => {
 
   it("designs a lever test for its proposer", async () => {
     const nl = JSON.parse((await call("design_test", { lever: "spring_email", country: "Netherlands" })).text);
-    expect(nl).toMatchObject({ status: "answered", for_role: "marketer", testPlan: { feasible: true, countries: ["Netherlands"], months: 4, holdoutPct: 30 } });
+    expect(nl).toMatchObject({ status: "answered", for_role: "marketer", testPlan: { feasible: true, countries: ["Netherlands"], months: 6, holdoutPct: 15 } });
     const notYours = JSON.parse((await call("design_test", { lever: "spring_email", country: "Netherlands", for_role: "steward" })).text);
     expect(notYours).toMatchObject({ status: "refused", policies: ["lever-scope"] });
   });

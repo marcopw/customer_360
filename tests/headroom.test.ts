@@ -48,7 +48,7 @@ describe("headroom operator", () => {
   });
 
   it("says there is no headroom when the country leads on the node asked", async () => {
-    const a = await ask("What is the headroom for German average order value last month?");
+    const a = await ask("What is the headroom for German average order value in May?");
     expect(a.status).toBe("answered");
     expect(a.value ?? 0).toBe(0);
     expect(a.text).toMatch(/level with or ahead/);

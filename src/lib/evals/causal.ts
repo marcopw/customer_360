@@ -9,7 +9,6 @@ import type { EmailEvent } from "../data/types";
 import { personToProfile } from "../profile/person-map";
 import type { OrderFact } from "../profile/order-facts";
 import type { Profile } from "../profile/types";
-import { weekStart } from "../profile/weekly-facts";
 
 export interface CausalCheck {
   id: string;
@@ -90,13 +89,16 @@ export function checkCausalAnswerKey(opts: {
   const aov = (rows: OrderFact[]) => (rows.length ? rows.reduce((s, o) => s + o.netEur, 0) / rows.length : 0);
   const before = de.filter((o) => o.orderDate < DE_PRICE_FROM && o.orderDate >= "2026-01-01");
   const after = de.filter((o) => o.orderDate >= DE_PRICE_FROM);
-  const weeks = (rows: OrderFact[]) => new Set(rows.map((o) => weekStart(o.orderDate))).size || 1;
-  const freqBefore = before.length / weeks(before);
-  const freqAfter = after.length / weeks(after);
+  // The second half holds the outdoor season's sales and Black Friday, so the fall is read against the other countries.
+  const rest = placed(orders).filter((o) => o.country !== COUNTRY_NAMES.DE && o.country !== null && o.isFulfilled && o.orderDate >= "2026-01-01");
+  const restBefore = rest.filter((o) => o.orderDate < DE_PRICE_FROM).length;
+  const restAfter = rest.length - restBefore;
+  const deChange = after.length / before.length;
+  const restChange = restAfter / restBefore;
   checks.push({
     id: "de-price-rise",
-    ok: aov(after) > aov(before) && freqAfter < freqBefore,
-    detail: `DE AOV ${aov(before).toFixed(1)} -> ${aov(after).toFixed(1)}; orders/week ${freqBefore.toFixed(1)} -> ${freqAfter.toFixed(1)}`,
+    ok: aov(after) > aov(before) && deChange < restChange,
+    detail: `DE AOV ${aov(before).toFixed(1)} -> ${aov(after).toFixed(1)}; orders Jul-Nov against Jan-Jun: DE ×${deChange.toFixed(2)}, other countries ×${restChange.toFixed(2)}`,
   });
   const deStory = causal.stories.find((s) => s.id === "de-price-rise");
   checks.push({

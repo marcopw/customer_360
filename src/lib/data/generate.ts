@@ -9,23 +9,22 @@
  * counted so the data card can report it.
  */
 import { foldAscii } from "../resolution/normalize";
-import { plantCausalStories } from "./causal";
+import { browse, draftOrder, followUp, inTentBatch, journey, nearStore, PERSONA_TILT, pickDays, pickInterest, pickTraits, relevance, type Interest, type Traits, type Visit } from "./behaviour";
+import { DE_CAMPAIGN_ID, DE_CAMPAIGN_SEND, NL_CAMPAIGN_ID, NL_CAMPAIGN_SEND, plantCausalStories } from "./causal";
 import { AS_OF, DAY_MS, Rng, addDays, isoDate } from "./random";
 import {
   CAMPAIGNS,
-  CANONICAL_FIRST,
-  CATEGORIES,
   CITIES,
   EMAIL_DOMAINS,
+  FIRST_NAME_POOLS,
   FIRST_NAMES,
+  INTERNATIONAL_NAMES,
   LAST_NAMES,
-  LEAD_SOURCES,
   STORES,
   NAME_PARTICLES,
   PLACE_SYNONYMS,
   STREET_NAMES,
   type Country,
-  TICKET_CATEGORIES,
 } from "./reference";
 import type {
   CrmContact,
@@ -60,7 +59,7 @@ interface Person extends TruePerson {
   previousAddress: Address | null;
   consentEmail: boolean;
   signup: Date;
-  favourite: string[];
+  traits: Traits;
   engagement: number;
 }
 
@@ -74,7 +73,13 @@ const PERSONA_WEIGHTS: [Persona, number][] = [
 ];
 
 export function generate(opts: GenerateOptions = {}): { tables: SourceTables; truth: GroundTruth } {
-  const rng = new Rng(opts.seed ?? 20261214);
+  const seed = opts.seed ?? 20261214;
+  const rng = new Rng(seed);
+  // Three random streams, so a change to one layer leaves the others alone: who people are (rng), what they
+  // like and when they buy (when), and what they pay and do around it (brng). The two numbers pick a draw in
+  // which every planted story can be seen in a sample this small; most draws hide one or two (ADR 0053).
+  const when = new Rng(seed ^ 82);
+  const brng = new Rng(seed ^ 38);
   const n = opts.persons ?? 1500;
   const defects: Record<string, number> = {};
   const plant = (k: string) => (defects[k] = (defects[k] ?? 0) + 1);
@@ -226,21 +231,29 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
     country === "NL" ? `06${rng.int(10, 99)}${rng.int(100000, 999999)}` : country === "BE" ? `04${rng.pick(["70", "75", "77", "78", "79", "85", "86", "93", "94", "96"])}${rng.int(100000, 999999)}` : `01${rng.pick(["51", "52", "57", "60", "62", "70", "71", "76"])}${rng.int(10000000, 99999999)}`;
 
   // ---------- step 1: true people and households ----------
+  const ageOf = (dob: string) => Math.floor((AS_OF.getTime() - Date.parse(dob)) / (365.25 * DAY_MS));
   const people: Person[] = [];
   const usedEmails = new Set<string>();
   let household = 0;
   for (let i = 0; i < n; i++) {
     const partnerOf = i > 10 && rng.chance(0.12) ? people[rng.int(0, people.length - 1)] : null;
-    let first = rng.pick(CANONICAL_FIRST);
-    if (partnerOf) while (first === partnerOf.firstName) first = rng.pick(CANONICAL_FIRST);
     const address = partnerOf ? partnerOf.address : makeAddress();
+    const bornAround = (mid: number, sd: number) => isoDate(addDays(AS_OF, -Math.round(Math.min(80, Math.max(18.5, rng.normal(mid, sd))) * 365.25)));
+    // most customers are between 25 and 65; partners are close in age
+    const dob = partnerOf ? bornAround(ageOf(partnerOf.dob), 3.5) : rng.chance(0.34) ? bornAround(29, 6) : bornAround(49, 13);
+    const age = ageOf(dob);
+    const pool = FIRST_NAME_POOLS[address.country][age >= 48 ? "older" : "younger"];
+    const pickFirst = () => (rng.chance(0.09) ? rng.pick(INTERNATIONAL_NAMES) : rng.pick(pool));
+    let first = pickFirst();
+    if (partnerOf) while (first === partnerOf.firstName) first = pickFirst();
     const last = partnerOf && rng.chance(0.7) ? partnerOf.lastName : rng.pick(LAST_NAMES[address.country]);
-    const persona = rng.weighted(PERSONA_WEIGHTS);
+    const interest: Interest = partnerOf && when.chance(0.6) ? partnerOf.traits.interest : pickInterest(when, address.city, age);
+    const persona = rng.weighted(PERSONA_WEIGHTS.map(([k, w]) => [k, w * (PERSONA_TILT[interest][k] ?? 1)] as const));
+    const traits = pickTraits(when, { interest, city: address.city, age, persona });
     const signup =
       persona === "new"
         ? dateBetween(addDays(AS_OF, -110), addDays(AS_OF, -5))
         : dateBetween(new Date("2019-01-15"), new Date("2025-10-01"));
-    const dob = isoDate(dateBetween(new Date("1950-01-01"), new Date("2005-12-31")));
     const id = `P${String(i + 1).padStart(5, "0")}`;
     let email = makeEmail(first, last, address.country);
     while (usedEmails.has(email)) email = makeEmail(first, last, address.country);
@@ -262,15 +275,16 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
       persona,
       address,
       previousAddress: rng.chance(0.1) ? makeAddress(rng.chance(0.85) ? address.country : undefined) : null,
-      consentEmail: rng.chance(0.72),
+      // people who only wanted to win a prize unsubscribe more often
+      consentEmail: rng.chance(traits.signupSource === "competition" ? 0.5 : 0.76),
       signup,
-      favourite: rng.sample(
-        CATEGORIES.map((c) => c.id),
-        2,
-      ),
-      engagement: { champion: 0.55, regular: 0.38, occasional: 0.22, lapsed: 0.08, new: 0.45, browser: 0.25 }[persona],
+      traits,
+      engagement: { champion: 0.55, regular: 0.38, occasional: 0.22, lapsed: 0.08, new: 0.45, browser: 0.25 }[persona] * (traits.signupSource === "competition" ? 0.45 : 1.08),
     });
   }
+
+  // systems number their records in the order they arrive
+  people.sort((a, b) => a.signup.getTime() - b.signup.getTime());
 
   const recordToPerson: Record<string, string> = {};
   const seq = { crm: 0, shop: 100000, order: 500000, loyalty: 300000, ticket: 80000, zdUser: 0, esp: 0, web: 0 };
@@ -323,7 +337,7 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
       postcode: rng.chance(0.04) ? (plant("crm_missing_postcode"), null) : postcodeFormat(addr.postcode, addr.country),
       country: countryFormat(addr.country),
       birth_date: birth,
-      lead_source: rng.pick(LEAD_SOURCES),
+      lead_source: p.traits.leadSource,
       created_at: ts(created),
       updated_at: ts(updated),
     });
@@ -368,34 +382,33 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
   };
 
   const orderPlan = (p: Person): Date[] => {
-    const span = (minAgo: number, maxAgo: number, count: number) =>
-      Array.from({ length: count }, () => addDays(AS_OF, -rng.int(minAgo, maxAgo))).sort((a, b) => a.getTime() - b.getTime());
+    const span = (minAgo: number, maxAgo: number, count: number) => pickDays(when, p.traits, p.country, minAgo, maxAgo, count);
     const earliest = Math.floor((AS_OF.getTime() - p.signup.getTime()) / DAY_MS);
     const cap = (d: number) => Math.max(1, Math.min(d, earliest));
+    // nobody's history starts on the same day: a shop that grew, not a shop that was switched on
+    const history = when.int(640, 1060);
     switch (p.persona) {
-      case "champion": {
-        const ds = span(1, cap(720), rng.int(8, 18));
-        ds.push(addDays(AS_OF, -rng.int(2, 55)));
-        return ds;
-      }
-      case "regular": {
-        const ds = span(30, cap(700), rng.int(2, 6));
-        ds.push(addDays(AS_OF, -rng.int(10, 170)));
-        return ds;
-      }
+      // a few buy every other week, most champions come by every month or two
+      case "champion":
+        return [...span(1, cap(history), 6 + Math.min(34, Math.round(Math.exp(when.normal(1.75, 0.65))))), ...span(2, 55, 1)];
+      case "regular":
+        return [...span(30, cap(history), when.weighted([[1, 1], [2, 4], [3, 4], [4, 3], [5, 2], [7, 1]])), ...span(10, 170, 1)];
       case "occasional":
-        return span(120, cap(420), rng.int(1, 3));
-      case "lapsed":
-        return span(Math.min(400, cap(1100)), cap(1100), rng.int(2, 6));
+        return span(when.int(40, 170), cap(when.int(300, 700)), when.weighted([[1, 5], [2, 4], [3, 2]]));
+      case "lapsed": {
+        const since = Math.min(when.int(370, 640), cap(1100));
+        return span(since, cap(1100), when.weighted([[1, 3], [2, 3], [3, 2], [4, 1], [6, 1]]));
+      }
       case "new":
-        return span(1, cap(100), rng.int(1, 2));
+        return span(1, cap(100), when.weighted([[1, 3], [2, 2]]));
       default:
         return [];
     }
   };
 
+  const personById = new Map(people.map((p) => [p.id, p]));
   for (const p of people) {
-    const dates = orderPlan(p);
+    const dates = orderPlan(p).sort((a, b) => a.getTime() - b.getTime());
     if (dates.length === 0 && !rng.chance(0.4)) continue;
     const main = pushShop(p, false);
     const accounts = [main];
@@ -403,56 +416,25 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
       plant("guest_checkout_duplicate");
       accounts.push(pushShop(p, true));
     }
+    const place = (d: Date, category?: string) => {
+      const draft = draftOrder(brng, when, p, p.traits, d, { category });
+      orders.push({ order_id: `ORD-${++seq.order}`, shop_customer_id: accounts.length > 1 && brng.chance(0.4) ? accounts[1] : main, ...draft });
+      return draft;
+    };
     for (const d of dates) {
-      const catId = rng.chance(0.65) ? rng.pick(p.favourite) : rng.pick(CATEGORIES).id;
-      const cat = CATEGORIES.find((c) => c.id === catId)!;
-      const items = rng.weighted<number>([
-        [1, 6],
-        [2, 3],
-        [3, 1],
-      ]);
-      const total = Math.round(cat.avgPrice * items * Math.exp(rng.normal(0, 0.35)) * 100) / 100;
-      const channel = rng.weighted<ShopOrder["channel"]>([
-        ["web", 5],
-        ["app", 3],
-        ["store", 2],
-      ]);
-      const status = rng.weighted<ShopOrder["status"]>([
-        ["fulfilled", 90],
-        ["returned", 7],
-        ["cancelled", 3],
-      ]);
-      orders.push({
-        order_id: `ORD-${++seq.order}`,
-        shop_customer_id: accounts.length > 1 && rng.chance(0.4) ? accounts[1] : main,
-        order_date: ts(new Date(d.getTime() + rng.int(8, 20) * 3_600_000)),
-        channel,
-        store_id: channel === "store" ? (STORES.find((s) => s.city === p.city) ?? rng.pick(STORES)).id : null,
-        category: catId,
-        items,
-        total_eur: total,
-        discount_eur: rng.chance(0.25) ? Math.round(total * 0.15 * 100) / 100 : 0,
-        status,
-      });
+      const first = place(d);
+      const next = followUp(when, first.category);
+      const at = next && addDays(d, next.days);
+      if (next && at && at <= AS_OF) place(at, next.category);
     }
   }
-  // planted order defects
-  for (const o of orders) {
-    const r = rng.next();
-    if (r < 0.006) {
-      o.total_eur = -Math.abs(o.total_eur);
-      plant("negative_order_total");
-    } else if (r < 0.01) {
-      o.order_date = ts(addDays(AS_OF, rng.int(30, 400)));
-      plant("future_order_date");
-    } else if (r < 0.015) {
-      o.shop_customer_id = `SH-${rng.int(900000, 999999)}`;
-      plant("orphan_order");
-    }
+  // Scout groups and schools buy for twenty people at once: a handful of orders worth thousands.
+  for (const p of brng.sample(people.filter((x) => x.country === "NL" && x.traits.interest === "family" && x.persona === "regular"), 4)) {
+    const o = draftOrder(brng, when, p, p.traits, addDays(new Date("2025-03-10T00:00:00Z"), brng.int(0, 90)), { category: brng.pick(["tents", "sleep", "cooking"]), onlineOnly: true });
+    const people20 = brng.int(8, 16);
+    const unit = brng.pick([39.95, 64.95, 89.95, 129.95]);
+    orders.push({ order_id: `ORD-${++seq.order}`, shop_customer_id: shopIdsByPerson.get(p.id)![0], ...o, items: people20, total_eur: Math.round(people20 * unit * 100) / 100, discount_eur: Math.round(people20 * unit * 10) / 100, status: "fulfilled" });
   }
-  const dupOrders = rng.sample(orders, Math.round(orders.length * 0.004)).map((o) => ({ ...o }));
-  dupOrders.forEach(() => plant("duplicate_order_row"));
-  orders.push(...dupOrders);
 
   // ---------- Loyalty / POS ----------
   const loyalty: LoyaltyMember[] = [];
@@ -471,7 +453,6 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
       plant("impossible_dob");
     }
     const email = rng.chance(0.3) ? (plant("loyalty_missing_email"), null) : emailVariant(p.email);
-    const tier = p.persona === "champion" ? "Gold" : p.persona === "regular" ? rng.pick(["Silver", "Gold"] as const) : rng.pick(["Bronze", "Silver"] as const);
     loyalty.push({
       member_no: id,
       full_name: name,
@@ -479,9 +460,10 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
       mobile: rng.chance(0.85) ? phoneFormat(p.phone, p.country) : null,
       postcode: ((a) => postcodeFormat(a.postcode, a.country))(p.previousAddress && rng.chance(0.3) ? p.previousAddress : p.address),
       dob,
-      home_store: (STORES.find((s) => s.city === p.city) ?? rng.pick(STORES)).id,
-      tier,
-      points: rng.int(0, tier === "Gold" ? 9000 : 2500),
+      home_store: (STORES.find((s) => s.city === p.city) ?? nearStore(rng, p.country)).id,
+      // filled in below, once every order is known
+      tier: "Bronze",
+      points: 0,
       joined_on: isoDate(dateBetween(p.signup, AS_OF)),
     });
   }
@@ -501,10 +483,113 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
     });
   }
 
+  // ---------- ESP subscribers and email events (Braze-like) ----------
+  const esp: EspSubscriber[] = [];
+  const emailEvents: EmailEvent[] = [];
+  const audience: { sub: EspSubscriber; person: Person; from: Date; until: Date | null }[] = [];
+  const pushEsp = (p: Person, email: string) => {
+    const id = `ESP-${String(++seq.esp).padStart(6, "0")}`;
+    recordToPerson[`esp:${id}`] = p.id;
+    let status: EspSubscriber["consent_status"] = p.consentEmail ? "subscribed" : "unsubscribed";
+    if (rng.chance(0.03)) {
+      status = "bounced";
+      plant("bounced_address");
+    }
+    let addr: string | null = emailVariant(email);
+    if (rng.chance(0.01)) {
+      addr = addr.replace("@", "");
+      plant("esp_invalid_email");
+    }
+    const signup = dateBetween(p.signup, addDays(p.signup, 60) > AS_OF ? AS_OF : addDays(p.signup, 60));
+    let consentAt = status === "subscribed" ? signup : dateBetween(signup, AS_OF);
+    // most people leave right after an email they did not want
+    const sends = CAMPAIGNS.filter((c) => !c.countries || c.countries.includes(p.country)).map((c) => new Date(`${c.date}T09:00:00Z`)).filter((d) => d > signup);
+    if (status === "unsubscribed" && sends.length && rng.chance(0.45)) consentAt = new Date(rng.pick(sends).getTime() + rng.int(4, 2000) * 60_000);
+    const sub: EspSubscriber = {
+      subscriber_id: id,
+      email: addr,
+      first_name: rng.chance(0.8) ? (rng.chance(0.2) ? nickname(p.firstName) : p.firstName) : null,
+      consent_status: status,
+      consent_updated_at: ts(consentAt),
+      signup_source: p.traits.signupSource,
+    };
+    esp.push(sub);
+    audience.push({ sub, person: p, from: signup, until: status === "subscribed" ? null : consentAt });
+    if (status === "unsubscribed") emailEvents.push({ subscriber_id: id, campaign_id: "CMP-NONE", type: "unsubscribe", ts: ts(consentAt) });
+  };
+  for (const p of people) {
+    if (!rng.chance(p.persona === "browser" ? 0.6 : 0.78)) continue;
+    pushEsp(p, p.email);
+    if (p.altEmail && rng.chance(0.3)) {
+      plant("esp_duplicate_subscriber");
+      pushEsp(p, p.altEmail);
+    }
+  }
+
+  const truth: GroundTruth = {
+    persons: people.map((p) => ({
+      id: p.id,
+      firstName: p.firstName,
+      lastName: p.lastName,
+      dob: p.dob,
+      email: p.email,
+      phone: p.phone,
+      householdId: p.householdId,
+      city: p.city,
+      country: p.country,
+      persona: p.persona,
+    })),
+    recordToPerson,
+    plantedDefects: defects,
+    causal: { stories: [], holdout: [], campaigns: [], withheldOrders: [], withheldRepeats: [] },
+  };
+
+  const tables: SourceTables = {
+    crm_contacts: rng.shuffle(crm),
+    shop_customers: rng.shuffle(shopCustomers),
+    shop_orders: orders.sort((a, b) => a.order_date.localeCompare(b.order_date)),
+    loyalty_members: rng.shuffle(loyalty),
+    support_tickets: [],
+    esp_subscribers: rng.shuffle(esp),
+    email_events: emailEvents,
+    web_events: [],
+  };
+  // ---------- step 3: what happened in the business (campaigns, a price rise, a feed outage) ----------
+  // Runs on the clean orders. Everything below follows from the orders that are left, so a visit, an email
+  // click or a ticket belongs to something that took place.
+  truth.causal = plantCausalStories(tables, truth, seed, (personId, d) => {
+    const p = personById.get(personId)!;
+    return draftOrder(brng, when, p, p.traits, d, { onlineOnly: true });
+  });
+  // Order numbers count up with time. Orders lost in the outage keep theirs, so the gap shows in the numbers.
+  const delivered = [...tables.shop_orders, ...truth.causal.withheldOrders].sort((a, b) => a.order_date.localeCompare(b.order_date) || a.order_id.localeCompare(b.order_id));
+  let orderNo = 500000;
+  for (const o of delivered) o.order_id = `ORD-${(orderNo += brng.weighted([[1, 8], [2, 2], [3, 1]]))}`;
+  truth.causal.withheldRepeats.forEach((o, i) => (o.order_id = `NEVER-${String(i + 1).padStart(4, "0")}`));
+
+  const ordersOf = new Map<string, ShopOrder[]>();
+  for (const o of delivered) {
+    const pid = recordToPerson[`shop:${o.shop_customer_id}`];
+    ordersOf.set(pid, [...(ordersOf.get(pid) ?? []), o]);
+  }
+
+  // ---------- Loyalty balance: a point per euro over two years, less what was spent at the till ----------
+  const memberOrders = (m: LoyaltyMember) => ordersOf.get(recordToPerson[`loyalty:${m.member_no}`]) ?? [];
+  for (const m of loyalty) {
+    const since = isoDate(addDays(AS_OF, -730));
+    const spent = memberOrders(m).filter((o) => o.status === "fulfilled" && o.order_date >= since).reduce((s, o) => s + o.total_eur - o.discount_eur, 0);
+    if (!recordToPerson[`loyalty:${m.member_no}`]) continue;
+    m.tier = spent >= 1400 ? "Gold" : spent >= 450 ? "Silver" : "Bronze";
+    m.points = Math.round((spent * { Gold: 1.5, Silver: 1.2, Bronze: 1 }[m.tier] + 50) * (brng.chance(0.45) ? 1 : brng.float(0.05, 0.9)));
+  }
+
   // ---------- Support tickets (Zendesk-like); identity = requester ----------
   const tickets: SupportTicket[] = [];
   for (const p of people) {
-    const pT = { champion: 0.5, regular: 0.35, occasional: 0.2, lapsed: 0.35, new: 0.3, browser: 0.08 }[p.persona];
+    const history = (ordersOf.get(p.id) ?? []).filter((o) => o.order_date >= ts(addDays(AS_OF, -700)) && o.status !== "cancelled");
+    const badTent = history.find(inTentBatch);
+    const sentBack = history.filter((o) => o.status === "returned");
+    const pT = (badTent ? 0.3 : 0) + (sentBack.length ? 0.15 : 0) + 0.85 * { champion: 0.5, regular: 0.35, occasional: 0.2, lapsed: 0.35, new: 0.3, browser: 0.08 }[p.persona];
     if (!rng.chance(pT)) continue;
     const count = rng.weighted<number>([
       [1, 6],
@@ -535,9 +620,35 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
     if (count > 1 && p.altEmail && rng.chance(0.3)) makeRequester(true);
     for (let t = 0; t < count; t++) {
       const r = rng.pick(requesters);
-      const created = dateBetween(addDays(AS_OF, -700), AS_OF);
-      let csat: number | null = rng.chance(0.6) ? rng.weighted<number>([[5, 5], [4, 4], [3, 2], [2, 1], [1, 1]]) : null;
-      if (p.persona === "lapsed" && csat !== null && rng.chance(0.5)) csat = rng.pick([1, 2]);
+      // what the ticket is about follows from what the person ordered
+      const online = history.filter((o) => o.channel !== "store");
+      const fits = history.filter((o) => ["footwear", "jackets", "kids"].includes(o.category));
+      const category =
+        badTent && t === 0 && brng.chance(0.6)
+          ? "Product fault"
+          : brng.weighted([
+              ["Delivery", online.length ? 34 : 2],
+              ["Returns", sentBack.length ? 40 : history.length ? 6 : 0],
+              ["Product fault", history.length ? 9 : 0],
+              ["Sizing advice", fits.length ? 15 : 6],
+              ["Payment", online.length ? 8 : 2],
+              ["Account", 10],
+              ["Loyalty points", 5],
+            ] as const);
+      const about = category === "Delivery" || category === "Payment" ? online : category === "Returns" && sentBack.length ? sentBack : category === "Sizing advice" ? fits : category === "Product fault" && badTent && t === 0 ? [badTent] : category === "Account" || category === "Loyalty points" ? [] : history;
+      // parcels go wrong in the peak before Christmas more than in spring
+      const order = about.length ? brng.weighted(about.map((o) => [o, category === "Delivery" && ["11", "12"].includes(o.order_date.slice(5, 7)) ? 2.5 : 1] as const)) : null;
+      const [from, to] = ({ Delivery: [1, 9], Returns: [4, 21], "Product fault": [6, 120], "Sizing advice": [-4, 5], Payment: [0, 2] } as Record<string, [number, number]>)[category] ?? [0, 30];
+      const at = order ? new Date(Date.parse(order.order_date) + brng.float(from, to) * DAY_MS) : dateBetween(addDays(AS_OF, -700), AS_OF);
+      // the phone line and the chat close in the evening
+      const day = at > AS_OF ? addDays(AS_OF, -brng.int(0, 3)) : at;
+      const created = new Date(Date.parse(`${isoDate(day)}T00:00:00Z`) + (brng.weighted([[8, 5], [9, 9], [10, 10], [11, 9], [12, 7], [13, 7], [14, 8], [15, 8], [16, 8], [17, 5], [19, 4], [20, 4], [21, 2]]) * 3600 + brng.int(0, 3599)) * 1000);
+      const channel = r.email ? (brng.chance(p.traits.age < 40 ? 0.55 : 0.25) ? ("chat" as const) : ("email" as const)) : ("phone" as const);
+      const busy = (created.getUTCMonth() >= 10 ? 2.3 : created.getUTCMonth() === 6 ? 1.4 : 1) * ([0, 6].includes(created.getUTCDay()) ? 1.6 : 1);
+      const wait = channel === "phone" ? brng.float(0.1, 0.4) * busy : channel === "chat" ? Math.exp(brng.normal(-0.7, 0.7)) * busy : Math.exp(brng.normal(2.1, 0.65)) * busy;
+      // a slow answer costs more satisfaction than the problem itself, except for a broken product
+      const mood = 4.75 - ({ "Product fault": 1.25, Delivery: 0.55, Returns: 0.45, Payment: 0.4 }[category as string] ?? 0) - Math.min(2.4, wait / 17) - (p.persona === "lapsed" ? 0.55 : 0) + brng.normal(0, 0.75);
+      let csat: number | null = brng.chance(0.58) ? Math.max(1, Math.min(5, Math.round(mood))) : null;
       if (rng.chance(0.01)) {
         csat = rng.pick([0, 6, 10]);
         plant("csat_out_of_range");
@@ -549,100 +660,82 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
         requester_email: r.email,
         requester_phone: r.phone,
         created_at: ts(created),
-        channel: r.email ? rng.pick(["email", "chat"] as const) : "phone",
-        category: rng.pick(TICKET_CATEGORIES),
+        channel,
+        category,
         status: created.getTime() > AS_OF.getTime() - 10 * DAY_MS ? rng.pick(["open", "pending"] as const) : "solved",
         csat,
-        first_response_hours: Math.round(Math.max(0.2, rng.normal(9, 7)) * 10) / 10,
+        first_response_hours: Math.round(Math.max(0.1, wait) * 10) / 10,
       });
     }
   }
 
-  // ---------- ESP subscribers and email events (Braze-like) ----------
-  const esp: EspSubscriber[] = [];
-  const emailEvents: EmailEvent[] = [];
-  const pushEsp = (p: Person, email: string) => {
-    const id = `ESP-${String(++seq.esp).padStart(6, "0")}`;
-    recordToPerson[`esp:${id}`] = p.id;
-    let status: EspSubscriber["consent_status"] = p.consentEmail ? "subscribed" : "unsubscribed";
-    if (rng.chance(0.03)) {
-      status = "bounced";
-      plant("bounced_address");
-    }
-    let addr: string | null = emailVariant(email);
-    if (rng.chance(0.01)) {
-      addr = addr.replace("@", "");
-      plant("esp_invalid_email");
-    }
-    const signup = dateBetween(p.signup, addDays(p.signup, 60) > AS_OF ? AS_OF : addDays(p.signup, 60));
-    const consentAt = status === "subscribed" ? signup : dateBetween(signup, AS_OF);
-    esp.push({
-      subscriber_id: id,
-      email: addr,
-      first_name: rng.chance(0.8) ? (rng.chance(0.2) ? nickname(p.firstName) : p.firstName) : null,
-      consent_status: status,
-      consent_updated_at: ts(consentAt),
-      signup_source: rng.pick(["checkout", "footer form", "store tablet", "competition"]),
-    });
-    for (const c of CAMPAIGNS) {
-      const cd = new Date(`${c.date}T09:00:00Z`);
-      if (cd < signup) continue;
-      if (status !== "subscribed" && cd > consentAt) continue;
-      emailEvents.push({ subscriber_id: id, campaign_id: c.id, type: "sent", ts: ts(cd) });
-      if (status === "bounced") {
-        emailEvents.push({ subscriber_id: id, campaign_id: c.id, type: "bounce", ts: ts(cd) });
-        continue;
-      }
-      if (rng.chance(p.engagement + 0.1)) {
-        emailEvents.push({ subscriber_id: id, campaign_id: c.id, type: "open", ts: ts(addDays(cd, rng.float(0, 3))) });
-        if (rng.chance(p.engagement)) emailEvents.push({ subscriber_id: id, campaign_id: c.id, type: "click", ts: ts(addDays(cd, rng.float(0, 3))) });
-      }
-    }
-    if (status === "unsubscribed") emailEvents.push({ subscriber_id: id, campaign_id: "CMP-NONE", type: "unsubscribe", ts: ts(consentAt) });
+  tables.support_tickets = tickets.sort((a, b) => a.created_at.localeCompare(b.created_at));
+  tables.support_tickets.forEach((t, i) => (t.ticket_id = `T-${80001 + i}`));
+
+  // ---------- Email sends, opens and clicks ----------
+  const respondedTo = new Map(truth.causal.campaigns.map((c) => [c.id, new Set(c.responders)]));
+  const visits: { person: Person; visit: Visit; account?: string }[] = [];
+  const react = (sub: EspSubscriber, p: Person, campaignId: string, sent: Date, topics: string[]) => {
+    const bought = respondedTo.get(campaignId)?.has(p.id) ?? false;
+    const keen = relevance(p.traits, topics);
+    if (!brng.chance(bought ? 0.95 : Math.min(0.92, (p.engagement + 0.1) * keen))) return;
+    // half the opens come within a few hours, the tail takes days
+    const opened = new Date(sent.getTime() + Math.exp(brng.normal(5.3, 1.35)) * 60_000);
+    if (opened > AS_OF) return;
+    emailEvents.push({ subscriber_id: sub.subscriber_id, campaign_id: campaignId, type: "open", ts: ts(opened) });
+    if (!brng.chance(bought ? 0.85 : Math.min(0.7, p.engagement * 0.75 * keen))) return;
+    const clicked = new Date(opened.getTime() + brng.int(8, 420) * 1000);
+    if (clicked > AS_OF) return;
+    emailEvents.push({ subscriber_id: sub.subscriber_id, campaign_id: campaignId, type: "click", ts: ts(clicked) });
+    const visit = browse(brng, p.traits, clicked, topics.length ? brng.pick(topics) : undefined);
+    visits.push({ person: p, visit: { ...visit, at: new Date(clicked.getTime() + brng.int(2, 9) * 1000) } });
   };
-  for (const p of people) {
-    if (!rng.chance(p.persona === "browser" ? 0.6 : 0.78)) continue;
-    pushEsp(p, p.email);
-    if (p.altEmail && rng.chance(0.3)) {
-      plant("esp_duplicate_subscriber");
-      pushEsp(p, p.altEmail);
+  for (const a of audience) {
+    for (const c of CAMPAIGNS) {
+      const sent = new Date(`${c.date}T09:00:00Z`);
+      if (sent < a.from || (a.until && sent > a.until)) continue;
+      if (c.countries && !c.countries.includes(a.person.country)) continue;
+      const last = (ordersOf.get(a.person.id) ?? []).filter((o) => o.order_date < ts(sent)).at(-1);
+      if (c.inactiveDays && (!last || last.order_date >= ts(addDays(sent, -c.inactiveDays)))) continue;
+      emailEvents.push({ subscriber_id: a.sub.subscriber_id, campaign_id: c.id, type: "sent", ts: ts(sent) });
+      if (a.sub.consent_status === "bounced") emailEvents.push({ subscriber_id: a.sub.subscriber_id, campaign_id: c.id, type: "bounce", ts: ts(new Date(sent.getTime() + brng.int(1, 90) * 1000)) });
+      else react(a.sub, a.person, c.id, sent, c.topics);
     }
   }
+  // the two campaigns with a holdout were sent while planting; people read those emails too
+  for (const [id, sent, topics] of [[NL_CAMPAIGN_ID, NL_CAMPAIGN_SEND, ["footwear", "tents", "cycling"]], [DE_CAMPAIGN_ID, DE_CAMPAIGN_SEND, ["jackets", "footwear"]]] as const) {
+    const to = new Set(emailEvents.filter((e) => e.campaign_id === id && e.type === "sent").map((e) => e.subscriber_id));
+    for (const a of audience) if (to.has(a.sub.subscriber_id)) react(a.sub, a.person, id, new Date(`${sent}T09:00:00Z`), [...topics]);
+  }
+  tables.email_events = emailEvents.sort((a, b) => a.ts.localeCompare(b.ts));
 
-  // ---------- Web and app events (Segment-like) ----------
+  // ---------- Web and app events (Segment-like), kept for 180 days ----------
   const web: WebEvent[] = [];
-  const sessionsByPersona: Record<Persona, number> = { champion: 22, regular: 10, occasional: 4, lapsed: 1, new: 9, browser: 7 };
+  const windowStart = addDays(AS_OF, -180);
+  const sessionsByPersona: Record<Persona, number> = { champion: 17, regular: 8, occasional: 4, lapsed: 1.2, new: 7, browser: 7 };
   for (const p of people) {
-    const ids = shopIdsByPerson.get(p.id);
-    const anon = `anon-${p.id.slice(1)}-${rng.int(100, 999)}`;
-    const sessions = rng.poisson(sessionsByPersona[p.persona]);
-    for (let s = 0; s < sessions; s++) {
-      const start = dateBetween(addDays(AS_OF, p.persona === "lapsed" ? -420 : -180), AS_OF);
-      const device = rng.weighted<WebEvent["device"]>([
-        ["desktop", 4],
-        ["mobile", 3],
-        ["ios_app", 2],
-        ["android_app", 1],
-      ]);
-      const loggedIn = ids && rng.chance(0.7) ? rng.pick(ids) : null;
-      const cat = rng.chance(0.7) ? rng.pick(p.favourite) : rng.pick(CATEGORIES).id;
-      const steps: WebEvent["event"][] = [device.endsWith("app") ? "app_open" : "page_view", "product_view"];
-      if (rng.chance(0.5)) steps.push("search");
-      if (rng.chance(0.3)) steps.push("add_to_cart");
-      if (steps.includes("add_to_cart") && rng.chance(0.45)) steps.push("checkout");
-      steps.forEach((ev, k) => {
-        web.push({
-          event_id: `EV-${String(++seq.web).padStart(7, "0")}`,
-          anonymous_id: anon,
-          user_id: loggedIn,
-          event: ev,
-          category: ev === "page_view" || ev === "app_open" ? null : cat,
-          device,
-          ts: ts(new Date(start.getTime() + k * rng.int(20, 240) * 1000)),
-        });
-      });
+    const ds = pickDays(brng, p.traits, p.country, 0, 180, Math.round(brng.poisson(sessionsByPersona[p.persona]) * Math.exp(brng.normal(-0.1, 0.45))));
+    for (const d of ds) visits.push({ person: p, visit: browse(brng, p.traits, d) });
+    for (const o of ordersOf.get(p.id) ?? []) {
+      if (o.channel === "store" || o.order_date < ts(windowStart) || o.order_date > ts(AS_OF)) continue;
+      for (const visit of journey(brng, p.traits, o)) visits.push({ person: p, visit, account: o.shop_customer_id });
     }
   }
+  const anonOf = new Map(people.map((p) => [p.id, `anon-${p.id.slice(1)}-${brng.int(100, 999)}`]));
+  for (const { person: p, visit, account } of visits) {
+    if (visit.at < windowStart) continue;
+    const ids = shopIdsByPerson.get(p.id);
+    const buys = account && visit.events.at(-1) === "checkout";
+    const loggedIn = buys ? account : ids && brng.chance(0.7) ? (account ?? brng.pick(ids)) : null;
+    let at = visit.at.getTime();
+    visit.events.forEach((event) => {
+      if (at <= AS_OF.getTime())
+        web.push({ event_id: "", anonymous_id: anonOf.get(p.id)!, user_id: loggedIn, event, category: event === "page_view" || event === "app_open" ? null : visit.category, device: visit.device, ts: ts(new Date(at)) });
+      at += (buys ? brng.int(20, 45) : Math.round(Math.exp(brng.normal(3.9, 0.9))) + 3) * 1000;
+    });
+  }
+  web.sort((a, b) => a.ts.localeCompare(b.ts));
+  web.forEach((e, i) => (e.event_id = `EV-${String(i + 1).padStart(7, "0")}`));
   for (const e of rng.sample(web, Math.round(web.length * 0.01))) {
     web.push({ ...e });
     plant("duplicate_event");
@@ -651,35 +744,25 @@ export function generate(opts: GenerateOptions = {}): { tables: SourceTables; tr
     e.ts = ts(addDays(AS_OF, rng.int(1, 3)));
     plant("clock_skew_event");
   }
+  tables.web_events = web.sort((a, b) => a.ts.localeCompare(b.ts));
 
-  const truth: GroundTruth = {
-    persons: people.map((p) => ({
-      id: p.id,
-      firstName: p.firstName,
-      lastName: p.lastName,
-      dob: p.dob,
-      email: p.email,
-      phone: p.phone,
-      householdId: p.householdId,
-      city: p.city,
-      country: p.country,
-      persona: p.persona,
-    })),
-    recordToPerson,
-    plantedDefects: defects,
-    causal: { stories: [], holdout: [], campaigns: [], withheldOrders: [], withheldRepeats: [] },
-  };
-
-  const tables: SourceTables = {
-    crm_contacts: rng.shuffle(crm),
-    shop_customers: rng.shuffle(shopCustomers),
-    shop_orders: orders.sort((a, b) => a.order_date.localeCompare(b.order_date)),
-    loyalty_members: rng.shuffle(loyalty),
-    support_tickets: tickets.sort((a, b) => a.created_at.localeCompare(b.created_at)),
-    esp_subscribers: rng.shuffle(esp),
-    email_events: emailEvents.sort((a, b) => a.ts.localeCompare(b.ts)),
-    web_events: web.sort((a, b) => a.ts.localeCompare(b.ts)),
-  };
-  truth.causal = plantCausalStories(tables, truth, opts.seed ?? 20261214);
+  // ---------- planted order defects, last: they are faults in the extract, not in what happened ----------
+  const shipped = tables.shop_orders;
+  for (const o of shipped) {
+    const r = rng.next();
+    if (r < 0.006) {
+      o.total_eur = -Math.abs(o.total_eur);
+      plant("negative_order_total");
+    } else if (r < 0.01) {
+      o.order_date = o.order_date.replace(/^\d{4}/, "2027").replace("-02-29", "-02-28"); // the wrong year
+      plant("future_order_date");
+    } else if (r < 0.015) {
+      o.shop_customer_id = `SH-${rng.int(900000, 999999)}`;
+      plant("orphan_order");
+    }
+  }
+  const dupOrders = rng.sample(shipped, Math.round(shipped.length * 0.004)).map((o) => ({ ...o }));
+  dupOrders.forEach(() => plant("duplicate_order_row"));
+  tables.shop_orders = [...shipped, ...dupOrders].sort((a, b) => a.order_date.localeCompare(b.order_date));
   return { tables, truth };
 }

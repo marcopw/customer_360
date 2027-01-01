@@ -54,10 +54,10 @@ describe("in the customer graph", () => {
   }, 60_000);
 
   it("benchmarks every group node and links similar customers to what they share", () => {
-    const g = customerGraph(V3, full.get("K-00391")!, r.lite, full);
+    const g = customerGraph(V3, full.get("K-00013")!, r.lite, full);
     for (const type of ["segment", "city", "region", "loyalty_membership", "product_category"]) expect(g.nodes.find((n) => n.type === type)?.benchmark?.rows, type).toHaveLength(4);
     expect(g.nodes.find((n) => n.type === "order")?.benchmark).toBeUndefined();
-    expect(g.similar?.[0]).toMatchObject({ id: "K-00648", score: expect.closeTo(0.801, 3) });
+    expect(g.similar?.[0]).toMatchObject({ id: "K-00676", score: expect.closeTo(0.8, 3) });
     for (const s of g.similar!) expect(g.edges.filter((e) => e.source === s.id && e.target.startsWith("cat:"))).toHaveLength(s.sharedCategories.length);
   });
 
@@ -70,6 +70,6 @@ describe("in the customer graph", () => {
   });
 
   it("has no similar customers when the ontology has no product categories", () => {
-    expect(customerGraph(V1, full.get("K-00391")!, r.lite, full).similar).toEqual([]);
+    expect(customerGraph(V1, full.get("K-00013")!, r.lite, full).similar).toEqual([]);
   });
 });

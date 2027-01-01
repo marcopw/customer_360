@@ -3,7 +3,8 @@
  * generator so identity matching stays on the original seed path. A dedicated RNG keeps
  * the stories deterministic.
  */
-import { CAMPAIGNS, CATEGORIES } from "./reference";
+import type { OrderDraft } from "./behaviour";
+import { CAMPAIGNS } from "./reference";
 import { AS_OF, isoDate, Rng } from "./random";
 import type { EmailEvent, GroundTruth, ShopOrder, SourceTables } from "./types";
 
@@ -87,6 +88,8 @@ export interface PlantedCampaign {
   /** Orders that exist only because of the email. */
   extraOrders: number;
   extraRevenueEur: number;
+  /** People with an extra order: they opened the email. */
+  responders: string[];
 }
 
 export interface CausalTruth {
@@ -104,7 +107,6 @@ export interface SourceDailyVolume {
   rows: number;
 }
 
-const ts = (d: Date) => d.toISOString().slice(0, 19) + "Z";
 const day = (iso: string) => iso.slice(0, 10);
 const inRange = (iso: string, from: string, to: string) => {
   const d = day(iso);
@@ -145,31 +147,41 @@ function nextOrderSeq(orders: ShopOrder[]): number {
   return orders.reduce((m, o) => Math.max(m, Number(o.order_id.replace(/\D/g, "")) || 0), 500000);
 }
 
-function makeOrder(seq: number, shopId: string, date: string, rng: Rng): ShopOrder {
-  const cat = rng.pick(CATEGORIES);
-  const items = rng.weighted<number>([[1, 6], [2, 3], [3, 1]]);
-  const total = Math.round(cat.avgPrice * items * Math.exp(rng.normal(0, 0.35)) * 100) / 100;
-  return {
-    order_id: `ORD-${seq}`,
-    shop_customer_id: shopId,
-    order_date: ts(new Date(`${date}T${String(rng.int(8, 20)).padStart(2, "0")}:00:00Z`)),
-    channel: "web",
-    store_id: null,
-    category: cat.id,
-    items,
-    total_eur: total,
-    discount_eur: 0,
-    status: "fulfilled",
-  };
+/**
+ * A day without a single order is how the monitor recognises a feed gap, so only the planted outage may
+ * have one. In a quiet month chance leaves a day empty: it gets an order from a busier day in that month.
+ */
+function fillQuietDays(orders: ShopOrder[], movable: (o: ShopOrder) => boolean) {
+  const byDay = new Map<string, ShopOrder[]>();
+  for (const o of orders) byDay.set(day(o.order_date), [...(byDay.get(day(o.order_date)) ?? []), o]);
+  for (let t = Date.parse("2025-01-01T00:00:00Z"); t <= Date.parse(`${isoDate(AS_OF)}T00:00:00Z`); t += 86_400_000) {
+    const d = new Date(t).toISOString().slice(0, 10);
+    if (byDay.get(d)?.length) continue;
+    const donors = [...byDay].filter(([k, os]) => k.startsWith(d.slice(0, 7)) && os.length >= 3 && os.some(movable));
+    const from = donors.sort((a, b) => Math.abs(daysBetween(a[0], d)) - Math.abs(daysBetween(b[0], d)) || a[0].localeCompare(b[0]))[0];
+    if (!from) continue;
+    const o = from[1].find(movable)!;
+    byDay.set(from[0], from[1].filter((x) => x !== o));
+    o.order_date = d + o.order_date.slice(10);
+    byDay.set(d, [o]);
+  }
 }
 
 /** Mutates shop orders and email events, and returns the causal answer key. */
-export function plantCausalStories(tables: SourceTables, truth: GroundTruth, seed: number): CausalTruth {
+export function plantCausalStories(tables: SourceTables, truth: GroundTruth, seed: number, draft: (personId: string, day: Date) => OrderDraft): CausalTruth {
   const rng = new Rng(seed ^ 0x51f15e);
   const { personOfShop, shopsOf } = shopIndex(truth);
   const espOf = subscribedEsp(tables, truth);
   const countryOf = new Map(truth.persons.map((p) => [p.id, p.country]));
   let seq = nextOrderSeq(tables.shop_orders);
+  /** An order that exists only because of a planted cause: what this person would buy on that day, kept and at full price. */
+  const makeOrder = (personId: string, shopId: string, date: string): ShopOrder => ({
+    order_id: `ORD-${++seq}`,
+    shop_customer_id: shopId,
+    ...draft(personId, new Date(`${date}T12:00:00Z`)),
+    discount_eur: 0,
+    status: "fulfilled",
+  });
   const ordersByPerson = () => {
     const m = new Map<string, ShopOrder[]>();
     for (const o of tables.shop_orders) {
@@ -192,15 +204,17 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
   let extraNl = 0;
   let extraNlEur = 0;
   let treatedNl = 0;
+  const respondersNl: string[] = [];
   for (const p of shuffled) {
     if (holdoutIds.has(p.id)) continue;
     treatedNl += 1;
     tables.email_events.push({ subscriber_id: espOf.get(p.id)!, campaign_id: NL_CAMPAIGN_ID, type: "sent", ts: `${NL_CAMPAIGN_SEND}T09:00:00Z` } satisfies EmailEvent);
     if (!rng.chance(NL_RESPONSE_P)) continue;
     const month = rng.chance(0.5) ? "04" : "05";
-    const extra = makeOrder(++seq, shopsOf.get(p.id)![0], `2026-${month}-${String(rng.int(2, 28)).padStart(2, "0")}`, rng);
+    const extra = makeOrder(p.id, shopsOf.get(p.id)![0], `2026-${month}-${String(rng.int(2, 28)).padStart(2, "0")}`);
     tables.shop_orders.push(extra);
     extraNl += 1;
+    respondersNl.push(p.id);
     extraNlEur += extra.total_eur;
   }
 
@@ -218,7 +232,7 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
     if (!rng.chance(BE_RESPONSE_P)) continue;
     const month = rng.int(3, 8);
     const date = `2026-${String(month).padStart(2, "0")}-${String(rng.int(2, 27)).padStart(2, "0")}`;
-    tables.shop_orders.push(makeOrder(++seq, shops[0], date, rng));
+    tables.shop_orders.push(makeOrder(p.id, shops[0], date));
     beReactivated += 1;
   }
 
@@ -245,7 +259,7 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
     const de = pid && countryOf.get(pid) === "DE" && day(o.order_date) >= DE_PRICE_FROM;
     if (de && o.total_eur > 0 && rng.chance(DE_DROP_SHARE)) continue;
     if (de && o.total_eur > 0) {
-      o.total_eur = Math.round(o.total_eur * DE_PRICE_FACTOR * 100) / 100;
+      o.total_eur = Math.round(o.total_eur * DE_PRICE_FACTOR * 20) / 20;
       o.discount_eur = Math.round(o.discount_eur * DE_PRICE_FACTOR * 100) / 100;
     }
     kept.push(o);
@@ -267,6 +281,8 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
     holdout.push({ personId: p.id, campaignId: DE_CAMPAIGN_ID, holdout: i < heldDe });
     if (i >= heldDe) tables.email_events.push({ subscriber_id: espOf.get(p.id)!, campaign_id: DE_CAMPAIGN_ID, type: "sent", ts: `${DE_CAMPAIGN_SEND}T09:00:00Z` } satisfies EmailEvent);
   });
+
+  fillQuietDays(tables.shop_orders, (o) => countryOf.get(personOfShop.get(o.shop_customer_id) ?? "") !== "DE");
 
   // Partial shop feed outage: three days of orders never arrive. Truth keeps the withheld rows.
   const withheldOrders = tables.shop_orders.filter((o) => inRange(o.order_date, OUTAGE_FROM, OUTAGE_TO));
@@ -313,8 +329,8 @@ export function plantCausalStories(tables: SourceTables, truth: GroundTruth, see
   ];
 
   const campaigns: PlantedCampaign[] = [
-    { id: NL_CAMPAIGN_ID, country: "NL", treated: treatedNl, heldOut: holdoutCount, extraOrders: extraNl, extraRevenueEur: Math.round(extraNlEur * 100) / 100 },
-    { id: DE_CAMPAIGN_ID, country: "DE", treated: shuffledDe.length - heldDe, heldOut: heldDe, extraOrders: 0, extraRevenueEur: 0 },
+    { id: NL_CAMPAIGN_ID, country: "NL", treated: treatedNl, heldOut: holdoutCount, extraOrders: extraNl, extraRevenueEur: Math.round(extraNlEur * 100) / 100, responders: respondersNl },
+    { id: DE_CAMPAIGN_ID, country: "DE", treated: shuffledDe.length - heldDe, heldOut: heldDe, extraOrders: 0, extraRevenueEur: 0, responders: [] },
   ];
   return { stories, holdout, campaigns, withheldOrders, withheldRepeats };
 }

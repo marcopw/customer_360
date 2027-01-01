@@ -22,6 +22,16 @@ afterAll(() => agent.close());
 const run = (question: string, sql: string, extra: object = {}, role: Role = "analyst", o: Ontology = V3) => runCheckedSql({ sql, reading: "As asked.", ...extra }, { question, ontology: o, source: db, role, engine: "mistral", unsupported: unsupportedNumbers });
 const NOVEMBER = "SELECT profile_id FROM email_events WHERE event_type = 'open' AND event_date BETWEEN DATE '2026-11-01' AND DATE '2026-11-30'";
 
+/** Worked out from the events and orders themselves, so new data doesn't need new figures here. */
+const DAY = 86_400_000;
+const opens = new Map<string, number[]>();
+for (const e of r.eventFacts.email) if (e.profileId && e.eventType === "open") opens.set(e.profileId, [...(opens.get(e.profileId) ?? []), Date.parse(e.eventAt)]);
+const openersWhoOrdered = (within: (ms: number) => boolean) =>
+  [...opens].filter(([id, at]) => r.orderFacts.some((o) => o.profileId === id && o.status !== "cancelled" && at.some((t) => within(Date.parse(o.orderedAt!) - t)))).length;
+const WITHIN_14 = openersWhoOrdered((ms) => ms > 0 && ms <= 14 * DAY);
+const AFTER_14 = openersWhoOrdered((ms) => ms > 0) - WITHIN_14; // only later than that
+const WITHIN_7 = openersWhoOrdered((ms) => ms > 0 && ms <= 7 * DAY);
+
 describe("the answer key", () => {
   it("holds: right numbers, and no way around a definition or a policy", async () => {
     const checks = await checkedSqlAnswerKey(db, V3, { lite: r.lite, orders: r.orderFacts, events: r.eventFacts });
@@ -31,9 +41,9 @@ describe("the answer key", () => {
   it("answers the reported question with both readings and their base", async () => {
     const { answer: a } = await run(EMAIL_QUESTION, EMAIL_INPUT.sql, EMAIL_INPUT);
     expect(a!.unit).toBe("pct");
-    expect(a!.value).toBeCloseTo(0.152, 3);
-    expect(a!.text).toMatch(/of customers who opened an email .*\(121 of 796\)/);
-    expect(a!.text).toMatch(/Read the other way: .*\(212 of 796\)/);
+    expect(a!.value).toBeCloseTo(WITHIN_14 / opens.size, 6);
+    expect(a!.text).toMatch(new RegExp(`of customers who opened an email .*\\(${WITHIN_14} of ${opens.size}\\)`));
+    expect(a!.text).toMatch(new RegExp(`Read the other way: .*\\(${AFTER_14} of ${opens.size}\\)`));
   });
 });
 
@@ -135,7 +145,7 @@ describe("joins and percentages", () => {
     it("accepts the rewrite it asks for, with everyone who opened an email below the line", async () => {
       const { answer, problem } = await run(Q, `SELECT ${counts} FROM email_events e LEFT JOIN order_facts o ON ${on} AND o.is_placed = 1 WHERE e.event_type = 'open'`, { ratios });
       expect(problem).toBeUndefined();
-      expect(answer!.text).toMatch(/\(73 of 796\)/);
+      expect(answer!.text).toContain(`(${WITHIN_7} of ${opens.size})`);
     });
     it("sees through a LEFT JOIN that WHERE turns back into an inner one", async () => {
       const { problem } = await run(Q, `SELECT ${counts} FROM email_events e LEFT JOIN order_facts o ON ${on} WHERE e.event_type = 'open' AND o.is_placed = 1`, { ratios });
@@ -198,13 +208,13 @@ describe("the model loop", () => {
     const m = model([{ calls: [["run_plan", easier], ["run_sql", EMAIL_INPUT]] }]);
     const a = await answerWithProvider(m.provider, EMAIL_QUESTION, V3, db, "analyst");
     expect(m.results[0]).toMatch(/^Rejected.*run_sql/);
-    expect(a.value).toBeCloseTo(0.152, 3);
+    expect(a.value).toBeCloseTo(WITHIN_14 / opens.size, 6);
   });
   it("asks for SQL when the model only says that no plan fits", async () => {
     const m = model([{ calls: [], text: "The plan cannot express events in order." }, { calls: [["run_sql", EMAIL_INPUT]] }]);
     const a = await answerWithProvider(m.provider, EMAIL_QUESTION, V3, db, "analyst");
     expect(m.seen[1].tool?.name).toBe("run_sql");
-    expect(a.value).toBeCloseTo(0.152, 3);
+    expect(a.value).toBeCloseTo(WITHIN_14 / opens.size, 6);
     expect(a.usage).toEqual({ input: 2, output: 2 });
   });
   it("abstains with the model's words when no SQL passes", async () => {
@@ -377,7 +387,7 @@ describe("questions about the earlier answer, recognised by the model (ADR 0045)
     const a = await ask(m, "How many customers do we have?");
     expect(m.results[0]).toMatch(/question about the data/);
     expect(a.recall).toBeUndefined();
-    expect(a.value).toBe(1643);
+    expect(a.value).toBe(r.lite.length);
   });
   it("rejects the claim once there is a result", async () => {
     const m = model([{ calls: [["run_sql", LAST_5], ABOUT], text: "" }]);

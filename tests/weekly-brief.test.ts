@@ -35,9 +35,10 @@ describe("weekly brief", () => {
   });
 
   it("prefers the whole company over a country when both are outside", () => {
-    const opc = brief.items.find((i) => i.nodeId === "orders_per_customer")!;
-    expect(opc.scope).toBe("All");
-    expect(opc.alsoIn).toContain("NL");
+    // Black Friday week: placed orders are up everywhere.
+    const placed = brief.items.find((i) => i.nodeId === "placed_orders")!;
+    expect(placed.scope).toBe("All");
+    expect([...placed.alsoIn].sort()).toEqual(["BE", "DE", "NL"]);
   });
 
   it("puts a feed gap first in the outage week", () => {
@@ -50,7 +51,7 @@ describe("weekly brief", () => {
 
   it("is empty when nothing is outside its range", () => {
     const model = { ...DEFAULT_STRATEGY, nodes: DEFAULT_STRATEGY.nodes.filter((n) => n.id === "net_revenue"), levers: [] };
-    const quiet = buildWeeklyBrief(r.measureFacts, model, asOf, []);
+    const quiet = buildWeeklyBrief(r.measureFacts, model, "2026-10-05", []); // a week without a sale
     expect(quiet.checks).toBe(4);
     expect(quiet.items).toEqual([]);
   });

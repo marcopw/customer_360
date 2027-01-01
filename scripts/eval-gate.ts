@@ -4,6 +4,7 @@
  * governance case fails (a PII leak or a missed policy is never acceptable).
  */
 import { checkCausalAnswerKey } from "../src/lib/evals/causal";
+import { checkPatterns } from "../src/lib/evals/patterns";
 import { checkedSqlAnswerKey } from "../src/lib/evals/checked-sql";
 import { buildGoldenSet, REQUIRED_IDS } from "../src/lib/evals/golden";
 import { runEvals } from "../src/lib/evals/runner";
@@ -14,6 +15,7 @@ import { decomposeChildren, decomposeMixRate, identityGaps } from "../src/lib/st
 import { validateBenchmarks, type BenchmarkFile } from "../src/lib/strategy/benchmarks";
 import { headroomAnswerKey } from "../src/lib/strategy/headroom-key";
 import { answerDeterministic } from "../src/lib/agent/planner";
+import { measureCampaign } from "../src/lib/agent/measure";
 import { simulateLever } from "../src/lib/agent/simulate";
 import { DE_PRICE_FACTOR } from "../src/lib/data/causal";
 import { decisionAnswerKey, DECOY } from "../src/lib/strategy/decision-key";
@@ -86,6 +88,13 @@ const causalFailed = causalChecks.filter((c) => !c.ok);
 console.log(`${causalFailed.length ? "✗" : "✓"} causal answer key  ${causalChecks.length - causalFailed.length}/${causalChecks.length}`);
 for (const c of causalChecks) console.log(`    ${c.ok ? "✓" : "✗"} ${c.id}: ${c.detail}`);
 if (causalFailed.length) failed = true;
+
+// Behaviour planted in the data (ADR 0053): tastes, seasons, returns and the rest must stay big enough to find.
+const patterns = checkPatterns(pipeline);
+const washedOut = patterns.filter((c) => !c.ok);
+console.log(`${washedOut.length ? "✗" : "✓"} patterns in the data  ${patterns.length - washedOut.length}/${patterns.length}`);
+for (const c of patterns) console.log(`    ${c.ok ? "✓" : "✗"} ${c.id}: ${c.detail}`);
+if (washedOut.length) failed = true;
 
 const strategyIssues = validateStrategy(DEFAULT_STRATEGY);
 console.log(`${strategyIssues.length ? "✗" : "✓"} strategy model  ${strategyIssues.length ? strategyIssues.join("; ") : DEFAULT_STRATEGY.label}`);
@@ -254,7 +263,10 @@ for (const entry of EVIDENCE_LIBRARY) {
   const name = activeDataset().countries.find((c) => c.code === entry.country)?.name ?? entry.country;
   const memo = await optionsFor(measureDb, "marketer", name, []);
   const line = "lines" in memo ? memo.lines.find((l) => l.leverId === entry.leverId) : undefined;
-  const ok = Boolean(line && line.verdict === "dont" && /its own test here/.test(line.reason));
+  // the finding is written text: it has to quote what the measure reads today
+  const m = await measureCampaign(measureDb, "analyst", entry.eventId, []);
+  const read = "diff" in m ? `${m.diff.toFixed(3)} repeat orders per customer (${m.low.toFixed(3)} to ${m.high.toFixed(3)})` : "";
+  const ok = Boolean(line && line.verdict === "dont" && /its own test here/.test(line.reason) && read !== "" && entry.finding.includes(read));
   if (!ok) libraryOk = false;
   libraryRows.push(`${entry.leverId} in ${name}: ${line ? line.verdict : "missing"} after ${entry.eventId}`);
 }
