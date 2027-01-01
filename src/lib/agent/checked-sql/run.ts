@@ -91,7 +91,7 @@ export const REPORT_MISSING = {
 } as const;
 
 /** Why a claim that the question can't be answered does not hold, or null when it does. */
-export function missingProblem(input: unknown, question: string, o: Ontology): string | null {
+export function missingProblem(input: unknown, question: string, o: Ontology, campaigns: string[] = []): string | null {
   const parsed = z.object({ reason: z.enum(["not_in_data", "several_readings", "personal_data"]), words: z.string().min(1).max(200) }).safeParse(input);
   if (!parsed.success) return "Give reason and words.";
   const { reason, words: claimed } = parsed.data;
@@ -103,9 +103,14 @@ export function missingProblem(input: unknown, question: string, o: Ontology): s
   if (tokens.some((t) => !asked.has(t))) return "Quote only words of the question.";
   const named = linkTokens(tokens, buildLexicon(o)).links;
   const held = dataWords(o);
-  const missing = tokens.filter((t, i) => !isStructural(t) && !isDataWord(t, held) && !named.some((l) => i >= l.start && i < l.end));
+  const names = new Set(campaigns.flatMap(tokenize));
+  const missing = tokens.filter((t, i) => !isStructural(t) && !names.has(t) && !isDataWord(t, held) && !named.some((l) => i >= l.start && i < l.end));
   return missing.length ? null : `"${claimed}" is not missing: the catalogue or the views have it, or it only says how to sort, limit or count. Answer with ${RUN_CHECKED_SQL.name}.`;
 }
+
+/** Every word of the question is known, so a refusal because something is "not defined" would be false. */
+export const nothingMissing = (question: string, o: Ontology, campaigns: string[] = []): boolean =>
+  missingProblem({ reason: "personal_data", words: question }, question, o) !== null && missingProblem({ reason: "not_in_data", words: question }, question, o, campaigns) !== null;
 
 /** Whether this ontology has dated views to query at all. */
 export const hasViews = (o: Ontology) => viewsOf(o).length > 1;
@@ -116,7 +121,7 @@ export function sqlGuide(o: Ontology, campaigns: string[] = []): string {
     "CHECKED SQL",
     "When no plan contract fits the question, do not stop: call run_sql. It exists for events in order, days between events, free date ranges, the last or latest of something, figures per campaign, device or ticket type, comparing customers with an average, and combinations of these. Use run_plan whenever a contract fits.",
     "- Whatever the views below hold is known, even when the catalogue has no entry for it: a campaign, a click, a device, a ticket's status, the number of items. Sorting, limits, dates, 'last 5', 'latest', 'both' and 'not' are SQL, never missing definitions.",
-    "- A broad request ('engagement metrics', 'performance') is a request for the usual figures: return them all as columns and name them in choices.",
+    "- A broad request ('engagement metrics', 'performance', 'how did it do') is a request for the usual figures: return them all as columns and name them in choices.",
     "- A term the ontology defines goes in as a placeholder, never as your own condition:",
     "  - x.profile_id IN {{segment:id}} (a set of customer ids; NOT IN works too)",
     "  - JOIN {{ranking:id}} r ON r.profile_id = c.id (columns profile_id and position; add r.position <= 10 for the top 10)",

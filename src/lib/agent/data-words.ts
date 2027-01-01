@@ -13,7 +13,9 @@ const QUERY_WORDS = new Set(
     "time times weekday weekdays weekend daily weekly monthly yearly trend trends history over since until ago " +
     "metric metrics statistics stats figure figures detail details performance performed perform performing result results summary overview table chart graph per each every different unique distinct same rate rates " +
     "use uses used using sell sells sold bring brings brought take takes took long back still buy buys buying add adds added something anything happen happened basket cart visit visits visited " +
-    "january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday yesterday month year quarter"
+    "january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday yesterday month year quarter " +
+    "two three four five six seven eight nine ten eleven twelve dozen twenty thirty fifty hundred couple few several " +
+    "engage engaged mailing mailings well go went going respond responded reaction reactions react reacted far so see know want need look like"
   ).split(" "),
 );
 
@@ -32,6 +34,8 @@ export function dataWords(o: Ontology): Set<string> {
       for (const w of text.toLowerCase().split(/[^a-z0-9]+/)) if (w.length > 2) out.add(phrase ? stem(w) : root(w));
     }
   }
+  // what the ontology calls its classes: "engagement" is Email engagement, whose rows are the sends, opens and clicks
+  for (const c of o.classes) if (views.some((v) => v.classId === c.id)) for (const w of c.label.toLowerCase().split(/[^a-z0-9]+/)) if (w.length > 2) out.add(stem(w));
   return out;
 }
 

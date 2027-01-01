@@ -1,6 +1,6 @@
 /** Checked SQL (ADR 0043): the five checks, the server's own arithmetic, and the model loop around it. */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { missingProblem, runCheckedSql, sqlGuide } from "@/lib/agent/checked-sql/run";
+import { missingProblem, nothingMissing, runCheckedSql, sqlGuide } from "@/lib/agent/checked-sql/run";
 import { planQuestion } from "@/lib/agent/planner";
 import { answerWithProvider, type Provider, type ToolLoopArgs, unsupportedNumbers } from "@/lib/agent/llm/shared";
 import { BYPASSES, checkedSqlAnswerKey, EMAIL_INPUT, EMAIL_QUESTION } from "@/lib/evals/checked-sql";
@@ -232,6 +232,42 @@ describe("false 'not defined' refusals (ADR 0044)", () => {
     const sent = new Map<string, string>();
     for (const e of r.eventFacts.email) if (e.eventType === "sent" && e.campaignName) sent.set(e.campaignName, [sent.get(e.campaignName) ?? "9999", e.eventDate].sort()[0]);
     expect(a.table!.rows.map((x) => x[0])).toEqual([...sent].sort((x, y) => y[1].localeCompare(x[1])).slice(0, 5).map(([n]) => n));
+  });
+  const LIVE = "Show customer engagement metrics of the five last campaigns"; // refused on the live site, 2027-01-01
+  it.each([
+    LIVE,
+    "Show customer engagement of the last five campaigns",
+    "How engaged were customers with our latest 3 campaigns?",
+    "How did our most recent campaigns perform?",
+    "Give me an overview of our previous five mailings",
+    "What were the results of the last newsletter?",
+    "Show opens and clicks for the past two campaigns",
+    "Show engagement per campaign",
+    "Which of the last five campaigns had the best response?",
+    "How well did the Sinterklaas campaign do?",
+  ])("knows every word of: %s", (q) => {
+    expect(nothingMissing(q, V3, ["Sinterklaas gift guide"])).toBe(true);
+  });
+  it.each(["last campaigns", "five last campaigns", "customer engagement metrics", "engagement"])("rejects the live claim that '%s' is undefined", (words) => {
+    expect(missingProblem({ reason: "not_in_data", words }, LIVE, V3)).toMatch(/is not missing/);
+  });
+  it("leaves only the query when the model keeps refusing", async () => {
+    const refusal = 'The term "last campaigns" is not defined in the ontology. Define it in the Ontology Studio.';
+    const m = model([{ calls: [], text: refusal }, { calls: [["report_missing", { reason: "not_in_data", words: "last campaigns" }]], text: refusal }, { calls: [["run_sql", LAST_5]] }]);
+    const a = await answerWithProvider(m.provider, LIVE, V3, db, "marketer");
+    expect(m.seen[2].extraTools).toEqual([]);
+    expect(m.seen[2].mustCall).toBe(true);
+    expect(a.status).toBe("answered");
+    expect(a.table!.rows).toHaveLength(5);
+  });
+  it("never shows a false 'not defined', even when no query comes", async () => {
+    const refusal = 'The term "last campaigns" is not defined in the ontology. Define it in the Ontology Studio.';
+    const m = model([1, 2, 3].map(() => ({ calls: [], text: refusal })));
+    const a = await answerWithProvider(m.provider, LIVE, V3, db, "marketer");
+    expect(m.seen).toHaveLength(3);
+    expect(a.status).toBe("abstained");
+    expect(a.text).toMatch(/Nothing is missing from your ontology/);
+    expect(a.text).not.toMatch(/Studio/);
   });
   it("gives a rejected query one more try, with the reason", async () => {
     const m = model([{ calls: [["run_sql", { ...LAST_5, sql: LAST_5.sql.replace("count(DISTINCT e.profile_id) AS customers", "1 AS x") }]], text: "I could not." }, { calls: [["run_sql", LAST_5]] }]);

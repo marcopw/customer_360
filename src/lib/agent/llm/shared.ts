@@ -13,7 +13,7 @@ import { disjoint } from "../../ontology/utils";
 import { offersInsteadOfRunning } from "../follow-up";
 import { buildLexicon, linkTokens, planQuestion, tokenize } from "../planner";
 import { AS_OF_DATE, periodWindows } from "../calendar";
-import { campaignNames, type CheckedRun, hasViews, missingProblem, REPORT_MISSING, RUN_CHECKED_SQL, runCheckedSql, sqlGuide } from "../checked-sql/run";
+import { campaignNames, type CheckedRun, hasViews, missingProblem, nothingMissing, REPORT_MISSING, RUN_CHECKED_SQL, runCheckedSql, sqlGuide } from "../checked-sql/run";
 import { adoptRanking, completePlan, namedTermMismatch } from "./named-terms";
 import { undefinedJudgement } from "../checked-sql/terms";
 import { Redactor } from "./redact";
@@ -169,7 +169,7 @@ You answer questions about customers only through your tools, run_plan and (wher
 How to work:
 - Map the user's words to catalogue ids (labels and synonyms). Prefer segments and metrics over raw property filters when they match.
 - A segment, metric or ranking the question names must be used by its id, with its own definition. Never rebuild it with filters or a sort of your own, and never change its threshold: such a plan is rejected.
-- A judgement word that the catalogue does not define (popular, engaged, good) has several readings. Do not pick one: reply with two or three precise questions the user can ask instead, each with the measure it uses.
+- A judgement word that the catalogue does not define (popular, good) has several readings. "Engaged" with emails or campaigns is not one: that is sends, opens and clicks. Do not pick one: reply with two or three precise questions the user can ask instead, each with the measure it uses.
 - Who a campaign or offer is for is defined in the catalogue, under CAMPAIGN AUDIENCES. Use that id in segments; never work out the audience from the campaign's name. If the campaign is not listed, say it is not defined.
 - Each intent has a fixed contract. Fill only the slots it lists: the tool rejects a plan with a slot its intent does not use, and never ignores part of a plan.
 ${Object.entries(PLAN_CONTRACT).map(([k, c]) => `  - ${k}: ${c.meaning}. Required: ${c.required.join(", ") || "nothing"}. Optional: ${c.optional.join(", ")}.`).join("\n")}
@@ -351,7 +351,8 @@ export async function answerWithProvider(
     return { ...a, text, ...(notice ? { notice } : {}), model: p.model, trace, citations: [...citations.values()], ...(followUpOf ? { followUpOf } : {}), latencyMs: Date.now() - t0, usage: out.usage };
   };
 
-  const system = `${SYSTEM}\n\n${catalogue(o)}${sqlOffered ? `\n\n${sqlGuide(o, await campaignNames(source, role))}` : ""}`;
+  const campaigns = sqlOffered ? await campaignNames(source, role) : [];
+  const system = `${SYSTEM}\n\n${catalogue(o)}${sqlOffered ? `\n\n${sqlGuide(o, campaigns)}` : ""}`;
   const extraTools = sqlOffered ? [RUN_CHECKED_SQL] : [];
   const user = `User role: ${role}\n${context}Question: ${question}`;
   let out = await p.loop({ system, user, extraTools, runTool });
@@ -378,24 +379,35 @@ export async function answerWithProvider(
   // must either write it or name what is missing, which is checked (ADR 0044).
   const settled = runs.some((r) => r.res.status !== "abstained");
   if (sqlOffered && !settled && !sqlRuns.some((r) => r.answer) && !out.refused) {
-    if (!undefinedJudgement(question, o)) {
+    // First try: write the query or name what is missing. When that claim is false, the second try leaves only the query.
+    for (let claim: "none" | "rejected" | "accepted" = "none", left = undefinedJudgement(question, o) ? 0 : 2; left > 0; left--) {
+      const onlyQuery = claim === "rejected";
       const failed = sqlRuns[sqlRuns.length - 1];
       trace.push({ step: "No plan fits", detail: `No fixed plan holds this question, so ${p.label} was asked for SQL that uses the ontology's definitions` });
       const again = await p.loop({
         system,
-        user: `${user}\n\nNo run_plan contract fits this question. Answer it with ${RUN_CHECKED_SQL.name} now.${failed ? ` Your last query was rejected: ${failed.problem}\nIt was: ${failed.sql}` : ""} Only if the views and the catalogue really lack something it needs, call ${REPORT_MISSING.name} with the words it is about, then say so in one or two sentences.`,
+        user: `${user}\n\nNo run_plan contract fits this question. Answer it with ${RUN_CHECKED_SQL.name} now.${failed ? ` Your last query was rejected: ${failed.problem}\nIt was: ${failed.sql}` : ""} ${onlyQuery ? "Nothing it needs is missing: the views and the catalogue hold all of it. Do not say that a term is not defined." : `Only if the views and the catalogue really lack something it needs, call ${REPORT_MISSING.name} with the words it is about, then say so in one or two sentences.`}`,
         tool: RUN_CHECKED_SQL,
-        extraTools: [REPORT_MISSING],
+        extraTools: onlyQuery ? [] : [REPORT_MISSING],
         mustCall: true,
         runTool: (input, name) => {
           if (name !== REPORT_MISSING.name) return runTool(input, RUN_CHECKED_SQL.name);
-          const problem = missingProblem(input, question, o);
-          trace.push({ step: `Tool report_missing (${problem ? "rejected" : "accepted"})`, detail: `${JSON.stringify(input)}${problem ? `: ${problem}` : ""}` });
+          const problem = missingProblem(input, question, o, campaigns);
+          claim = problem ? "rejected" : "accepted";
+          trace.push({ step: `Tool report_missing (${claim})`, detail: `${JSON.stringify(input)}${problem ? `: ${problem}` : ""}` });
           return problem ? `Rejected: ${problem}` : "Accepted. Tell the user what is missing.";
         },
       });
       const usage = { input: out.usage.input + again.usage.input, output: out.usage.output + again.usage.output };
       out = sqlRuns.some((r) => r.answer) || again.text ? { ...again, usage } : { ...out, usage };
+      if (out.refused || sqlRuns.some((r) => r.answer) || runs.some((r) => r.res.status === "refused")) break;
+      // silence is not a claim either way: only a claim that does not hold earns the second try
+      if (claim !== "rejected" && !nothingMissing(question, o, campaigns)) break;
+      claim = "rejected";
+    }
+    if (!sqlRuns.some((r) => r.answer) && !out.refused && !undefinedJudgement(question, o) && nothingMissing(question, o, campaigns)) {
+      out = { ...out, text: `${p.label} did not manage to write a query for this question that passes the checks. Nothing is missing from your ontology, so you don't need to add anything. Ask it again, or name the figures you want to see.` };
+      trace.push({ step: "Check refusal", detail: "Every word of the question is in the catalogue or the views, so the model's own refusal is not shown." });
     }
   }
   const answeredSql = sqlRuns.flatMap((r) => (r.answer ? [r.answer] : [])).reverse();
