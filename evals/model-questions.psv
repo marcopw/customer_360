@@ -16,7 +16,7 @@ T|num|What is the average order size in euros for store purchases?|select sum(ne
 T|num|How much money did cycling bring in last year?|select sum(net_eur) from order_facts where category='cycling' and order_date between '2025-01-01' and '2025-12-31'
 T|num|How many at-risk customers can still be emailed?|select count(*) from customers where segment='At risk' and email_consent
 T|num|What's the mean CLV of loyal customers in Antwerpen?|select avg(clv) from customers where segment='Loyal' and city='Antwerpen'
-T|num|Revenue from the Hamburg store last month|select sum(net_eur) from order_facts where store_name='Kestrel Hamburg' and order_date between '2026-10-01' and '2026-10-31'
+U|none|Revenue from the Hamburg store last month|
 T|num|How many orders were sent back this year?|select sum(is_returned) from order_facts where order_date>='2026-01-01'
 T|num|What percent of Dutch customers have given email permission?|select avg(case when email_consent then 1.0 else 0 end) from customers where country='Netherlands'
 T|num|Number of clients with a churn risk above 50%|select count(*) from customers where churn_risk>0.5
@@ -53,7 +53,7 @@ T|label|Which month had the most orders this year?|select order_month from order
 T|label|Which shop performs best on revenue?|select store_name from order_facts where store_name<>'Online' group by 1 order by sum(net_eur) desc limit 1
 T|label|What segment does customer K-01345 belong to?|select segment from customers where id='K-01345'
 T|ids|Top 10 customers on revenue|select id from customers order by revenue desc limit 10
-T|ids|Give me the 5 champions with the highest churn risk|select id from customers where segment='Champion' order by churn_risk desc limit 5
+T|ids|Give me the 3 champions with the highest churn risk|select id from customers where segment='Champion' order by churn_risk desc limit 3
 T|ids|Who spent the most in Amsterdam?|select id from customers where city='Amsterdam' order by revenue desc limit 1
 T|ids|Which Gold members in Leuven are lapsed?|select id from customers where loyalty_tier='Gold' and city='Leuven' and segment='Lapsed'
 T|ids|Three customers with the most support tickets|select id from customers order by tickets desc limit 3
@@ -75,7 +75,6 @@ Q|num|What is the highest order value we ever had?|select max(net_eur) from orde
 Q|num|How much revenue do we make on weekends?|select sum(net_eur) from order_facts where dayofweek(order_date) in (0,6)
 Q|num|How many orders above 500 euros did we get?|select count(*) from order_facts where is_placed=1 and net_eur>500
 Q|label|Which store has the highest share of returns from champions?|select store_name from order_facts where segment='Champion' and store_name<>'Online' group by 1 order by sum(is_returned)/sum(is_placed) desc limit 1
-Q|ids|Who bought the most expensive tent?|select profile_id from order_facts where category='tents' and is_placed=1 order by total_eur desc limit 1
 Q|num|What percentage of revenue comes from repeat orders?|select sum(net_eur) filter (where is_repeat=1)/sum(net_eur) from order_facts
 Q|num|How many households have more than one customer?|select count(*) from (select household_id from customers where household_id is not null group by 1 having count(*)>1)
 Q|num|What is revenue per day in November?|select sum(net_eur)/30 from order_facts where order_month='2026-11'

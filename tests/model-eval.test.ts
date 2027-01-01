@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { isStrategyQuestion } from "@/lib/agent/planner";
 import type { AgentAnswer } from "@/lib/agent/types";
-import { parseQuestions, regression, scoreAnswer } from "@/lib/evals/model-score";
+import { asNumber, parseQuestions, regression, scoreAnswer } from "@/lib/evals/model-score";
 import { probeProblems, usageFrom, usageProblems } from "@/lib/monitoring/live-check";
 
 const answer = (a: Partial<AgentAnswer>) => ({ status: "answered", text: "", policies: [], citations: [], trace: [], confidence: 1, engine: "mistral", role: "analyst", ...a }) as AgentAnswer;
@@ -40,6 +40,18 @@ describe("scoring a real model (ADR 0049)", () => {
     expect(scoreAnswer("groups", [["web", 5], ["store", 3]], table(["web", 5]))).toBe("wrong");
     expect(scoreAnswer("change", [[10, 8]], table([10, 8]))).toBe("right");
     expect(scoreAnswer("change", [[10, 8]], table([10, 9]))).toBe("wrong");
+  });
+  it("reads money and percentages as checked SQL shows them, and leaves dates and ids alone", () => {
+    expect([asNumber("€ 9.133,91"), asNumber("12,5%"), asNumber("€ 46"), asNumber(7)]).toEqual([9133.91, 0.125, 46, 7]);
+    expect([asNumber("2026-09"), asNumber("K-00042"), asNumber("2026"), asNumber("Gent")]).toEqual(["2026-09", "K-00042", "2026", "Gent"]);
+    expect(scoreAnswer("change", [[13940.16, 9133.91]], table(["2026-09", "€ 9.133,91", 46], ["2026-10", "€ 13.940,16", 83]))).toBe("right");
+  });
+  it("reads a winner from the text when the table is not sorted, and a second grouping with one value", () => {
+    const t = { ...table(["Gent", 1], ["Brussel", 5]), modelWrote: true };
+    expect(scoreAnswer("label", [["Brussel"]], { ...t, text: "Brussel has the most." })).toBe("right");
+    expect(scoreAnswer("label", [["Gent"]], { ...t, text: "Brussel has the most." })).toBe("wrong");
+    const groups = [{ key: "Belgium · tents", keys: ["Belgium", "tents"], value: 5 }, { key: "Germany · tents", keys: ["Germany", "tents"], value: 3 }];
+    expect(scoreAnswer("groups", [["Belgium", 5], ["Germany", 3]], answer({ groups }))).toBe("right");
   });
   it("accepts groups that the minimum group size hides, and no others", () => {
     const groups = [{ key: "web", value: 5 }];

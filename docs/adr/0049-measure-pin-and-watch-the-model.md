@@ -12,8 +12,8 @@ Mistral has also announced that Medium 3.5, the model behind that name, stops on
 ## Decision
 
 * **Pinned:** `mistral-medium-3-5`, the same model as before. `MISTRAL_MODEL` can still override it.
-* **Measured:** `npm run evals:model` asks a real model 145 everyday questions and compares each answer with a
-  hand-written query. An answer is right, wrong or missing. 16 questions have no answer in the data, so refusing is right.
+* **Measured:** `npm run evals:model` asks a real model 144 everyday questions and compares each answer with a
+  hand-written query. An answer is right, wrong or missing. 17 questions have no answer in the data, so refusing is right.
 * **Nothing that costs Mistral credit starts by itself** (Marco, 2027-01-01). The workflow "Measure the language model"
   has no schedule and no other trigger: a person starts it. It stops at $5 and works for Medium 3.5 and Large 4. A test
   guards this rule for every workflow.

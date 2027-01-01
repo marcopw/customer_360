@@ -34,13 +34,20 @@ type Cell = string | number | boolean | null | undefined | unknown[];
 const close = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.011 * (Math.abs(b) < 1 ? 0.05 : 1), Math.abs(b) * 0.002);
 /** A share may be given as 0.152 or as 15.2 percent. */
 const same = (got: unknown, want: number) => typeof got === "number" && (close(got, want) || (Math.abs(want) <= 1 && want !== 0 && close(got / 100, want)));
+/** Checked SQL shows money and percentages as Dutch text: "€ 9.133,91" or "12,5%". */
+export function asNumber(v: unknown): unknown {
+  const m = typeof v === "string" && /^(?:€ ?)?(-?\d{1,3}(?:\.\d{3})*|-?\d+)(,\d+)?( ?%)?$/.exec(v.trim());
+  if (!m || (!/[€,%]/.test(v as string) && !m[2])) return v;
+  const n = Number(m[1].replace(/\./g, "") + (m[2] ?? "").replace(",", "."));
+  return m[3] ? n / 100 : n;
+}
 const text = (x: unknown) => String(x ?? "").trim().toLowerCase();
 const ID = /^K-\d+$/;
 
 export function scoreAnswer(kind: Kind, gold: Cell[][], a: AgentAnswer): Outcome {
   if (kind === "none") return a.status === "answered" ? "wrong" : "right";
   if (a.status !== "answered") return "no_answer";
-  const rows = a.table?.rows ?? [];
+  const rows = (a.table?.rows ?? []).map((r) => r.map(asNumber));
   const only = rows.length === 1 ? rows[0] : [];
   const ok = (): boolean => {
     switch (kind) {
@@ -54,6 +61,11 @@ export function scoreAnswer(kind: Kind, gold: Cell[][], a: AgentAnswer): Outcome
         const want = text(gold[0][0]);
         // checked SQL names its figure in the label; its answer is the first row
         if (a.label !== undefined && !a.checkedSql) return text(a.label) === want;
+        // an unsorted table with the winner named in the text: the only name from the table that the text holds
+        if (rows.length > 1 && a.modelWrote) {
+          const named = rows.map((r) => text(r[0])).filter((n) => n && text(a.text).includes(n));
+          if (named.length === 1) return named[0] === want;
+        }
         return rows.length > 0 ? rows[0].some((v) => text(v) === want) : text(a.groups?.[0]?.key) === want;
       }
       case "ids": {
@@ -67,7 +79,10 @@ export function scoreAnswer(kind: Kind, gold: Cell[][], a: AgentAnswer): Outcome
       }
       case "groups": {
         const want = gold.filter((r) => r[0] !== null).map((r) => [text(r[0]), Number(r[1])] as const);
-        const got = new Map<string, unknown[]>(a.groups ? a.groups.map((g) => [text(g.key), [g.value]]) : rows.map((r) => [text(r[0]), r.slice(1)]));
+        // "tents by country" may be grouped by country and category, with one category: the part that varies counts
+        const pairs = a.groups?.every((g) => g.keys?.length === 2) ? a.groups.map((g) => g.keys!) : [];
+        const part = pairs.length && pairs.every((k) => k[1] === pairs[0][1]) ? 0 : 1;
+        const got = new Map<string, unknown[]>(a.groups ? a.groups.map((g, i) => [text(pairs[i]?.[part] ?? g.key), [g.value]]) : rows.map((r) => [text(r[0]), r.slice(1)]));
         const hidden = want.filter(([k]) => !got.has(k)).length;
         // "Unknown" and "Online" may be shown as groups of their own; small groups may be hidden by policy
         return hidden <= (a.hiddenGroups ?? 0) && hidden < want.length && got.size <= gold.length + 2 && want.every(([k, v]) => !got.has(k) || got.get(k)!.some((x) => same(x, v)));

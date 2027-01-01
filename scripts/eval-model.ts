@@ -12,6 +12,7 @@ import { answerWithProvider, metered } from "../src/lib/agent/llm";
 import { costUsd } from "../src/lib/agent/llm/meter";
 import { mistralWith, PINNED_MODEL } from "../src/lib/agent/llm/mistral";
 import { type Baseline, type ModelQuestion, type ModelScore, type Outcome, parseQuestions, regression, scoreAnswer } from "../src/lib/evals/model-score";
+import type { AgentAnswer } from "../src/lib/agent/types";
 import { DEFAULT_ONTOLOGY } from "../src/lib/ontology/versions";
 import { agentDbFor } from "../src/lib/warehouse/agent-db";
 import { plain } from "../src/lib/warehouse/guard";
@@ -41,6 +42,8 @@ interface Row {
   expected?: string;
   got?: string;
   computed?: string;
+  /** Enough of the answer to score it again without paying for it again. */
+  answer?: Partial<AgentAnswer>;
   ms?: number;
   usd?: number;
 }
@@ -58,7 +61,7 @@ async function measure(q: ModelQuestion): Promise<Row> {
   for (let attempt = 0; !row; attempt++) {
     try {
       const a = await answerWithProvider(meter.provider, q.question, DEFAULT_ONTOLOGY, db, "analyst");
-      row = { type: q.type, question: q.question, result: scoreAnswer(q.kind, gold, a), expected: JSON.stringify(gold).slice(0, 200), got: a.text.slice(0, 300), computed: a.executed ?? a.checkedSql?.sql };
+      row = { type: q.type, question: q.question, result: scoreAnswer(q.kind, gold, a), expected: JSON.stringify(gold).slice(0, 200), got: a.text.slice(0, 300), computed: a.executed ?? a.checkedSql?.sql, answer: { status: a.status, value: a.value, label: a.label, ids: a.ids, groups: a.groups, hiddenGroups: a.hiddenGroups, table: a.table, periodChange: a.periodChange, shareOfTotal: a.shareOfTotal, plan: a.plan, modelWrote: a.modelWrote } };
     } catch (e) {
       const status = statusOf(e);
       if (status && status < 500 && ![408, 429].includes(status)) fatal = `Mistral answered ${status}: ${e instanceof Error ? e.message.slice(0, 200) : ""}`;
