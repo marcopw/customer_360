@@ -223,6 +223,9 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
             <ArrowUp size={18} />
           </button>
         </form>
+        {ai?.questionsLogged && (
+          <p className="px-4 pb-3 text-[11.5px] text-faint">Your question and how it was answered are kept to improve Ask, without your name, address or any identifier. Please don&apos;t type personal data.</p>
+        )}
       </div>
 
       <aside className="flex flex-col gap-4">
@@ -250,6 +253,8 @@ interface AiStatus {
   budget: { requestsLeft: number; requestsPerDay: number; resetsAt: string };
   caps: { questionChars: number; maxCustomers: number };
   challenge: string;
+  /** The host keeps the questions asked here, to improve the answers (ADR 0048). */
+  questionsLogged?: boolean;
 }
 
 function UnverifiedBox({ u }: { u: UnverifiedAnswer }) {
@@ -388,7 +393,7 @@ function AbstainActions({ a, question, ontologyLabel, unverified }: { a: AgentAn
           </button>
         )}
       </div>
-      <p className="mt-1 text-[11.5px] text-faint">Proposals open a GitHub issue in your own account; this site stores nothing.</p>
+      <p className="mt-1 text-[11.5px] text-faint">Proposals open a GitHub issue in your own account; this site does not keep them.</p>
       {state === "error" && <p className="mt-1 text-[12.5px] text-warn">{error}</p>}
       {u && <UnverifiedBox u={u} />}
     </div>
