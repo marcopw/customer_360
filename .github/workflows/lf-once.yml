@@ -1,0 +1,21 @@
+name: Read test questions once
+# Temporary: reads my own test questions back from Langfuse. Calls no model.
+on:
+  push:
+    branches: [claude/project-thread-ktoffw]
+    paths: [.github/workflows/lf-once.yml]
+permissions:
+  contents: read
+jobs:
+  lf-once:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+        run: node scripts/lf-once.mjs
