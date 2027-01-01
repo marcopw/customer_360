@@ -1,7 +1,7 @@
 /** Checked SQL (ADR 0043): the five checks, the server's own arithmetic, and the model loop around it. */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { missingProblem, nothingMissing, runCheckedSql, sqlGuide } from "@/lib/agent/checked-sql/run";
-import { planQuestion } from "@/lib/agent/planner";
+import { isStrategyQuestion, planQuestion } from "@/lib/agent/planner";
 import { answerWithProvider, type Provider, type ToolLoopArgs, unsupportedNumbers } from "@/lib/agent/llm/shared";
 import { BYPASSES, checkedSqlAnswerKey, EMAIL_INPUT, EMAIL_QUESTION } from "@/lib/evals/checked-sql";
 import { V1, V3 } from "@/lib/ontology/versions";
@@ -242,9 +242,11 @@ describe("false 'not defined' refusals (ADR 0044)", () => {
     expect(good.notice).toBeUndefined();
     expect(good.text).toBe(real);
     expect(good.modelText).toBeUndefined();
+    expect(good.modelWrote).toBe(true);
     const bad = await say(`${real} That is 987654 more than last year.`);
     expect(bad.notice).toMatch(/stated "987654", which/);
     expect(bad.modelText).toMatch(/987654/);
+    expect(bad.modelWrote).toBeUndefined();
     expect(bad.text).not.toMatch(/987654/);
   });
   const LIVE = "Show customer engagement metrics of the five last campaigns"; // refused on the live site, 2027-01-01
@@ -293,5 +295,51 @@ describe("false 'not defined' refusals (ADR 0044)", () => {
     const sql = "SELECT count(*) AS emails_sent FROM email_events WHERE event_type = 'sent' AND event_date BETWEEN DATE '2026-11-01' AND DATE '2026-11-30'";
     const { answer: a } = await run("How many emails did we send in November?", sql, {}, "marketer");
     expect(a!.value).toBe(r.eventFacts.email.filter((e) => e.eventType === "sent" && e.eventDate.startsWith("2026-11")).length);
+  });
+});
+
+describe("questions about the earlier answer, recognised by the model (ADR 0045)", () => {
+  const ABOUT: [string, unknown] = ["about_earlier_answer", { about: "origin" }];
+  const ask = (m: ReturnType<typeof model>, q: string, earlier = true) => answerWithProvider(m.provider, q, V3, db, "marketer", undefined, earlier);
+  const Q = "Hoe kom je eigenlijk aan die aantallen?";
+
+  it("returns only what the question is about, after one loop", async () => {
+    const m = model([{ calls: [ABOUT], text: "I made these up: 12345." }]);
+    const a = await ask(m, Q);
+    expect(a.recall).toBe("origin");
+    expect(a.text).not.toMatch(/12345/);
+    expect(m.seen).toHaveLength(1);
+    expect(m.seen[0].done!()).toBe(true);
+  });
+  it("still gets there when the model first calls it undefined", async () => {
+    const m = model([{ calls: [], text: "That term is not defined." }, { calls: [ABOUT] }]);
+    expect((await ask(m, Q)).recall).toBe("origin");
+  });
+  it("does not offer the tool without an earlier answer, and rejects the call", async () => {
+    const m = model([{ calls: [ABOUT], text: "" }]);
+    expect((await ask(m, Q, false)).recall).toBeUndefined();
+    expect(m.seen[0].extraTools!.map((t) => t.name)).not.toContain("about_earlier_answer");
+    expect(m.results[0]).toMatch(/^Rejected: There is no earlier answer/);
+  });
+  it("rejects the claim for a question about the data", async () => {
+    const m = model([{ calls: [ABOUT, ["run_plan", { intent: "aggregate", metric: "customer_count" }]], text: "" }]);
+    const a = await ask(m, "How many customers do we have?");
+    expect(m.results[0]).toMatch(/question about the data/);
+    expect(a.recall).toBeUndefined();
+    expect(a.value).toBe(1643);
+  });
+  it("rejects the claim once there is a result", async () => {
+    const m = model([{ calls: [["run_sql", LAST_5], ABOUT], text: "" }]);
+    const a = await ask(m, ORDINARY[0]);
+    expect(m.results[1]).toMatch(/already have a result/);
+    expect(a.checkedSql).toBeDefined();
+  });
+  it("sends the model nothing of the earlier answer", async () => {
+    const m = model([{ calls: [ABOUT] }]);
+    await ask(m, Q);
+    expect(m.seen[0].user.split("\n")).toHaveLength(3); // role, the line about the tool, the question
+  });
+  it("is not taken for a strategy question", () => {
+    for (const q of [Q, "Why did Mistral say that?", "Why was that text not used?", "Can you explain how you arrived there?", "Which table did you read for that?"]) expect(isStrategyQuestion(q), q).toBe(false);
   });
 });
