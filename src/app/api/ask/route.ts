@@ -23,7 +23,7 @@ export async function POST(req: Request) {
     const pending = String(body.pending ?? "").slice(0, 500).trim();
     const question = pending && isGoAhead(typed) ? pending : typed;
     const reply = (a: AgentAnswer) => {
-      logQuestion({ name: "ask", question, role: a.role, engine: String(body.engine ?? "deterministic"), followUp: !!previous, startedAt, answer: a, meter, failure });
+      logQuestion({ name: "ask", question, role: a.role, engine: String(body.engine ?? "deterministic"), followUp: !!previous, session: body.session, startedAt, answer: a, meter, failure });
       return NextResponse.json(question === typed ? a : { ...a, notice: [`Answering your earlier question: “${question}”.`, a.notice].filter(Boolean).join(" ") });
     };
     if (!question) return NextResponse.json({ error: "Question is required" }, { status: 400 });

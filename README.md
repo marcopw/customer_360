@@ -88,7 +88,7 @@ Set a monthly spend limit in each provider's console as the hard stop: on server
 
 ### Optional: keep the questions (Langfuse)
 
-Set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` to send every question, its plan, its outcome and its cost to [Langfuse](https://langfuse.com). Ask then tells visitors so. Result rows and the answers' own text are not sent, and nothing identifies the visitor. Without the keys nothing is sent. See ADR 0048.
+Set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` to send every question, its plan, its outcome and its cost to [Langfuse](https://langfuse.com). Ask then tells visitors so. Result rows and the answers' own text are not sent, and nothing identifies the visitor. Questions from one open page share a random id that a reload replaces. Without the keys nothing is sent. See ADR 0048.
 
 ### Connect another AI assistant (MCP)
 

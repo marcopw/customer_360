@@ -4,7 +4,7 @@
  *
  * Sent: the question, the plan or SQL, the outcome, the reason of a refusal, the time and the cost.
  * Never sent: result rows, the text of an answer (it can hold customer names), anything about the
- * visitor. A failure here never reaches the visitor: the answer does not wait for it.
+ * visitor. Questions from one open page share a random id. A failure here never reaches the visitor: the answer does not wait for it.
  *
  * It posts OpenTelemetry JSON to Langfuse's own endpoint, which saves a package.
  */
@@ -38,11 +38,15 @@ export interface QuestionRecord {
   /** The engine the visitor picked. The parser may have answered instead. */
   engine: string;
   followUp?: boolean;
+  /** Random id of the open page, as the browser sent it. Used only when it is a UUID, so no text can ride along. */
+  session?: unknown;
   startedAt: number;
   answer?: Partial<Omit<Logged, "status">> & { status: string; sql?: string; engine?: string };
   meter?: Meter | null;
   failure?: string;
 }
+
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const nano = (ms: number) => `${Math.round(ms)}000000`;
 type Value = string | boolean | string[] | undefined;
@@ -78,7 +82,8 @@ export function questionTrace(r: QuestionRecord, endedAt = Date.now()) {
     // rejected tries show why a model needed another round
     rejected: a?.trace?.filter((t) => /rejected/.test(t.step)).map((t) => `${t.step}: ${t.detail}`),
   };
-  const shared = { "langfuse.trace.name": r.name, "langfuse.environment": environment };
+  const session = typeof r.session === "string" && UUID.test(r.session) ? r.session.toLowerCase() : undefined;
+  const shared = { "langfuse.trace.name": r.name, "langfuse.environment": environment, "langfuse.session.id": session };
   const span = (spanId: string, name: string, from: number, to: number, attrs: Record<string, Value>, parentSpanId?: string) => ({
     traceId,
     spanId,

@@ -67,6 +67,9 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
 
   // Shareable questions: /ask?q=... asks on load, so a link can open on a worked answer.
   const asked = useRef(false);
+  // Groups the questions of this open page in the question log (ADR 0048). Random, never stored: a reload makes a new one.
+  const sessionRef = useRef("");
+  const session = () => (sessionRef.current ||= crypto.randomUUID());
   useEffect(() => {
     if (asked.current) return;
     asked.current = true;
@@ -93,7 +96,7 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
       const previous = context ? { question: context.question, plan: context.answer!.plan } : undefined;
       // an unanswered question goes back too, so "yes" has something to refer to
       const pending = pendingQuestion(turns.filter((t) => !t.recalled).map((t) => ({ question: t.question, status: t.answer?.status })));
-      const answer = await post<AgentAnswer>("/api/ask", { question: q, engine, challenge: ai?.challenge, website: honeypot, previous, pending, earlier: !aboutData && turns.some((t) => t.answer) });
+      const answer = await post<AgentAnswer>("/api/ask", { question: q, engine, challenge: ai?.challenge, website: honeypot, previous, pending, earlier: !aboutData && turns.some((t) => t.answer), session: session() });
       // the model only recognised the question: what it is about is shown from the answer held here
       const past = answer.recall ? recalledTurn(q, turns) : undefined;
       if (past) {
@@ -178,7 +181,7 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
                       a={t.answer}
                       ontologyLabel={t.ontologyLabel}
                       question={t.question}
-                      unverified={anyAvailable ? () => post<UnverifiedAnswer>("/api/ask/unverified", { question: t.question, engine, challenge: ai?.challenge, website: honeypot }).finally(() => void refreshAi()) : undefined}
+                      unverified={anyAvailable ? () => post<UnverifiedAnswer>("/api/ask/unverified", { question: t.question, engine, challenge: ai?.challenge, website: honeypot, session: session() }).finally(() => void refreshAi()) : undefined}
                     />
                   ) : (
                     <div className="h-16 w-64 animate-pulse rounded-2xl bg-panel-2/60" aria-label="Thinking" />
@@ -224,7 +227,7 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
           </button>
         </form>
         {ai?.questionsLogged && (
-          <p className="px-4 pb-3 text-[11.5px] text-faint">Your question and how it was answered are kept to improve Ask, without your name, address or any identifier. Please don&apos;t type personal data.</p>
+          <p className="px-4 pb-3 text-[11.5px] text-faint">Your question and how it was answered are kept to improve Ask. Questions you ask until you reload this page are kept together, without your name or address. Please don&apos;t type personal data.</p>
         )}
       </div>
 
