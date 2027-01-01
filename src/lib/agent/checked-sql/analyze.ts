@@ -58,6 +58,8 @@ export interface Analysis {
   literals: string[];
   /** Columns the model sums or averages itself instead of using a metric. */
   ownSums: Set<string>;
+  /** Why a join already threw out the customers that the base of this percentage should hold, if it did. */
+  shrunkBase: (part: Origin, base: Origin) => string | undefined;
 }
 
 interface Column {
@@ -90,6 +92,17 @@ interface Scope {
   pins: [string | undefined, string][];
   /** view.column read in this very query, its join conditions included. */
   here: Set<string>;
+  /** The optional side of an outer join: a customer without a row there stays. */
+  nullable: Set<Source>;
+  /** The right side of a SEMI or ANTI join: a filter, like IN. */
+  aside: Set<Source>;
+}
+/** One count(DISTINCT customer): whose key it counts, and what else its own condition looks at. */
+interface Counted {
+  scope: Scope;
+  source?: Source;
+  all: boolean;
+  tests: Set<Source>;
 }
 interface Ctx {
   negated: boolean;
@@ -141,6 +154,9 @@ export function analyze(ast: { statements?: unknown[] }, o: Ontology, placeholde
 
   type Ctes = Map<string, { node: Node; ctes: Ctes; done: Map<string, Select> }>;
   const unread = new Set<string>();
+  const counted = new WeakMap<Origin, Counted>();
+  /** Per query: the sources every customer must have a row in to be counted at all. */
+  const required = new Map<Scope, Set<Source>>();
 
   const pathOf = (n: Node): string[] => (n.qualified_name as { path?: string[] } | undefined)?.path ?? [];
 
@@ -167,7 +183,7 @@ export function analyze(ast: { statements?: unknown[] }, o: Ontology, placeholde
   }
 
   function select(n: Node, ctes: Ctes, outer: Scope | undefined, ctx: Ctx): { result: Select; scope: Scope } {
-    const scope: Scope = { sources: [], aliases: new Map(), outer, links: [], usedOuter: false, here: new Set(), pins: pinned(n.where_clause as Node | undefined) };
+    const scope: Scope = { sources: [], aliases: new Map(), outer, links: [], usedOuter: false, here: new Set(), nullable: new Set(), aside: new Set(), pins: pinned(n.where_clause as Node | undefined) };
     const many = new Set<Source>();
     if (n.from_table && (n.from_table as Node).type !== "EMPTY") scope.sources = from(n.from_table as Node, ctes, scope, many, ctx);
     const here = scope.here;
@@ -234,7 +250,13 @@ export function analyze(ast: { statements?: unknown[] }, o: Ontology, placeholde
         const same = kind && metricOf.get(`${kind} ${inner[0].id}`);
         if (same) refuse(`That is the metric "${same.label}". Use {{metric:${same.id}}} for it, in a SELECT that reads the view directly.`);
       }
-      if (name === "count" && distinct) return inner[0]?.kind === "key" ? { kind: "customers", ...(partial || a[0].class !== "COLUMN_REF" ? { partial: true } : {}) } : { kind: "count" };
+      if (name === "count" && distinct) {
+        if (inner[0]?.kind !== "key") return { kind: "count" };
+        const all = !partial && a[0].class === "COLUMN_REF";
+        const origin: Origin = { kind: "customers", ...(all ? {} : { partial: true }) };
+        counted.set(origin, { scope, all, source: a[0].class === "COLUMN_REF" ? column(a[0]).source : undefined, tests: reads([e.filter, all ? undefined : a[0]]) });
+        return origin;
+      }
       if (ADDS_UP.has(name) && !distinct && many.size) {
         const used = reads(a);
         if (many.size > 1) refuse(`This joins two lists that each have several rows per customer (${[...many].map((s) => s.alias).join(" and ")}), so ${name.replace("count_star", "count(*)")} would count rows more than once. Use IN (SELECT ...) or EXISTS for one of them, or count(DISTINCT ...).`);
@@ -362,6 +384,16 @@ export function analyze(ast: { statements?: unknown[] }, o: Ontology, placeholde
     }
 
     if (n.where_clause) expr(n.where_clause as Node, ctx);
+    // a condition in WHERE on the optional side of a LEFT JOIN drops the customers without a row there after all
+    const demanded = (e: Node | undefined): Source[] => {
+      if (!e) return [];
+      if (e.type === "CONJUNCTION_AND") return (e.children as Node[]).flatMap(demanded);
+      if (e.class === "SUBQUERY") return e.subquery_type === "ANY" ? [...reads(e.child)] : [];
+      const plain = e.class === "BETWEEN" || e.type === "OPERATOR_IS_NOT_NULL" || e.type === "COMPARE_IN" || (e.class === "COMPARISON" && !String(e.type).includes("DISTINCT"));
+      return plain && !/"(?:OPERATOR_COALESCE|OPERATOR_IS_NULL|CASE_EXPR)"|"function_name":"(?:coalesce|ifnull)"/.test(JSON.stringify(e)) ? [...reads(e)] : [];
+    };
+    const wanted = new Set(demanded(n.where_clause as Node | undefined));
+    required.set(scope, new Set(scope.sources.filter((s) => !s.single && !scope.aside.has(s) && (!scope.nullable.has(s) || wanted.has(s)))));
 
     // ---- output columns, with aliases usable in GROUP BY, HAVING and ORDER BY ----
     const list = n.select_list as Node[];
@@ -455,6 +487,9 @@ export function analyze(ast: { statements?: unknown[] }, o: Ontology, placeholde
     const left = from(t.left as Node, ctes, scope, many, ["RIGHT", "OUTER", "FULL"].includes(outerJoin) ? loose : ctx);
     const right = from(t.right as Node, ctes, scope, many, outerJoin === "ANTI" ? { ...ctx, negated: !ctx.negated } : ["LEFT", "OUTER", "FULL"].includes(outerJoin) ? loose : ctx);
     if (!["INNER", "LEFT", "RIGHT", "OUTER", "FULL", "SEMI", "ANTI"].includes(String(t.join_type))) refuse(`A ${String(t.join_type).toLowerCase()} join is not allowed.`);
+    if (["LEFT", "OUTER", "FULL"].includes(outerJoin)) right.forEach((s) => scope.nullable.add(s));
+    if (["RIGHT", "OUTER", "FULL"].includes(outerJoin)) left.forEach((s) => scope.nullable.add(s));
+    if (["SEMI", "ANTI"].includes(outerJoin)) right.forEach((s) => scope.aside.add(s));
     const both = [...left, ...right];
     const duplicate = both.find((s, i) => both.findIndex((x) => x.alias === s.alias) !== i);
     if (duplicate) refuse(`Two tables share the name ${duplicate.alias}. Give each its own alias.`);
@@ -558,9 +593,22 @@ export function analyze(ast: { statements?: unknown[] }, o: Ontology, placeholde
     return { alias, columns: [{ name: "profile_id", origin: KEY }, { name: "position", origin: { kind: "position", id: "position" } }], uniqueOn: ["key"], single: false, derived: true };
   }
 
+  /**
+   * "Of everyone who opened an email, how many ordered?" With an inner join only the ones who ordered are left to count,
+   * and the answer is always 100%. The same happens in part when the base holds only customers with any order at all.
+   */
+  const shrunkBase = (part: Origin, base: Origin): string | undefined => {
+    const [p, b] = [counted.get(part), counted.get(base)];
+    if (!p || !b?.all || !b.source || p.scope !== b.scope || p === b) return undefined;
+    const must = required.get(b.scope)!;
+    const dated = (s: Source | undefined) => !!s?.view && s.view.id !== "customers";
+    const lost = p.all ? (p.source && p.source !== b.source && must.has(p.source) ? p.source : undefined) : dated(b.source) ? [...p.tests].find((s) => s !== b.source && dated(s) && must.has(s)) : undefined;
+    return lost && `The join keeps only customers with a matching row in ${lost.alias}, so the base leaves out everyone without one${p.all ? " and the percentage is always 100%" : ""}. Start from ${b.source.alias}, LEFT JOIN ${lost.alias}, and put every condition on ${lost.alias} in ON, not in WHERE. If the base should hold only customers who have one, use IN (SELECT ...) for that.`;
+  };
+
   const { result } = query((ast.statements![0] as Node).node as Node, new Map(), undefined, { negated: false, optional: false });
   if (unread.size) refuse(`The subquery ${[...unread][0]} is never used. Remove it, or use it in the answer.`);
-  return { ...out, columns: result.columns, grain: result.grain, perCustomer: result.uniqueOn?.join() === "key" };
+  return { ...out, shrunkBase, columns: result.columns, grain: result.grain, perCustomer: result.uniqueOn?.join() === "key" };
 }
 
 const isNull = (e: Node) => e.class === "CONSTANT" && (e.literal as { kind?: string } | undefined)?.kind === "NULL";

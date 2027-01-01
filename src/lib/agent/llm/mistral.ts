@@ -8,6 +8,12 @@ import { CAPS, RUN_PLAN, type Provider } from "./shared";
  */
 export const PINNED_MODEL = "mistral-large-4";
 
+/**
+ * Large 4 always thinks before it answers, and by default as long as it can. On the live site that used up the whole
+ * output limit without an answer, 20 seconds at a time (ADR 0050). Models not listed here get no setting.
+ */
+const REASONING: Record<string, "low"> = { "mistral-large-4": "low" };
+
 type Msg = Parameters<Mistral["chat"]["complete"]>[0]["messages"][number];
 
 /** Mistral (EU-hosted) through the official @mistralai/mistralai SDK. Key in MISTRAL_API_KEY. */
@@ -30,7 +36,7 @@ export const mistralWith = (model: string): Provider => ({
     // The key is a hash of those instructions: no question, user or customer is in it.
     const promptCacheKey = `c360-${createHash("sha256").update(system).digest("hex").slice(0, 32)}`;
     for (let turn = 0; turn < CAPS.maxTurns; turn++) {
-      const res = await client.chat.complete({ model, maxTokens: CAPS.maxOutputTokens, temperature: 0, messages, tools, toolChoice: mustCall && turn === 0 ? "any" : "auto", promptCacheKey }, signal && { fetchOptions: { signal } });
+      const res = await client.chat.complete({ model, maxTokens: CAPS.maxOutputTokens, temperature: 0, messages, tools, toolChoice: mustCall && turn === 0 ? "any" : "auto", promptCacheKey, ...(REASONING[model] ? { reasoningEffort: REASONING[model] } : {}) }, signal && { fetchOptions: { signal } });
       usage.input += res.usage?.promptTokens ?? 0;
       usage.output += res.usage?.completionTokens ?? 0;
       onUsage?.({ input: res.usage?.promptTokens ?? 0, output: res.usage?.completionTokens ?? 0, cached: res.usage?.promptTokensDetails?.cachedTokens ?? 0 });
