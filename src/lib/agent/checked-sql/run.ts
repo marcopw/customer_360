@@ -256,7 +256,7 @@ export async function runCheckedSql(input: unknown, ctx: { question: string; ont
 
   // the model's own words may not carry figures that are nowhere in the question or the SQL
   for (const t of [reading, other_reading ?? "", ...choices, ...ratios.flatMap((r) => [r.label, r.base_label])]) {
-    const extra = ctx.unsupported(t, [question, sql, AS_OF_DATE, ...weeks(sql), ...definitionsOf(marked.placeholders, o).map((d) => d.meaning)]);
+    const extra = ctx.unsupported(t, [question, sql.replace(/,/g, ", "), AS_OF_DATE, ...weeks(sql), ...definitionsOf(marked.placeholders, o).map((d) => d.meaning)]);
     if (extra.length) return reject(`"${t}" states ${extra.join(", ")}, which is not in the question or the SQL. Leave results out of these texts.`);
   }
 

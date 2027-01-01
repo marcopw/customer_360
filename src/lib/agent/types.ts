@@ -117,7 +117,7 @@ export interface AgentAnswer {
   critic?: { rules: string[]; findings: string[] };
   /** Findings a retelling must keep (ADR 0031): each is shown, and at least one of its figures must appear. */
   keyFindings?: { what: string; figures: string[] }[];
-  /** When the number check rejected a language model's retelling: what the model wrote, shown on request. */
+  /** What the language model wrote when its wording is not the answer (the number check rejected it, or the query's own words are shown). Shown on request. */
   modelText?: string;
   role: Role;
   latencyMs?: number;

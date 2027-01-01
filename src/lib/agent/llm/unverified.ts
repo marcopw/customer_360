@@ -7,7 +7,7 @@
  * role. The user then sees the same query run on the views their role may read.
  */
 import { Redactor } from "./redact";
-import { CAPS, unsupportedNumbers, type Provider } from "./shared";
+import { CAPS, spaced, unsupportedNumbers, type Provider } from "./shared";
 
 export const RUN_SQL = {
   name: "run_sql",
@@ -81,7 +81,7 @@ export async function answerUnverified(
   if (display) shown = await display(got.sql).catch(() => got.result);
   const table = { columns: shown.columns.map((c) => c.name), rows: shown.rows.slice(0, CAPS.maxCustomers).map((r) => r.map(cell)) };
   let text = out.text ? redactor.restore(out.text) : "Here is the result of the query.";
-  const invented = unsupportedNumbers(text, [question, got.sql, JSON.stringify(table), JSON.stringify(got.result.rows.map((r) => r.map(cell)))]);
+  const invented = unsupportedNumbers(text, [question, spaced(got.sql), table, got.result.rows.map((r) => r.map(cell))]);
   if (invented.length) {
     warnings.push(`The model's wording stated ${invented.map((x) => `"${x}"`).join(", ")}, which is not in the query result, so only the table is shown.`);
     text = "See the query result below.";

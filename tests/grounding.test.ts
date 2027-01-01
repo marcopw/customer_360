@@ -61,6 +61,9 @@ describe("language-model wording", () => {
     const text = "The high_value segment already represents the top ~10 % of customers, so: Highest: Vlaams-Brabant at € 3,815.93";
     expect(unsupportedNumbers(text, ['{"rows":[["Vlaams-Brabant","€ 3.815,93"]]}'])).toEqual(["10"]);
     expect(unsupportedNumbers("Vlaams-Brabant leads at € 3,815.93 (K-00944).", ['["€ 3.815,93","K-00944"]'])).toEqual([]);
+    // neighbouring numbers in a row stay separate numbers, and do not allow the glued one
+    expect(unsupportedNumbers("861 sent, 326 opened", [{ rows: [["Gift guide", 861, 326, 104]] }])).toEqual([]);
+    expect(unsupportedNumbers("861326104", [{ rows: [["Gift guide", 861, 326, 104]] }])).toEqual(["861326104"]);
   });
 });
 

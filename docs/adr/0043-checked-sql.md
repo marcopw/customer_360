@@ -49,3 +49,9 @@ SQL, it is asked once more, but not when the question needs a term the ontology 
 * A checked SQL answer can't be the start of a follow-up question yet: a follow-up builds on a plan.
 * The eval gate has a fixed answer key (`evals/checked-sql.ts`): two questions worked out from the source rows, and 17
   attempts to get round a check. It tests the server. How well a model writes the SQL is not measured in CI.
+
+## Amendment (2027-01-01): reading the figures in a result
+
+The wording check compared a model's figures with the result as JSON text. Numbers next to each other in a row
+("861,326,104") were read as one number, so correct figures were rejected. The check now reads every cell on its own.
+A model's wording that is not used stays readable under the answer, marked as not used.

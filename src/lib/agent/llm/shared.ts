@@ -342,13 +342,14 @@ export async function answerWithProvider(
     let notice: string | undefined;
     if (out.text) {
       const c = a.checkedSql!;
-      const invented = unsupportedNumbers(out.text, [question, a.text, String(a.value ?? ""), JSON.stringify(a.table ?? {}), c.sql, c.reading, c.otherReading ?? "", ...c.choices, ...c.definitions.map((d) => d.meaning)]);
+      const invented = unsupportedNumbers(out.text, [question, a.text, String(a.value ?? ""), a.table ?? {}, spaced(c.sql), c.reading, c.otherReading ?? "", ...c.choices, ...c.definitions.map((d) => d.meaning)]);
       if (invented.length) notice = `${p.label}'s wording stated ${invented.map((x) => `"${x}"`).join(", ")}, which is not in the result, so the query's own answer is shown instead.`;
       // a percentage never stands without its base and the other reading, so the server's words stay
       else if (!c.ratios.length) text = out.text;
-      trace.push({ step: "Check wording", detail: notice ?? "Every figure in the answer comes from the result." });
+      const aside = notice ? ` Open "what ${p.label} wrote" under the answer to read it.` : text !== out.text ? ` The query's own words are shown, so that every percentage keeps its base group.` : "";
+      trace.push({ step: "Check wording", detail: `${notice ?? `Every figure ${p.label} stated is in the result.`}${aside}` });
     }
-    return { ...a, text, ...(notice ? { notice } : {}), model: p.model, trace, citations: [...citations.values()], ...(followUpOf ? { followUpOf } : {}), latencyMs: Date.now() - t0, usage: out.usage };
+    return { ...a, text, ...(notice ? { notice } : {}), ...(out.text && text !== out.text ? { modelText: out.text } : {}), model: p.model, trace, citations: [...citations.values()], ...(followUpOf ? { followUpOf } : {}), latencyMs: Date.now() - t0, usage: out.usage };
   };
 
   const campaigns = sqlOffered ? await campaignNames(source, role) : [];
@@ -441,14 +442,16 @@ export async function answerWithProvider(
   // put personal values back for the user (as their role may see them), then check the figures
   let text = out.text ? redactor.restore(out.text) : answer?.text || "No answer.";
   let notice: string | undefined;
+  let modelText: string | undefined;
   if (answer && answer.status !== "answered" && dropped.length) text = answer.text;
   else if (answer && out.text) {
     // supporting plans (a total behind a percentage) may be quoted too
-    const supporting = runs.filter((r) => r.res.status === "answered").flatMap((r) => [r.res.text, JSON.stringify(r.res.groups ?? []), String(r.res.value ?? "")]);
-    const invented = unsupportedNumbers(text, [question, JSON.stringify(lastPlan ?? {}), answer.text, JSON.stringify(answer.table ?? {}), JSON.stringify(answer.groups ?? []), String(answer.value ?? ""), String(answer.groups?.length ?? ""), String(answer.table?.rows.length ?? ""), ...supporting]);
+    const supporting = runs.filter((r) => r.res.status === "answered").flatMap((r) => [r.res.text, r.res.groups ?? [], String(r.res.value ?? "")]);
+    const invented = unsupportedNumbers(text, [question, lastPlan ?? {}, answer.text, answer.table ?? {}, answer.groups ?? [], String(answer.value ?? ""), String(answer.groups?.length ?? ""), String(answer.table?.rows.length ?? ""), ...supporting]);
     if (invented.length) {
       notice = `${p.label}'s wording stated ${invented.map((x) => `"${x}"`).join(", ")}, which is not in the result, so the executor's own answer is shown instead.`;
       trace.push({ step: "Check wording", detail: notice });
+      modelText = text;
       text = answer.text;
     } else trace.push({ step: "Check wording", detail: "Every figure in the answer comes from the result." });
   }
@@ -458,6 +461,7 @@ export async function answerWithProvider(
     ...(answer ?? { status: "abstained", policies: [], confidence: 0.3 }),
     ...base,
     ...(notices.length ? { notice: notices.join(" ") } : {}),
+    ...(modelText ? { modelText } : {}),
     status: answer ? answer.status : "abstained",
     text,
     citations: [...citations.values()],
@@ -468,10 +472,16 @@ export async function answerWithProvider(
 const NUM_RE = /\d[\d.,]*/g;
 const digits = (x: string) => x.replace(/[^\d]/g, "").replace(/^0+(?=\d)/, "");
 
-/** Figures in the model's text that appear nowhere in the question, plan or result. */
-export function unsupportedNumbers(text: string, sources: string[]): string[] {
+/** SQL with a space after every comma, so the numbers of a list are read one by one. */
+export const spaced = (sql: string) => sql.replace(/,/g, ", ");
+
+/**
+ * Figures in the model's text that appear nowhere in the question, plan or result.
+ * Pass a result as it is, not as JSON text: in "[861,326,104]" the commas would glue three numbers into one.
+ */
+export function unsupportedNumbers(text: string, sources: unknown[]): string[] {
   const allowed = new Set<string>();
-  for (const src of sources) for (const m of src.match(NUM_RE) ?? []) {
+  for (const src of sources) for (const m of (typeof src === "string" ? src : JSON.stringify(src, null, 1) ?? "").match(NUM_RE) ?? []) {
     allowed.add(digits(m));
     // raw values like 3815.9312 also allow their 2-decimal and whole forms
     const n = Number(m.replace(/,/g, ""));
