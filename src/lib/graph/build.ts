@@ -7,6 +7,7 @@ import { eur } from "../money";
 import { CATEGORIES } from "../data/reference";
 import type { Ontology } from "../ontology/types";
 import type { Profile, ProfileLite } from "../profile/types";
+import { benchmark, categoryLabel, similarCustomers, type Benchmark, type SimilarCustomer } from "./compare";
 
 export interface GNode {
   id: string;
@@ -16,6 +17,8 @@ export interface GNode {
   detail?: string;
   /** A few insights for the hover card, as label and value. */
   facts?: [string, string][];
+  /** On a group node: this customer next to the others in the group. */
+  benchmark?: Benchmark;
 }
 
 export interface GEdge {
@@ -30,6 +33,8 @@ export interface GEdge {
 export interface Graph {
   nodes: GNode[];
   edges: GEdge[];
+  /** Customers most like the one in the middle, with the reason. Only in a customer's graph. */
+  similar?: SimilarCustomer[];
 }
 
 const hasClass = (o: Ontology, id: string) => o.classes.some((c) => c.id === id);
@@ -57,7 +62,7 @@ export function customerGraph(o: Ontology, p: Profile, all: ProfileLite[], allFu
     if (hasClass(o, "product_category") && hasRel(o, "order_contains_category"))
       for (const [cat, rev] of Object.entries(p.orders.byCategory)) {
         const cid = `cat:${cat}`;
-        node({ id: cid, type: "product_category", label: CATEGORIES.find((c) => c.id === cat)?.label ?? cat, size: 8 + Math.min(10, rev / 100), detail: eur(rev) });
+        node({ id: cid, type: "product_category", label: categoryLabel(cat), size: 8 + Math.min(10, rev / 100), detail: eur(rev) });
         edge(oid, cid, "contains", "order_contains_category");
       }
   }
@@ -102,26 +107,51 @@ export function customerGraph(o: Ontology, p: Profile, all: ProfileLite[], allFu
       edge(m.id, hid, "lives in", "customer_in_household");
     }
   }
-  // lookalikes: same segment and same top category, closest CLV
-  if (hasProp(o, "lifecycle_segment") && p.topCategory) {
-    const look = all
-      .filter((x) => x.id !== p.id && x.segment === p.segment && x.topCategory === p.topCategory)
-      .sort((a, b) => Math.abs(a.clv - p.clv.total) - Math.abs(b.clv - p.clv.total))
-      .slice(0, 3);
-    for (const l of look) {
-      node({ id: l.id, type: "customer", label: l.name, size: 10, detail: `Lookalike: ${l.segment}, CLV ${eur(l.clv)}` });
-      edge(l.id, `seg:${p.segment}`, "in segment", "lifecycle_segment");
+  // similar customers connect to the nodes they share with this one, so the picture shows why they are here
+  const lite = all.find((x) => x.id === p.id);
+  const bought = hasClass(o, "order") && hasRel(o, "customer_places_order") && hasClass(o, "product_category") && hasRel(o, "order_contains_category");
+  const similar =
+    lite && bought
+      ? similarCustomers(lite, all, { segment: hasProp(o, "lifecycle_segment"), city: hasProp(o, "city"), tier: hasClass(o, "loyalty_membership") && hasRel(o, "customer_holds_membership") })
+      : [];
+  for (const s of similar) {
+    node({ id: s.id, type: "customer", label: s.name, size: 10, detail: `${pctTxt(s.score)} purchase overlap` });
+    for (const c of s.sharedCategories) if (nodes.has(`cat:${c}`)) edge(s.id, `cat:${c}`, "bought", "order_contains_category");
+    for (const x of s.sharedNodes) {
+      if (x.kind === "segment") edge(s.id, `seg:${x.label}`, "in segment", "lifecycle_segment");
+      if (x.kind === "city") edge(s.id, `city:${x.label}`, "lives in", "city");
     }
   }
-  for (const n of nodes.values()) n.facts = factsFor(n, p, all, allFull);
-  return { nodes: [...nodes.values()], edges };
+  for (const n of nodes.values()) {
+    n.facts = factsFor(n, p, all, similar, allFull);
+    if (lite) n.benchmark = benchmarkFor(n, lite, all);
+  }
+  return { nodes: [...nodes.values()], edges, similar };
 }
 
 const SOURCE_NAME: Record<string, string> = { crm: "CRM", shop: "E-commerce", loyalty: "Loyalty and POS", support: "Customer support", esp: "Email platform" };
 const pctTxt = (x: number) => `${Math.round(x * 100)}%`;
 
+/** The group a node stands for, compared with this customer. Other nodes have no group. */
+function benchmarkFor(n: GNode, me: ProfileLite, all: ProfileLite[]): Benchmark | undefined {
+  switch (n.type) {
+    case "segment":
+      return benchmark(me, all.filter((x) => x.segment === me.segment), `${me.segment} customers`);
+    case "city":
+      return benchmark(me, all.filter((x) => x.city === me.city), `customers in ${me.city}`);
+    case "region":
+      return benchmark(me, all.filter((x) => x.region === me.region), `customers in ${me.region}`);
+    case "loyalty_membership":
+      return benchmark(me, all.filter((x) => x.loyaltyTier === me.loyaltyTier), `${me.loyaltyTier} members`);
+    case "product_category":
+      return benchmark(me, all.filter((x) => x.categories.includes(n.id.slice(4))), `buyers of ${n.label}`);
+    default:
+      return undefined;
+  }
+}
+
 /** Insights for the hover card of a node in a customer's graph. */
-function factsFor(n: GNode, p: Profile, all: ProfileLite[], allFull?: Map<string, Profile>): [string, string][] {
+function factsFor(n: GNode, p: Profile, all: ProfileLite[], similar: SimilarCustomer[], allFull?: Map<string, Profile>): [string, string][] {
   const lite = all.find((x) => x.id === n.id);
   switch (n.type) {
     case "customer": {
@@ -132,10 +162,19 @@ function factsFor(n: GNode, p: Profile, all: ProfileLite[], allFull?: Map<string
           ["Churn risk", `${pctTxt(p.churnRisk)} (${p.churnBand})`],
           ["Next best action", p.nba.action],
         ];
+      const match = similar.find((x) => x.id === n.id);
+      if (match)
+        return [
+          ["Linked by", "similar purchases"],
+          ["Purchase overlap", pctTxt(match.score)],
+          ["Both bought", match.sharedCategories.map(categoryLabel).join(", ")],
+          ...(match.sharedNodes.length ? [["Also shared", match.sharedNodes.map((x) => x.label).join(", ")] as [string, string]] : []),
+          ...(match.segment === p.segment ? [] : [["Segment", match.segment] as [string, string]]),
+          ["Orders", `${match.orders} (this customer ${p.orders.count})`],
+        ];
       const full = allFull?.get(n.id);
-      const sameHousehold = full?.householdId === p.householdId && p.householdSize > 1;
       return [
-        ["Linked by", sameHousehold ? "same address (household)" : "similar behaviour (lookalike)"],
+        ["Linked by", "same address (household)"],
         ["Segment", lite?.segment ?? full?.segment ?? "–"],
         ["Lifetime value", eur(lite?.clv ?? full?.clv.total ?? 0)],
         ["Orders", String(lite?.orders ?? full?.orders.count ?? 0)],

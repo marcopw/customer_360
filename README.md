@@ -28,7 +28,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 | **Customer profiles** | Golden records with per-attribute lineage, unified timeline, RFM, CLV, churn risk, next best action (with the deterministic rule that chose it) and an ego graph |
 | **Audience builder** | Ontology-driven segments, consent resolved per person, household de-duplication, the audience listed on screen with the reason anyone was removed, the next best action rule catalogue, ID-only export |
 | **Ontology studio** | Edit synonyms, definitions, conditions, PII classes and policies; validate, diff, save a version and see which eval cases it fixes or breaks |
-| **Knowledge graph** | Ego networks and whole-graph counts that change with the ontology version |
+| **Knowledge graph** | Ego networks and whole-graph counts that change with the ontology version, a benchmark of each customer against their segment, place, loyalty tier and categories, and similar customers with the reason |
 | **Ask the agent** | Plain-English questions answered with a plan, trace, citations and policy decisions. Deterministic engine by default, Claude optional |
 | **Evals** | 102 golden questions in eight capability areas, per version, with a live re-run; breakdowns are also checked for the right metric and grouping, and every answer for the expected chart (or no chart) |
 | **Governance** | Role matrix, policies, PII catalogue, data card, model card and the controls a production deployment would add |
