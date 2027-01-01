@@ -4,7 +4,7 @@
  */
 import { CATEGORIES, TICKET_CATEGORIES } from "../data/reference";
 import type { Ontology, OntView } from "./types";
-import { relationPath } from "./utils";
+import { relationPath } from "./path";
 
 const CATEGORY_IDS = CATEGORIES.map((c) => c.id);
 const KEY = { id: "profile_id", description: "The golden customer profile. Joins to customers.id." };
@@ -121,6 +121,22 @@ export const VIEWS: OntView[] = [
       { id: "event_type", description: "What happened.", values: ["page_view", "product_view", "add_to_cart", "checkout", "app_open", "search"] },
       { id: "category", description: "Product category viewed, empty when none.", values: CATEGORY_IDS },
       { id: "device", description: "Device.", values: ["desktop", "mobile", "ios_app", "android_app"] },
+    ],
+  },
+  {
+    id: "loyalty_cards",
+    classId: "loyalty_membership",
+    label: "Loyalty cards",
+    description: "One row per loyalty card, as it is today. Hardly anyone has more than one.",
+    relation: "customer_holds_membership",
+    key: "profile_id",
+    date: "joined_on",
+    columns: [
+      KEY,
+      { id: "joined_on", description: "Date the customer enrolled." },
+      { id: "tier", description: "Tier of the card.", values: ["Gold", "Silver", "Bronze"] },
+      { id: "points", description: "Points on the card today." },
+      { id: "home_store", description: "Store where the card was handed out." },
     ],
   },
 ];

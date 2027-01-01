@@ -2,7 +2,7 @@
  * Column types of the agent's marts. Kept apart from the DuckDB code (agent-layer.ts) so the SQL
  * compiler and anything bundled for the browser can use them without pulling in the database driver.
  */
-import type { EmailEventFact, TicketFact, WebEventFact } from "../profile/event-facts";
+import type { EmailEventFact, LoyaltyCardFact, TicketFact, WebEventFact } from "../profile/event-facts";
 import type { OrderFact } from "../profile/order-facts";
 
 /** Column types of marts.profile_summary, in the order of ProfileLite. */
@@ -44,6 +44,8 @@ export const TICKET_COLUMNS: Record<keyof TicketFact, string> = {
   ticketId: "VARCHAR", profileId: "VARCHAR", openedDate: "DATE", openedAt: "TIMESTAMP", channel: "VARCHAR", category: "VARCHAR", status: "VARCHAR", csat: "DOUBLE", firstResponseHours: "DOUBLE",
 };
 export const WEB_EVENT_COLUMNS: Record<keyof WebEventFact, string> = { eventId: "VARCHAR", profileId: "VARCHAR", eventDate: "DATE", eventAt: "TIMESTAMP", eventType: "VARCHAR", category: "VARCHAR", device: "VARCHAR" };
+/** Column types of marts.loyalty_cards. The card number stays in staging: it identifies a person. */
+export const LOYALTY_CARD_COLUMNS: Record<keyof LoyaltyCardFact, string> = { profileId: "VARCHAR", joinedOn: "DATE", tier: "VARCHAR", points: "BIGINT", homeStore: "VARCHAR" };
 
 /** Column types of marts.order_facts. */
 export const ORDER_FACT_COLUMNS: Record<keyof OrderFact, string> = {

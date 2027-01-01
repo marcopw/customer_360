@@ -26,6 +26,7 @@ describe("dated views", () => {
       expect(Number((await one(`SELECT count(*) AS n FROM ${role}.email_events`, role)).n)).toBe(src.email_events.length);
       expect(Number((await one(`SELECT count(*) AS n FROM ${role}.support_tickets`, role)).n)).toBe(src.support_tickets.length);
       expect(Number((await one(`SELECT count(*) AS n FROM ${role}.web_events`, role)).n)).toBe(src.web_events.length);
+      expect(Number((await one(`SELECT count(*) AS n FROM ${role}.loyalty_cards`, role)).n)).toBe(src.loyalty_members.length);
     }
   });
   it("add up to the totals already on each customer", async () => {
@@ -54,15 +55,15 @@ describe("dated views", () => {
       const real = cols.map((c) => String(c.c));
       for (const c of v.columns) expect(real, `${v.id}.${c.id}`).toContain(c.id);
       for (const c of v.columns.map((x) => x.id).filter((x) => x !== "campaign_name" && x !== "store_name")) expect(c).not.toMatch(personal);
-      if (["email_events", "support_tickets", "web_events"].includes(v.id)) expect(v.columns.map((c) => c.id).sort()).toEqual(real.sort());
+      if (["email_events", "support_tickets", "web_events", "loyalty_cards"].includes(v.id)) expect(v.columns.map((c) => c.id).sort()).toEqual(real.sort());
     }
   });
   it("follow the relations of the ontology in use", () => {
-    expect(viewsOf(V3).map((v) => v.id)).toEqual(["customers", "order_facts", "email_events", "support_tickets", "web_events"]);
+    expect(viewsOf(V3).map((v) => v.id)).toEqual(["customers", "order_facts", "email_events", "support_tickets", "web_events", "loyalty_cards"]);
     expect(viewsOf(V1).map((v) => v.id)).toEqual(["customers", "order_facts"]);
     expect(viewsOf({ ...V2, relations: V2.relations.filter((x) => x.id !== "customer_receives_email") }).map((v) => v.id)).not.toContain("email_events");
     // an ontology saved before the views existed still gets them
-    expect(viewsOf({ ...V3, views: undefined })).toHaveLength(5);
+    expect(viewsOf({ ...V3, views: undefined })).toHaveLength(6);
   });
   it("makes 'opened an email' a group instead of a request for addresses", async () => {
     const a = await answerDeterministic("How many customers opened an email?", V3, db, "analyst");

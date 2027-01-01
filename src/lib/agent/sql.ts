@@ -11,6 +11,7 @@ import { ORDER_FACT_COLUMNS, PROFILE_COLUMNS } from "../warehouse/agent-columns"
 import { toSnake } from "../warehouse/layers";
 import type { Plan } from "./types";
 import { propertyGrain } from "./validate";
+import { columnType, isRows, rowsColumn, rowsMoment, rowsProblem, rowView, valueKey } from "../ontology/rows";
 
 export interface CompiledQuery {
   sql: string;
@@ -27,6 +28,11 @@ export function columnOf(p: OntProperty): string {
     if (!ORDER_COLS.has(col)) throw new Error(`No order facts column for ${p.id}`);
     return `f.${col}`;
   }
+  if (isRows(p)) {
+    const wrong = rowsProblem(p);
+    if (wrong) throw new Error(`${wrong}.`);
+    return `c.${rowsColumn(p)}`;
+  }
   const col = toSnake(p.binding);
   if (!CUSTOMER_COLS.has(col)) throw new Error(`No customer column for ${p.id}`);
   return `c.${col}`;
@@ -42,6 +48,37 @@ export class Params {
     return `$${k}`;
   }
 }
+
+/**
+ * The customers a query reads: the role's customer view, plus one column for each property that is
+ * worked out from rows (ADR 0053). Rows are brought down to one per customer before the join, so the
+ * join never repeats a customer. View and column names come from the shipped views only.
+ * A customer without rows counts 0, and has no sum, average or latest value.
+ */
+export function customersFrom(role: Role, props: (OntProperty | undefined)[], params: Params): string {
+  const used = [...new Map(props.filter((p): p is OntProperty => !!p && isRows(p)).map((p) => [p.id, p])).values()];
+  if (!used.length) return `${role}.customers`;
+  if (new Set(used.map(valueKey)).size < used.length) throw new Error("Two properties have ids that differ only in underscores. Rename one.");
+  const joins = used.map((p, i) => {
+    const column = columnOf(p).slice(2); // also checks the property
+    const r = p.rows!;
+    const view = rowView(r.view)!;
+    const where = [`${view.key} IS NOT NULL`];
+    // orders leave out cancelled ones unless the property names a status, as everywhere (ADR 0013)
+    if (r.view === "order_facts" && r.where?.column !== "status") where.push("status <> 'cancelled'");
+    if (r.where) where.push(`${r.where.column} = ${params.add(r.where.value)}`);
+    // the latest row that has a value; rows of the same moment are ordered by the value, so the answer is stable
+    const at = rowsMoment(r.view);
+    const text = ["DATE", "TIMESTAMP"].includes(columnType(r.view, r.column ?? ""));
+    const value = r.calc === "count" ? "count(*)" : r.calc === "sum" ? `CAST(sum(${r.column}) AS DOUBLE)` : r.calc === "avg" ? `avg(${r.column})` : `arg_max(${text ? `CAST(${r.column} AS VARCHAR)` : r.column}, row(${at}, CAST(${r.column} AS VARCHAR)))`;
+    return { select: `${r.calc === "count" ? `coalesce(r${i}.v, 0)` : `r${i}.v`} AS ${column}`, join: `LEFT JOIN (SELECT ${view.key} AS id, ${value} AS v FROM ${role}.${view.id} WHERE ${where.join(" AND ")} GROUP BY 1) r${i} ON r${i}.id = b.id` };
+  });
+  return `(SELECT b.*, ${joins.map((j) => j.select).join(", ")} FROM ${role}.customers b ${joins.map((j) => j.join).join(" ")})`;
+}
+
+/** The properties a metric computes on. */
+export const metricProps = (m: OntMetric | undefined, o: Ontology): (OntProperty | undefined)[] =>
+  (!m || m.calc.kind === "count" ? [] : m.calc.kind === "ratio" ? [m.calc.numerator, m.calc.denominator] : [m.calc.property]).map((id) => o.properties.find((p) => p.id === id));
 
 const NUMERIC_OPS = new Set(["=", "!=", ">", ">=", "<", "<="]);
 
@@ -103,7 +140,7 @@ export function compileOrderQuery(plan: Plan, o: Ontology, role: Role, opts: Ord
   const keys = opts.groupBy.map((g, i) => `coalesce(CAST(${columnOf(g)} AS VARCHAR), 'Unknown') AS g${i}`);
   const select = [...keys, `${metricSql(m, o)} AS value`, "count(DISTINCT f.profile_id) AS n", "count(*) AS orders"];
   const usesCustomer = [...opts.conditions.map(({ p }) => p), ...opts.groupBy].some((p) => propertyGrain(p) === "customer");
-  const from = `${role}.order_facts f${usesCustomer ? ` JOIN ${role}.customers c ON c.id = f.profile_id` : ""}`;
+  const from = `${role}.order_facts f${usesCustomer ? ` JOIN ${customersFrom(role, [...opts.conditions.map(({ p }) => p), ...opts.groupBy], params)} c ON c.id = f.profile_id` : ""}`;
   const sql = [
     `SELECT ${select.join(", ")}`,
     `FROM ${from}`,
@@ -142,9 +179,9 @@ const groupKey = (p: OntProperty, alias = "c") => `coalesce(CAST(${alias}.${bare
 const dir = (o: "asc" | "desc") => (o === "asc" ? "ASC" : "DESC");
 
 /** WITH base (conditions) and sel (after the top-share operator, ties broken by id like the ranking). */
-function selection(role: Role, scope: CustomerScope, params: Params): string {
+function selection(customers: string, scope: CustomerScope, params: Params): string {
   const where = scope.conditions.map(({ p, c }) => conditionSql(p, c, params));
-  const base = `base AS (SELECT c.* FROM ${role}.customers c${where.length ? ` WHERE ${where.join(" AND ")}` : ""})`;
+  const base = `base AS (SELECT c.* FROM ${customers} c${where.length ? ` WHERE ${where.join(" AND ")}` : ""})`;
   const s = scope.share;
   if (!s) return `WITH ${base}, sel AS (SELECT * FROM base)`;
   const col = `c.${bare(columnOf(s.p))}`;
@@ -165,16 +202,20 @@ export function compileCustomerQuery(plan: Plan, o: Ontology, role: Role, scope:
     return `coalesce(${metricSql(m, o)}, 0) AS value`;
   };
   const den = () => (m?.calc.kind === "ratio" ? `, coalesce(sum(${columnOf(o.properties.find((p) => p.id === (m.calc as { denominator: string }).denominator)!)}), 0) AS den` : "");
+  const by = "by" in q ? [q.by].flat() : [];
+  const fields = (plan.fields ?? []).map((id) => o.properties.find((p) => p.id === id));
+  const used = q.kind === "total" ? metricProps(m, o) : [...scope.conditions.map(({ p }) => p), scope.share?.p, scope.share?.group, ...by, "group" in q ? q.group : undefined, ...metricProps(m, o), ...fields];
+  const customers = customersFrom(role, used, params);
   let sql: string;
   switch (q.kind) {
     case "total":
-      sql = `SELECT ${value()}, count(*) AS n FROM ${role}.customers c`;
+      sql = `SELECT ${value()}, count(*) AS n FROM ${customers} c`;
       break;
     case "lookup":
-      sql = `SELECT * FROM ${role}.customers c WHERE c.id = ${params.add(q.id)}`;
+      sql = `SELECT * FROM ${customers} c WHERE c.id = ${params.add(q.id)}`;
       break;
     default: {
-      const sel = selection(role, scope, params);
+      const sel = selection(customers, scope, params);
       if (q.kind === "aggregate") sql = `${sel} SELECT ${value()}, count(*) AS n${den()} FROM sel c`;
       else if (q.kind === "group") {
         const keys = q.by.map((g, i) => `${groupKey(g)} AS g${i}`);
@@ -196,4 +237,10 @@ export function compileCustomerQuery(plan: Plan, o: Ontology, role: Role, scope:
     }
   }
   return { sql, params: params.values };
+}
+
+/** The values of row properties for every customer, for screens that filter customers themselves. */
+export function compileRowValues(props: OntProperty[], role: Role): CompiledQuery {
+  const params = new Params();
+  return { sql: `SELECT c.id, ${props.map(columnOf).join(", ")} FROM ${customersFrom(role, props, params)} c`, params: params.values };
 }

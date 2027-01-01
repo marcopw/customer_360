@@ -148,7 +148,9 @@ export function analyze(ast: { statements?: unknown[] }, o: Ontology, placeholde
   for (const m of o.metrics) {
     if (m.calc.kind === "count" || m.calc.kind === "ratio") continue;
     const property = m.calc.property;
-    const id = columnId(o.properties.find((p) => p.id === property)?.binding ?? "");
+    const p = o.properties.find((x) => x.id === property);
+    if (!p) continue;
+    const id = columnId(p);
     if (!metricOf.has(`${m.calc.kind} ${id}`)) metricOf.set(`${m.calc.kind} ${id}`, m);
   }
 

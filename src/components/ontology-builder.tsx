@@ -5,16 +5,19 @@ import { useMemo, useState } from "react";
 import {
   BINDINGS,
   PLANNED,
+  ROWS,
   type Condition,
   type OntClass,
   type OntMetric,
   type OntProperty,
   type OntRanking,
   type OntRelation,
+  type OntRows,
   type OntSegment,
   type Ontology,
   type Op,
 } from "@/lib/ontology/types";
+import { classView, columnsFor, narrowingColumns, ROW_CALCS, ROW_VIEWS, rowsDatatype, rowsWords, rowView } from "@/lib/ontology/rows";
 import { relationPath } from "@/lib/ontology/utils";
 import { toSnake } from "@/lib/warehouse/layers";
 import { Badge } from "./ui";
@@ -111,6 +114,86 @@ export function ConditionBuilder({ ont, value, onChange, empty = "No conditions 
   );
 }
 
+/** Which governed view holds the rows of a class. Raw tables are not offered: they hold personal data and duplicates. */
+export function ViewSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <Field label="Rows come from" hint={rowView(value)?.description ?? "Pick a view to use its columns in the properties of this class. Without one, properties can only use the customer summary or stay planned."}>
+      <select value={value} onChange={(e) => onChange(e.target.value)} className={input}>
+        <option value="">No view</option>
+        {ROW_VIEWS.map((v) => (
+          <option key={v.id} value={v.id}>
+            {v.label} ({v.id})
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
+/** How the rows of the class become one value per customer. */
+function RowsBuilder({ value, onChange }: { value: OntRows; onChange: (r: OntRows) => void }) {
+  const view = rowView(value.view)!;
+  const narrow = narrowingColumns(view);
+  const setCalc = (calc: OntRows["calc"]) => {
+    const columns = columnsFor(view, calc);
+    const column = columns.some((c) => c.id === value.column) ? value.column : columns[0]?.id;
+    onChange({ view: value.view, calc, ...(column ? { column } : {}), ...(value.where ? { where: value.where } : {}) });
+  };
+  const setWhere = (column: string) => {
+    const rest: OntRows = { view: value.view, calc: value.calc, ...(value.column ? { column: value.column } : {}) };
+    const first = narrow.find((c) => c.id === column)?.values?.[0];
+    onChange(first ? { ...rest, where: { column, value: first } } : rest);
+  };
+  return (
+    <div className="flex flex-col gap-2 md:col-span-3">
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label="One value per customer">
+          <select value={value.calc} onChange={(e) => setCalc(e.target.value as OntRows["calc"])} className={input}>
+            {ROW_CALCS.filter((c) => c.id === "count" || columnsFor(view, c.id).length).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {value.calc !== "count" && (
+          <Field label="Of column">
+            <select value={value.column} onChange={(e) => onChange({ ...value, column: e.target.value })} className={input}>
+              {columnsFor(view, value.calc).map((c) => (
+                <option key={c.id}>{c.id}</option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {narrow.length > 0 && (
+          <Field label="Only rows where">
+            <select value={value.where?.column ?? ""} onChange={(e) => setWhere(e.target.value)} className={input}>
+              <option value="">All rows</option>
+              {narrow.map((c) => (
+                <option key={c.id}>{c.id}</option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {value.where && (
+          <Field label="Is">
+            <select value={value.where.value} onChange={(e) => onChange({ ...value, where: { ...value.where!, value: e.target.value } })} className={input}>
+              {narrow.find((c) => c.id === value.where!.column)?.values?.map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+          </Field>
+        )}
+      </div>
+      <p className="rounded-lg bg-panel px-2.5 py-1.5 font-mono text-[12px] text-fg">= {rowsWords(value)}, per customer</p>
+      <p className="text-[11.5px] leading-snug text-faint">
+        {value.calc === "count" ? "Customers without rows count 0." : "Customers without rows have no value."}
+        {value.view === "order_facts" && value.where?.column !== "status" ? " Cancelled orders are left out." : ""}
+      </p>
+    </div>
+  );
+}
+
 const TITLES: Record<CreatableKey, string> = {
   classes: "New class (a thing the business talks about)",
   properties: "New property (an attribute, bound to a column or planned)",
@@ -140,6 +223,7 @@ export function Creator({
   // class
   const [owner, setOwner] = useState("");
   const [tables, setTables] = useState("");
+  const [view, setView] = useState("");
   const [linkTo, setLinkTo] = useState("customer");
   const [linkVerb, setLinkVerb] = useState("has");
   // relation
@@ -149,6 +233,7 @@ export function Creator({
   // property
   const [classId, setClassId] = useState("customer");
   const [binding, setBinding] = useState<string>(PLANNED);
+  const [rows, setRows] = useState<OntRows | null>(null);
   const [datatype, setDatatype] = useState<OntProperty["datatype"]>("number");
   const [pii, setPii] = useState<OntProperty["pii"]>("none");
   const [filterable, setFilterable] = useState(true);
@@ -168,12 +253,23 @@ export function Creator({
 
   const usedBindings = useMemo(() => new Set(ont.properties.map((p) => p.binding)), [ont]);
 
+  const classRows = classView(ont.classes.find((c) => c.id === classId));
+  const pickClass = (id: string) => {
+    setClassId(id);
+    const v = classView(ont.classes.find((c) => c.id === id));
+    setRows(v ? { view: v.id, calc: "count" } : null);
+  };
+  const pickBinding = (b: string) => {
+    setRows(b === ROWS && classRows ? { view: classRows.id, calc: "count" } : null);
+    if (b !== ROWS) setBinding(b);
+  };
+
   const submit = () => {
     if (!label.trim()) return setErr("Give it a name people would recognise.");
     const id = slugId(label, ont);
     const synonyms = splitList(syns);
     if (tab === "classes") {
-      const el: OntClass = { id, label: label.trim(), synonyms, description: desc, owner: owner || "Unassigned", sourceTables: tables.split(",").map((t) => t.trim()).filter(Boolean) };
+      const el: OntClass = { id, label: label.trim(), synonyms, description: desc, owner: owner || "Unassigned", sourceTables: tables.split(",").map((t) => t.trim()).filter(Boolean), ...(view ? { view } : {}) };
       const out: { key: CreatableKey; el: NewElement }[] = [{ key: "classes", el }];
       if (linkTo) out.push({ key: "relations", el: { id: `${linkTo}_${linkVerb.replace(/\W+/g, "_")}_${id}`, from: linkTo, to: id, label: linkVerb || "has", synonyms: [], cardinality: "1:n" } });
       return onCreate(out);
@@ -181,6 +277,11 @@ export function Creator({
     if (tab === "relations") {
       if (from === to) return setErr("Pick two different classes.");
       return onCreate([{ key: "relations", el: { id: slugId(`${from}_${label}_${to}`, ont), from, to, label: label.trim(), synonyms, cardinality: card } }]);
+    }
+    if (tab === "properties" && rows) {
+      const type = rowsDatatype(rows);
+      const values = rows.calc === "latest" ? rowView(rows.view)?.columns.find((c) => c.id === rows.column)?.values : undefined;
+      return onCreate([{ key: "properties", el: { id, classId, label: label.trim(), synonyms, description: desc || `${rowsWords(rows)}, per customer`, binding: ROWS, rows, datatype: type, pii: "none", filterable, groupable: groupable && type !== "number", ...(values ? { values } : {}) } }]);
     }
     if (tab === "properties") {
       return onCreate([
@@ -277,6 +378,7 @@ export function Creator({
           <Field label="Owner">
             <input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. E-commerce" className={input} />
           </Field>
+          <ViewSelect value={view} onChange={setView} />
           <Field label="Source tables" hint="Documentation only: naming a table here does not add its columns. Leave empty if the data does not exist yet.">
             <input value={tables} onChange={(e) => setTables(e.target.value)} placeholder="raw.shop_reviews" className={input} />
           </Field>
@@ -303,10 +405,11 @@ export function Creator({
 
       {tab === "properties" && (
         <div className="grid gap-3 md:grid-cols-3">
-          <Field label="Belongs to">{classSelect(classId, setClassId, "Class")}</Field>
-          <Field label="Bound to column" hint={binding === PLANNED ? "Columns come from the customer summary table (profile_summary), whatever the class. Is yours missing? Keep it planned: the agent knows the word but abstains until the column is added to that table." : `Reads marts.profile_summary.${toSnake(binding)}, one value per customer.`}>
-            <select value={binding} onChange={(e) => setBinding(e.target.value)} className={input}>
+          <Field label="Belongs to">{classSelect(classId, pickClass, "Class")}</Field>
+          <Field label="Bound to column" hint={rows ? `One row per entry in ${rows.view}. Say below how they become one value per customer.` : binding === PLANNED ? "Columns come from the customer summary table (profile_summary), or from the view of the class. Is yours missing? Keep it planned: the agent knows the word but abstains until the column is added." : `Reads marts.profile_summary.${toSnake(binding)}, one value per customer.`}>
+            <select value={rows ? ROWS : binding} onChange={(e) => pickBinding(e.target.value)} className={input}>
               <option value={PLANNED}>Planned (no column yet)</option>
+              {classRows && <option value={ROWS}>{classRows.label}: rows of this class</option>}
               {BINDINGS.map((b) => (
                 <option key={b} value={b}>
                   {b}
@@ -315,24 +418,29 @@ export function Creator({
               ))}
             </select>
           </Field>
-          <Field label="Data type">
-            <select value={datatype} onChange={(e) => setDatatype(e.target.value as OntProperty["datatype"])} className={input}>
-              {(["number", "string", "boolean", "enum", "list"] as const).map((d) => (
-                <option key={d}>{d}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Personal data">
-            <select value={pii} onChange={(e) => setPii(e.target.value as OntProperty["pii"])} className={input}>
-              <option value="none">none</option>
-              <option value="pii">pii (masked by policy)</option>
-              <option value="sensitive">sensitive</option>
-            </select>
-          </Field>
+          {!rows && (
+            <>
+              <Field label="Data type">
+                <select value={datatype} onChange={(e) => setDatatype(e.target.value as OntProperty["datatype"])} className={input}>
+                  {(["number", "string", "boolean", "enum", "list"] as const).map((d) => (
+                    <option key={d}>{d}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Personal data">
+                <select value={pii} onChange={(e) => setPii(e.target.value as OntProperty["pii"])} className={input}>
+                  <option value="none">none</option>
+                  <option value="pii">pii (masked by policy)</option>
+                  <option value="sensitive">sensitive</option>
+                </select>
+              </Field>
+            </>
+          )}
+          {rows && <RowsBuilder value={rows} onChange={setRows} />}
           <label className="flex items-center gap-2 self-end pb-2 text-fg">
             <input type="checkbox" checked={filterable} onChange={(e) => setFilterable(e.target.checked)} className="accent-[#e5218f]" /> Can filter on it
           </label>
-          <label className="flex items-center gap-2 self-end pb-2 text-fg">
+          <label className={`flex items-center gap-2 self-end pb-2 text-fg ${rows && rowsDatatype(rows) === "number" ? "hidden" : ""}`}>
             <input type="checkbox" checked={groupable} onChange={(e) => setGroupable(e.target.checked)} className="accent-[#e5218f]" /> Can group by it
           </label>
         </div>
