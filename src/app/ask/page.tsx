@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { AgentChat } from "@/components/agent-chat";
 import { Badge, PageHeader } from "@/components/ui";
 
@@ -25,7 +26,9 @@ export default function AskPage() {
         <Badge tone="brand">Cites its sources</Badge>
         <Badge tone="warn">Policy-enforced</Badge>
       </PageHeader>
-      <AgentChat suggestions={SUGGESTIONS} />
+      <Suspense>
+        <AgentChat suggestions={SUGGESTIONS} />
+      </Suspense>
       <p className="mt-4 text-[12.5px] text-faint">Try switching the ontology to Level 1 in the top bar and asking the same question, or switch your role to Data steward and ask for an email address.</p>
     </div>
   );

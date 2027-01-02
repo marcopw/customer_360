@@ -7,17 +7,15 @@
 import clsx from "clsx";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { eur, num, pct } from "@/lib/money";
 import type { Incident } from "@/lib/quality/monitor";
-import { APPROVER_ROLES } from "@/lib/strategy/drafts";
 import type { GoalForecast } from "@/lib/strategy/forecast";
-import { acceptGap, type GoalReview, loadReviews, reviewFor } from "@/lib/strategy/goal-review";
 import type { GoalScope, GoalView } from "@/lib/strategy/goal";
 import { day, goalHeadline, STATUS } from "@/lib/strategy/goal-words";
 import type { LeverView, TreeArtifact, TreeBox } from "@/lib/strategy/tree";
 import { goalPctLabel, type StrategyModel } from "@/lib/strategy/types";
-import { useApp } from "./providers";
+import { Attention } from "./attention";
 import { IncidentNote, LINK, Loading, ModelBadges } from "./strategy-parts";
 import { Badge, Card, Meter, PageHeader } from "./ui";
 import { useStrategy } from "./use-strategy";
@@ -36,11 +34,6 @@ export function Scorecard({ shipped, shippedModel, incidents }: { shipped: TreeA
   const g = s.tree.goal;
   const snap = s.tree.snapshots.find((x) => x.scope === scope && x.weeks === WEEKS && x.compare === "last_year")!;
   const root = snap.boxes.find((b) => b.kind === "outcome")!;
-  const atRisk = g.forecast !== null && g.forecast !== undefined && g.forecast.status !== "on_track";
-  const proposed = s.log.decisions.filter((d) => d.status === "proposed").length;
-  const today = new Date().toISOString().slice(0, 10);
-  const due = s.log.decisions.filter((d) => d.status === "approved" && d.plan.review <= today);
-  const paused = s.tree.levers.flatMap((l) => l.countries.filter((c) => c.status === "paused" && (scope === "All" || c.country === scope)).map((c) => ({ lever: l, country: c.country })));
   const scopeName = (code: string) => (code === "All" ? "All countries" : (s.tree.countries.find((c) => c.code === code)?.name ?? code));
   return (
     <div>
@@ -70,30 +63,7 @@ export function Scorecard({ shipped, shippedModel, incidents }: { shipped: TreeA
         </Card>
       )}
       <Card className="mt-6" title="Needs attention">
-        <ul className="divide-y divide-line text-[14px] text-fg">
-          {atRisk && <GapRow key={`${s.model.id}-${s.tree.asOf}`} goal={g} forecast={g.forecast!} modelId={s.model.id} asOf={s.tree.asOf} unit={root.unit} />}
-          {proposed > 0 && (
-            <li className="py-2.5">
-              {proposed === 1 ? "One decision waits" : `${proposed} decisions wait`} for approval. <Link href="/strategy/plan?view=decisions" className={LINK}>Decide</Link>
-            </li>
-          )}
-          {due.map((d) => (
-            <li key={d.id} className="py-2.5">
-              {d.option.label} in {d.plan.audience.map((a) => a.country).join(" and ")} is due for review since {day(d.plan.review)}. <Link href="/strategy/plan" className={LINK}>Read the result</Link>
-            </li>
-          ))}
-          {incidents.map((i) => (
-            <li key={i.id} className="py-2.5">
-              {i.title}. {i.resolution.replace(/^Open: (.)/, (_, c: string) => c.toUpperCase())} <Link href="/quality#incidents" className={LINK}>Open data quality</Link>
-            </li>
-          ))}
-          {paused.map((p) => (
-            <li key={`${p.lever.id}-${p.country}`} className="py-2.5">
-              {p.lever.label} is paused in {scopeName(p.country)}. <Link href={`/strategy/plan?view=options&country=${encodeURIComponent(scopeName(p.country))}`} className={LINK}>Weigh the options there</Link>
-            </li>
-          ))}
-          {!atRisk && proposed === 0 && due.length === 0 && incidents.length === 0 && paused.length === 0 && <li className="py-2.5 text-muted">Nothing needs a decision today.</li>}
-        </ul>
+        <Attention s={s} scope={scope} incidents={incidents} />
       </Card>
     </div>
   );
@@ -109,61 +79,6 @@ function Replay({ forecast: f }: { forecast: GoalForecast }) {
       <b className="text-fg">How good is this forecast?</b> The same method was replayed on {f.replays.length} earlier periods of this length, seeing only the data of that day. It ended between {side(low)} and {side(high)}, and the largest miss sets the range.
       On average it missed by {pct(f.averageMiss, 0)}, where repeating last year would have missed by {pct(f.lastYearMiss, 0)}. The periods overlap, so they count for less than {f.replays.length} separate tests. Campaigns you plan are not in the forecast.
     </p>
-  );
-}
-
-/** At risk or off track asks for a decision: a lever, another goal, or accepting the gap with a reason. */
-function GapRow({ goal, forecast: f, modelId, asOf, unit }: { goal: GoalView; forecast: GoalForecast; modelId: string; asOf: string; unit: TreeBox["unit"] }) {
-  const { role } = useApp();
-  const [reviews, setReviews] = useState<GoalReview[]>([]);
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    try {
-      setReviews(loadReviews(window.localStorage));
-    } catch {
-      // private mode: nothing was accepted
-    }
-  }, []);
-  const target = goal.scopes[0].target;
-  const gap = f.total - target;
-  const accepted = reviewFor(reviews, { modelId, asOf, status: f.status });
-  const accept = () => {
-    const r = acceptGap(window.localStorage, { modelId, asOf, status: f.status, forecast: f.total, target, reason, by: role });
-    setReviews(r.reviews);
-    setError(r.error ?? null);
-    if (!r.error) setOpen(false);
-  };
-  return (
-    <li className="py-2.5">
-      The goal is {STATUS[f.status].label.toLowerCase()}: the forecast ends {whole(unit, Math.abs(gap))} {gap < 0 ? "below" : "above"} it, and {STATUS[f.status].why}.{" "}
-      {accepted ? (
-        <span className="text-muted">Accepted by the {accepted.by} on {day(accepted.at.slice(0, 10))}: {accepted.reason}</span>
-      ) : (
-        <>
-          <Link href="/strategy/plan?view=options" className={LINK}>Weigh the levers</Link>, <Link href="/strategy/setup" className={LINK}>change the goal</Link>
-          {APPROVER_ROLES.includes(role) ? (
-            <>
-              {" "}or <button type="button" className={LINK} aria-expanded={open} onClick={() => setOpen((v) => !v)}>accept the gap</button>
-            </>
-          ) : (
-            <span className="text-muted">. A {APPROVER_ROLES.join(" or ")} can also accept the gap with a reason</span>
-          )}
-          .
-        </>
-      )}
-      {open && !accepted && (
-        <div className="mt-3 flex flex-wrap items-end gap-3">
-          <label className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
-            <span className="text-[13px] font-bold text-muted">Why is this acceptable?</span>
-            <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} className="h-11 rounded-xl border-2 border-fg/30 bg-panel px-3 text-[16px] outline-none focus:border-fg" />
-          </label>
-          <button type="button" onClick={accept} className="h-11 rounded-xl border-2 border-fg bg-yellow px-4 font-bold text-fg">Save the reason</button>
-          {error && <p role="alert" className="w-full text-[13.5px] text-fg">{error}.</p>}
-        </div>
-      )}
-    </li>
   );
 }
 

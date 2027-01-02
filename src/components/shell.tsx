@@ -1,17 +1,19 @@
 "use client";
 
 import clsx from "clsx";
-import { BookOpenCheck, Boxes, Database, FlaskConical, GitMerge, Home, LayoutGrid, Layers, Menu, MessageSquareText, Network, Gauge, GitFork, ListChecks, ShieldCheck, SlidersHorizontal, Upload, Sparkles, SquareTerminal, Target, Users, X, type LucideIcon } from "lucide-react";
+import { BookOpenCheck, Boxes, Database, FlaskConical, GitMerge, Home, Info, LayoutGrid, Layers, Menu, MessageSquareText, Network, Gauge, GitFork, ListChecks, ShieldCheck, SlidersHorizontal, Upload, Sparkles, SquareTerminal, Target, Users, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { GROUPS, SCREENS, questionById, screenFor } from "@/lib/architecture";
 import type { Role } from "@/lib/ontology/types";
 import { REPO_URL } from "@/lib/site";
 import { useApp } from "./providers";
+import { RouteBar } from "./route-bar";
 
 const ICONS: Record<string, LucideIcon> = {
-  "/": Home,
+  "/today": Home,
+  "/about": Info,
   "/architecture": LayoutGrid,
   "/strategy": Gauge,
   "/strategy/tree": GitFork,
@@ -76,7 +78,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           {g.group && <p className="mb-2 px-3 text-[11px] font-bold uppercase tracking-[0.16em] text-muted">{g.group}</p>}
           <ul className="flex flex-col gap-0.5">
             {g.items.map((it) => {
-              const active = it.href === (path === "/" ? "/" : screenFor(path)?.href);
+              const active = it.href === screenFor(path)?.href;
               const Icon = it.icon;
               return (
                 <li key={it.href}>
@@ -100,6 +102,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
       ))}
     </nav>
   );
+
+  // The cover is a page for visitors, outside the app.
+  if (path === "/") return <>{children}</>;
 
   return (
     <div className="min-h-screen">
@@ -166,6 +171,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <footer className="mx-auto max-w-[1400px] px-4 pb-10 text-[12px] font-medium text-muted md:px-8">
           All data is synthetic and generated from a fixed seed. Kestrel Outdoor B.V. is a fictional company. MIT licensed.
         </footer>
+        <Suspense>
+          <RouteBar />
+        </Suspense>
       </div>
     </div>
   );
@@ -173,7 +181,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
 function Brand({ compact, onClick }: { compact?: boolean; onClick?: () => void }) {
   return (
-    <Link href="/" onClick={onClick} className="flex items-center gap-2.5 px-2">
+    <Link href="/today" onClick={onClick} className="flex items-center gap-2.5 px-2">
       <svg width="34" height="30" viewBox="0 0 34 30" aria-hidden>
         <circle cx="12" cy="13" r="10" fill="#ff48b0" style={{ mixBlendMode: "multiply" }} />
         <circle cx="21" cy="11" r="9" fill="#00a7b5" style={{ mixBlendMode: "multiply" }} />
@@ -207,7 +215,7 @@ function AnswersLine({ path }: { path: string }) {
     <p className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-medium text-muted">
       <span className="font-bold uppercase tracking-[0.12em] text-fg">Answers</span>
       {screen.answers.map((id) => (
-        <Link key={id} href={`/#${id.toLowerCase()}`} className="hover:text-fg hover:underline">
+        <Link key={id} href={`/about#${id.toLowerCase()}`} className="hover:text-fg hover:underline">
           <span className="mr-1 rounded-full bg-yellow px-1.5 py-0.5 text-[11.5px] font-bold text-fg">{id}</span>
           {questionById(id).question}
         </Link>

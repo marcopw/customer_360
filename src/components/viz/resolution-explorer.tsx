@@ -58,7 +58,7 @@ export function PairExplorer({ data, weights, threshold, use }: { data: LinkageP
   return (
     <div className="flex flex-col gap-6">
       <div className="grid gap-6 xl:grid-cols-5">
-        <div className="xl:col-span-3">
+        <div className="min-w-0 xl:col-span-3">
           <p className="mb-1 text-[13px] font-medium text-fg">Candidate pairs by match weight</p>
           <p className="mb-2 text-[12px] text-muted">
             Colour comes from the synthetic answer key, which the model never saw. Pairs right of the line are merged. The model separates the two groups without a single label.
@@ -82,7 +82,7 @@ export function PairExplorer({ data, weights, threshold, use }: { data: LinkageP
           <p className="mt-1 text-[11.5px] text-faint">Square-root vertical scale so the small groups stay visible. Hover a bar for exact counts.</p>
         </div>
 
-        <div className="xl:col-span-2">
+        <div className="min-w-0 xl:col-span-2">
           <p className="mb-1 text-[13px] font-medium text-fg">Pairs near the threshold</p>
           <p className="mb-2 text-[12px] text-muted">These are the calls a data steward would review. Click one to see why it scored as it did.</p>
           <ul className="flex max-h-[300px] flex-col gap-1.5 overflow-y-auto scrollbar-thin pr-1">

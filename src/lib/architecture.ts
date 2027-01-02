@@ -1,5 +1,5 @@
 /**
- * One description of the application, read by the menu, the home page, the "Answers question"
+ * One description of the application, read by the menu, the about page, the "Answers question"
  * line on every page and the architecture page. Change it here and all four stay in step.
  */
 
@@ -52,9 +52,10 @@ export interface Screen {
   technical: string;
 }
 
-/** Every page, in menu order. */
+/** Every page inside the app, in menu order. The cover at / is outside it. */
 export const SCREENS: Screen[] = [
-  { href: "/", label: "The story", group: "start", answers: [], business: "The problem, the eight questions and what fragmentation costs.", technical: "Server component reading pipeline artifacts." },
+  { href: "/today", label: "Today", group: "start", answers: [], business: "Where the goal stands, what needs a decision and what the last week brought.", technical: "Goal view, decision log and weekly brief, from the same artifacts as the scorecard." },
+  { href: "/about", label: "About this project", group: "start", answers: [], business: "The problem, the eight questions and what fragmentation costs.", technical: "Server component reading pipeline artifacts." },
   { href: "/architecture", label: "How it's built", group: "start", answers: [], business: "How the parts fit together, for business and technical readers.", technical: "Generated from src/lib/architecture.ts." },
   { href: "/strategy", label: "Scorecard", group: "strategy", answers: ["Q8"], business: "The goal, how far along it is, the drivers behind it and what needs attention.", technical: "Goal over its own period (src/lib/strategy/goal.ts), driver snapshots, open incidents on the order feed." },
   { href: "/strategy/tree", label: "Driver tree", group: "strategy", answers: ["Q8", "Q5", "Q6"], business: "Where the revenue change comes from, which levers can move it, and why a number moved.", technical: "Strategy model over weekly facts: decompose shares, normal-range flags, lever scope and the why playbook." },
@@ -76,7 +77,7 @@ export const SCREENS: Screen[] = [
 ];
 
 /** The screen a path belongs to: the longest match, so /strategy/plan is the plan and not the scorecard. */
-export const screenFor = (path: string) => SCREENS.filter((s) => s.href !== "/" && (path === s.href || path.startsWith(`${s.href}/`))).sort((a, b) => b.href.length - a.href.length)[0];
+export const screenFor = (path: string) => SCREENS.filter((s) => path === s.href || path.startsWith(`${s.href}/`)).sort((a, b) => b.href.length - a.href.length)[0];
 
 export type Status = "built" | "phase 2" | "phase 3";
 
