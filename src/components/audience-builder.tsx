@@ -379,7 +379,7 @@ export function AudienceBuilder() {
           <p className="mt-0.5 text-[15px] font-bold leading-snug text-fg">{describeAudience(def, ontology)}</p>
           {why && <p className="mt-1.5 text-[13px] text-fg">{why}</p>}
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Stat label="Matching profiles" value={num(result.base.length)} sub={`${num(result.sourceRecords)} source records behind the eligible ones`} />
           <Stat label="Ready to activate" value={num(finalSize)} sub={channel === "email" ? `${num(result.removedConsent)} removed for consent` : channel === "direct_mail" ? `${num(result.householdsMerged)} household duplicates folded` : "with a matchable email"} tone="brand" />
           <Stat label="Audience lifetime value" value={eur(result.value)} sub="Sum of CLV across the eligible audience" />

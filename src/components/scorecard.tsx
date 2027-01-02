@@ -59,7 +59,7 @@ export function Scorecard({ shipped, shippedModel, incidents }: { shipped: TreeA
         <Card className="min-w-0 xl:col-span-2" title={`Goal · ${scopeName(scope).toLowerCase().replace(/^./, (x) => x.toUpperCase())}`} action={<Link href="/strategy/setup" className={clsx(LINK, "text-[13.5px]")}>Change the goal</Link>}>
           <GoalCard goal={g} at={g.scopes.find((x) => x.scope === scope)} forecast={scope === "All" ? g.forecast : null} unit={root.unit} />
         </Card>
-        <Card className="min-w-0 xl:col-span-3" title="What drives it" subtitle={`The last ${WEEKS} weeks against the same weeks last year. The signal says if they are outside the normal range of the 26 weeks before.`}>
+        <Card className="min-w-0 xl:col-span-3" title="What drives it" subtitle={`The last ${WEEKS} weeks, compared in two ways: with the same weeks last year, and with the normal range of the 26 weeks before. A driver can be up on last year and still below recent weeks.`}>
           <Drivers boxes={snap.boxes.filter((b) => b.kind !== "outcome")} levers={s.tree.levers} scope={scope} />
         </Card>
       </div>
@@ -204,6 +204,9 @@ function GoalCard({ goal, at, forecast, unit }: { goal: GoalView; at: GoalScope 
             <p className="mt-1.5 text-[14px] text-muted">
               forecast, between {fmt(unit, forecast.low)} and {fmt(unit, forecast.high)}. {STATUS[forecast.status].label}, because {STATUS[forecast.status].why}.
             </p>
+            <p className="mt-1.5 text-[14px] text-muted">
+              This looks ahead to the end of the goal. For the pace of the last weeks, see the <Link href="/strategy/tree" className={LINK}>driver tree</Link>.
+            </p>
           </>
         ) : (
           <p className="text-[13.5px] text-muted">
@@ -220,7 +223,7 @@ function Drivers({ boxes, levers, scope }: { boxes: TreeBox[]; levers: LeverView
     <div className="scrollbar-thin overflow-x-auto">
       <table className="w-full text-left sm:min-w-[560px] text-[14px]">
         <thead className="border-b-2 border-fg text-[12.5px] text-muted">
-          <tr>{["Driver", "Now", "Change", "Signal", "Levers"].map((h) => <th key={h} scope="col" className={clsx("py-2 pr-3 font-bold", h === "Levers" && "hidden sm:table-cell")}>{h}</th>)}</tr>
+          <tr>{["Driver", "Now", "Against last year", "Against recent weeks", "Levers"].map((h) => <th key={h} scope="col" className={clsx("py-2 pr-3 font-bold", h === "Levers" && "hidden sm:table-cell")}>{h}</th>)}</tr>
         </thead>
         <tbody className="divide-y divide-line">
           {boxes.map((b) => {
@@ -236,7 +239,7 @@ function Drivers({ boxes, levers, scope }: { boxes: TreeBox[]; levers: LeverView
                   <>
                     <td className="py-2.5 pr-3 tabular-nums">{fmt(b.unit, b.value)}</td>
                     <td className="py-2.5 pr-3 tabular-nums">{signed(b.compare ? b.value / b.compare - 1 : null)}</td>
-                    <td className="py-2.5 pr-3">{b.flag === "high" ? <Badge tone="good">Above</Badge> : b.flag === "low" ? <Badge tone="warn">Below</Badge> : <Badge>Normal</Badge>}</td>
+                    <td className="py-2.5 pr-3">{b.flag === "high" ? <Badge tone="good">Above normal</Badge> : b.flag === "low" ? <Badge tone="warn">Below normal</Badge> : <Badge>Normal</Badge>}</td>
                   </>
                 )}
                 <td className="hidden py-2.5 text-[13.5px] text-muted sm:table-cell">{mine.map((l) => l.label).join(", ") || "None"}</td>

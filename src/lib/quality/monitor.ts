@@ -62,7 +62,7 @@ const SCENARIOS: Scenario[] = [
     day: 9,
     table: "shop_customers",
     title: "Phone numbers lost their country prefix",
-    rootCause: "Checkout form release 4.12 stripped the leading 0 and +44 from phone numbers.",
+    rootCause: "Checkout form release 4.12 stripped the leading 0 and the +31, +32 and +49 prefixes from phone numbers.",
     resolution: "Form validation rolled back; 212 records re-standardised from the raw layer.",
     apply: (rows) => rows.map((r, i) => (i % 10 < 7 && r.phone ? { ...r, phone: String(r.phone).replace(/\D/g, "").slice(-9) } : r)),
   },

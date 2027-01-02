@@ -418,7 +418,8 @@ export function DriverTree({ artifact, initial, model }: { artifact: TreeArtifac
           </span>
           <span className="text-[13px] leading-snug">
             {goal.gapEur >= 0 ? "ahead of" : "behind"} the goal&apos;s growth over these {weeks} weeks.{" "}
-            {goal.drag ? <>Biggest drag: <b>{goal.drag.label.toLowerCase()}</b> ({eur(goal.drag.euro)}).</> : "No part of the tree is dragging."}
+            {goal.drag ? <>Biggest drag: <b>{goal.drag.label.toLowerCase()}</b> ({eur(goal.drag.euro)}).</> : "No part of the tree fell against last year."}{" "}
+            This looks back. <Link href="/strategy" className="font-bold underline decoration-pink decoration-2 underline-offset-4">The scorecard</Link> looks ahead to the end of the goal.
           </span>
         </div>
       </section>
