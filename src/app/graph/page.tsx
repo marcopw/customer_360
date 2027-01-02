@@ -1,19 +1,14 @@
 import type { Metadata } from "next";
 import { GraphExplorer } from "@/components/graph-explorer";
-import { Badge, PageHeader } from "@/components/ui";
+import { PageHeader } from "@/components/ui";
+import { howFor } from "@/lib/server/how";
 
 export const metadata: Metadata = { title: "Knowledge graph" };
 
 export default function GraphPage() {
   return (
     <div>
-      <PageHeader
-        eyebrow="Grounded AI"
-        title="A knowledge graph shaped by the ontology"
-        lead="Golden profiles, their source records, purchases, interactions and households form a graph. The ontology decides which nodes and relationships exist: choose Level 1 above and watch whole parts of the graph, and the questions that depend on them, disappear."
-      >
-        <Badge tone="violet">Ontology-gated</Badge>
-      </PageHeader>
+      <PageHeader title="Knowledge graph" lead="How customers, purchases, contacts and households connect." how={howFor("/graph")} />
       <GraphExplorer />
     </div>
   );

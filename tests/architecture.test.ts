@@ -1,7 +1,10 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ALL_COMPONENTS, MENU, menuAt, OPENED_FROM, QUESTIONS, screenFor, SCREENS } from "@/lib/architecture";
+import { HOW_SCREENS } from "@/lib/server/how";
+
+vi.mock("server-only", () => ({}));
 
 describe("application description", () => {
   it("only refers to components that exist", async () => {
@@ -38,6 +41,15 @@ describe("application description", () => {
     expect(menuAt("/graph")).toMatchObject({ entry: { label: "Data" }, child: { label: "Definitions" } });
     expect(menuAt("/strategy/setup")).toMatchObject({ entry: { label: "Goal" }, child: null });
     expect(menuAt("/customers/K-00001")?.entry.label).toBe("Customers");
+  });
+
+  it("explains every working screen behind a button, with links that exist", () => {
+    const explained = HOW_SCREENS.filter((h) => h !== "/customers/[id]");
+    const about = MENU.find((e) => e.href === "/about")!.children!.map((c) => c.href).filter((h) => h !== "/evals" && h !== "/import");
+    expect(explained.sort()).toEqual(SCREENS.map((s) => s.href).filter((h) => !about.includes(h)).sort());
+    const source = readFileSync(path.resolve("src/lib/server/how.ts"), "utf8");
+    for (const [, code] of source.matchAll(/code: "(.+?)"/g)) expect(existsSync(path.resolve(code)), code).toBe(true);
+    for (const [, adr] of source.matchAll(/adr: "(.+?)"/g)) expect(existsSync(path.resolve("docs/adr", `${adr}.md`)), adr).toBe(true);
   });
 
   it("calls a part planned only while it has no code", () => {

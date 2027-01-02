@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { DataModels } from "@/components/data-models";
-import { Badge, PageHeader } from "@/components/ui";
+import { PageHeader } from "@/components/ui";
 import { getMeta } from "@/lib/server/artifacts";
 import { getCatalog } from "@/lib/server/db";
+import { howFor } from "@/lib/server/how";
 
 
 export const metadata: Metadata = { title: "Data models" };
@@ -12,14 +13,7 @@ export default async function ModelsPage() {
   const catalog = await getCatalog();
   return (
     <div>
-      <PageHeader
-        eyebrow="Data foundation"
-        title="One model, three levels"
-        lead="The conceptual model is what the business means, the logical model is what the platform builds, and the physical model is what is actually stored. The revenue driver tree builds on the conceptual model and has its own screen."
-      >
-        <Badge tone="brand">DuckDB, {catalog.tables.filter((t) => t.kind === "table").length} tables and {catalog.tables.filter((t) => t.kind === "view").length} views</Badge>
-        <Badge>Rebuilt and profiled on every run</Badge>
-      </PageHeader>
+      <PageHeader title="Data models" lead="What the business means, what the platform builds and what is stored." how={howFor("/models")} />
       <DataModels schema={meta.schema} catalog={catalog} />
     </div>
   );

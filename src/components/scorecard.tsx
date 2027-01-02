@@ -9,6 +9,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useState } from "react";
 import { eur, num, pct } from "@/lib/money";
+import type { How } from "@/lib/how";
 import type { Incident } from "@/lib/quality/monitor";
 import type { GoalForecast } from "@/lib/strategy/forecast";
 import type { GoalScope, GoalView } from "@/lib/strategy/goal";
@@ -27,7 +28,7 @@ const fmt = (unit: TreeBox["unit"], v: number) => (unit === "eur" ? (Math.abs(v)
 const whole = (unit: TreeBox["unit"], v: number) => (unit === "eur" ? eur(v) : num(v, 0));
 const signed = (v: number | null) => (v === null ? "–" : `${v >= 0 ? "+" : "−"}${pct(Math.abs(v), 0)}`);
 
-export function Scorecard({ shipped, shippedModel, incidents }: { shipped: TreeArtifact; shippedModel: StrategyModel; incidents: Incident[] }) {
+export function Scorecard({ shipped, shippedModel, incidents, how }: { how: How; shipped: TreeArtifact; shippedModel: StrategyModel; incidents: Incident[] }) {
   const s = useStrategy(shipped, shippedModel);
   const [scope, setScope] = useState("All");
   if (!s.ready) return <Loading label="Reading your strategy model" />;
@@ -37,7 +38,7 @@ export function Scorecard({ shipped, shippedModel, incidents }: { shipped: TreeA
   const scopeName = (code: string) => (code === "All" ? "All countries" : (s.tree.countries.find((c) => c.code === code)?.name ?? code));
   return (
     <div>
-      <PageHeader eyebrow="Strategy" title={goalHeadline(g)} lead={`${g.label}, ${goalPctLabel(g.targetPct)}${g.start ? `, from ${day(g.start)} to ${day(g.end)}` : ` by ${day(g.end)}`}. Owner: ${g.owner}.`}>
+      <PageHeader how={how} title={goalHeadline(g)} lead={`${g.label}, ${goalPctLabel(g.targetPct)}${g.start ? `, from ${day(g.start)} to ${day(g.end)}` : ` by ${day(g.end)}`}. Owner: ${g.owner}.`}>
         <ModelBadges s={s} />
       </PageHeader>
       <IncidentNote incidents={incidents} />

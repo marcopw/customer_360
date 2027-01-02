@@ -10,7 +10,7 @@ export default function CardsPage() {
   const l = getLinkage();
   return (
     <div>
-      <PageHeader eyebrow="About this project" title="Data and model cards" lead="What the data and the models are good for, and what they are not." />
+      <PageHeader title="Data and model cards" lead="What the data and the models are good for, and what they are not." />
       <div className="grid gap-6 xl:grid-cols-2">
         <Card title="Data card" subtitle="What the dataset is, and is not.">
           <dl className="grid gap-x-4 gap-y-2.5 text-[13.5px] sm:grid-cols-[150px_1fr]">

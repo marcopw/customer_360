@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
-import { Badge, Card, num, PageHeader, Stat, Table } from "@/components/ui";
+import { Card, num, PageHeader, Stat, Table } from "@/components/ui";
 import { MatchWorkbench } from "@/components/match-workbench";
 import { SweepChart } from "@/components/viz/sweep-chart";
 import { getLinkage } from "@/lib/server/artifacts";
 import { pct, fixed } from "@/lib/money";
+import { howFor } from "@/lib/server/how";
 
 export const metadata: Metadata = { title: "Matching" };
 
@@ -13,14 +14,7 @@ export default function ResolutionPage() {
   const off = l.sweepNoGuardrails.find((m) => m.threshold === l.threshold)!;
   return (
     <div>
-      <PageHeader
-        eyebrow="Data foundation"
-        title="Who is who, without a single training label"
-        lead="Probabilistic record linkage in the Fellegi-Sunter tradition, the method behind Splink and most national statistics offices. Blocking rules propose candidate pairs, six comparisons grade them, and expectation-maximisation learns how much each level of agreement is worth. Clustering then applies guardrails so that two people in one household are never fused."
-      >
-        <Badge tone="brand">Unsupervised</Badge>
-        <Badge>Explainable per pair</Badge>
-      </PageHeader>
+      <PageHeader title="Matching" lead="Which records belong to the same person." how={howFor("/resolution")} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Identity records in" value={num(l.records.length)} sub="from five systems after quarantine" />

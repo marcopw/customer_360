@@ -1,24 +1,19 @@
 import type { Metadata } from "next";
 import { EvalsView } from "@/components/evals-view";
 import { LevelPicker } from "@/components/level-picker";
-import { Badge, Card, PageHeader } from "@/components/ui";
+import { Card, PageHeader } from "@/components/ui";
 import { getEvalRuns } from "@/lib/server/artifacts";
+import { howFor } from "@/lib/server/how";
 
 export const metadata: Metadata = { title: "Evals" };
 
 export default function EvalsPage() {
   const runs = getEvalRuns();
   const total = runs[0].total;
+  const best = runs[runs.length - 1];
   return (
     <div>
-      <PageHeader
-        eyebrow="Grounded AI"
-        title="If it isn't measured, it isn't shipped"
-        lead={`${total} golden questions across eight capabilities, from simple counts to refusing a PII request and admitting ignorance. They run on every build against every shipped ontology, and in CI as a gate: an ontology change that lowers the score does not merge.`}
-      >
-        <Badge tone="brand">{total} golden questions</Badge>
-        <Badge>CI gate at 90%</Badge>
-      </PageHeader>
+      <PageHeader title={`${best.passed} of ${total} test questions answered right`} how={howFor("/evals")} />
       <LevelPicker />
       <EvalsView runs={runs} />
       <div className="mt-6 grid gap-6 lg:grid-cols-3">

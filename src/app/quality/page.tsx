@@ -1,27 +1,22 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { QualityWorkbench } from "@/components/quality-workbench";
-import { Badge, Card, PageHeader } from "@/components/ui";
+import { Card, PageHeader } from "@/components/ui";
 import { QualityMonitor } from "@/components/viz/quality-monitor";
 import { CONTRACTS } from "@/lib/quality/contracts";
 import { getMonitor, getQuality } from "@/lib/server/artifacts";
+import { howFor } from "@/lib/server/how";
 
 export const metadata: Metadata = { title: "Data quality" };
 
 export default function QualityPage() {
   const q = getQuality();
   const monitor = getMonitor();
+  const open = monitor.incidents.filter((i) => i.status === "open").length;
 
   return (
     <div>
-      <PageHeader
-        eyebrow="Data foundation"
-        title="Quality you can measure, monitor and own"
-        lead="Every source has a data contract: an owner, a freshness SLA, typed fields with PII classes, and checks across six dimensions. Critical failures are quarantined with a reason before they can pollute identity or profiles. A month of daily loads is replayed with four realistic incidents to show detection, triage and resolution."
-      >
-        <Badge tone="brand">{q.results.length} checks</Badge>
-        <Badge>{CONTRACTS.length} contracts</Badge>
-      </PageHeader>
+      <PageHeader title={`Data quality: ${open === 0 ? "no open incidents" : `${open} open incident${open === 1 ? "" : "s"}`}`} how={howFor("/quality")} />
 
       <p className="mb-6 max-w-3xl rounded-2xl border-2 border-dashed border-fg/40 px-4 py-3 text-[13.5px] text-fg">
         These checks cover the source tables before matching. Looking for how records are matched into one customer, the threshold and the guardrails? They are on{" "}
