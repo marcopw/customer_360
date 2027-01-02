@@ -57,7 +57,13 @@ export function MatchWorkbench() {
 
   useEffect(() => {
     post<LinkagePayload>("/api/linkage")
-      .then(setData)
+      .then((d) => {
+        setData(d);
+        // /resolution?profile=K-… opens that profile's records
+        const at = new URLSearchParams(window.location.search).get("profile");
+        const i = at ? d.records.findIndex((r) => r.profile === at) : -1;
+        if (i >= 0) setOpen(i);
+      })
       .catch((e: Error) => setError(e.message));
   }, [post, role]);
 
@@ -421,7 +427,7 @@ function ClusterDrawer({
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-labelledby="cluster-title">
       <button type="button" aria-label="Close review" className="absolute inset-0 bg-fg/30" onClick={onClose} />
-      <div className="relative h-full w-full max-w-[880px] overflow-y-auto border-l-[3px] border-fg bg-paper p-6 shadow-2xl">
+      <div className="relative h-full w-full max-w-[880px] overflow-y-auto border-l-[3px] border-fg bg-paper p-6 pb-44 shadow-2xl">
         <div className="flex items-start gap-3">
           <div className="flex-1">
             <p className="text-[12px] font-bold uppercase tracking-wider text-muted">Match review</p>

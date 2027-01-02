@@ -18,7 +18,7 @@ describe("application description", () => {
         return [...(existsSync(path.join(app, at, "page.tsx")) ? [`/${at}`] : []), ...pagesIn(at)];
       });
     const pages = pagesIn("");
-    expect(SCREENS.map((s) => s.href).filter((h) => h !== "/").sort()).toEqual(pages.sort());
+    expect(SCREENS.map((s) => s.href).sort()).toEqual(pages.sort());
   });
 
   it("answers every business question somewhere", async () => {

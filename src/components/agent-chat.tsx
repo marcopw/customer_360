@@ -2,6 +2,7 @@
 
 import { ArrowUp, Bot, ChevronDown, Cpu, ShieldAlert, Sparkles, User } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { pendingQuestion } from "@/lib/agent/follow-up";
 import { type Recall, recall, recalledTurn, recallKind } from "@/lib/agent/recall";
@@ -10,6 +11,7 @@ import type { AgentAnswer, CheckedSql, EngineId } from "@/lib/agent/types";
 import { requirementIssueUrl } from "@/lib/site";
 import { eur, num, pct } from "@/lib/money";
 import { canRender, ChartOrTable } from "./answer-chart";
+import { ROUTES } from "@/lib/routes";
 import { useApp } from "./providers";
 import { Badge, Table } from "./ui";
 
@@ -66,17 +68,21 @@ export function AgentChat({ suggestions }: { suggestions: { group: string; quest
   }, [turns]);
 
   // Shareable questions: /ask?q=... asks on load, so a link can open on a worked answer.
-  const asked = useRef(false);
+  // A new ?q= on the open page, as the next step of a route, is asked too.
+  const query = useSearchParams();
+  const linked = query.get("q");
+  // A route is played in its own role, so the question waits until that role is set.
+  const routeRole = ROUTES.find((r) => r.id === query.get("route"))?.role;
+  const asked = useRef<string | null>(null);
   // Groups the questions of this open page in the question log (ADR 0048). Random, never stored: a reload makes a new one.
   const sessionRef = useRef("");
   const session = () => (sessionRef.current ||= crypto.randomUUID());
   useEffect(() => {
-    if (asked.current) return;
-    asked.current = true;
-    const q = new URLSearchParams(window.location.search).get("q");
-    if (q) void ask(q.slice(0, 300));
+    if (!linked || busy || (routeRole && routeRole !== role) || asked.current === linked) return;
+    asked.current = linked;
+    void ask(linked.slice(0, 300));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [linked, busy, role, routeRole]);
 
   const ask = async (question: string, aboutData = false) => {
     const q = question.trim();

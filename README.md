@@ -19,7 +19,9 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 
 | Page | What it shows |
 |---|---|
-| **The story** | The business case, computed from the pipeline: wasted mail, overstated email reach, consent conflicts, hidden value |
+| **Cover** | One screen for visitors, with three short routes into the app |
+| **Today** | Where the goal stands, what needs a decision, what was unusual last week and what was learned |
+| **About this project** | The business case, computed from the pipeline: wasted mail, overstated email reach, consent conflicts, hidden value |
 | **Sources and lineage** | Six systems with real-world export quirks, their data contracts, raw sample rows (PII masked by role) and survivorship rules |
 | **Data models** | Conceptual (ontology and revenue metric tree), logical (entities and keys) and physical (read from the DuckDB catalogue, layer by layer, with inferred versus declared types) models, linked level to level |
 | **SQL console** | Read-only SQL on the DuckDB warehouse, limited to the schemas of your role |

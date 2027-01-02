@@ -197,7 +197,7 @@ function Detail({ c, up, down, onPick }: { c: Component; up: Set<string>; down: 
           <dd className="flex flex-col gap-1">
             {c.answers.length ? (
               c.answers.map((q) => (
-                <Link key={q} href={`/#${q.toLowerCase()}`} className="text-fg hover:underline">
+                <Link key={q} href={`/about#${q.toLowerCase()}`} className="text-fg hover:underline">
                   <span className="mr-1 rounded-full bg-yellow px-1.5 py-0.5 text-[11.5px] font-bold">{q}</span>
                   {questionById(q).question}
                 </Link>
