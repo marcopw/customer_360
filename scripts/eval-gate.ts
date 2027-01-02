@@ -12,6 +12,7 @@ import { DEFAULT_ONTOLOGY, SHIPPED_VERSIONS } from "../src/lib/ontology/versions
 import { validateStrategy } from "../src/lib/strategy/validate";
 import { DEFAULT_STRATEGY } from "../src/lib/strategy/versions";
 import { decomposeChildren, decomposeMixRate, identityGaps } from "../src/lib/strategy/measure";
+import { buildGoal } from "../src/lib/strategy/goal";
 import { validateBenchmarks, type BenchmarkFile } from "../src/lib/strategy/benchmarks";
 import { headroomAnswerKey } from "../src/lib/strategy/headroom-key";
 import { answerDeterministic } from "../src/lib/agent/planner";
@@ -99,6 +100,14 @@ if (washedOut.length) failed = true;
 const strategyIssues = validateStrategy(DEFAULT_STRATEGY);
 console.log(`${strategyIssues.length ? "✗" : "✓"} strategy model  ${strategyIssues.length ? strategyIssues.join("; ") : DEFAULT_STRATEGY.label}`);
 if (strategyIssues.length) failed = true;
+
+// The goal forecast (ADR 0056): replayed on earlier periods it has to beat repeating last year, and stay usable.
+const MAX_FORECAST_MISS = 0.15;
+const goalView = buildGoal(orderFacts, DEFAULT_STRATEGY, AS_OF.toISOString().slice(0, 10));
+const fc = goalView.forecast;
+const forecastOk = !!fc && fc.replays.length >= 6 && fc.averageMiss < fc.lastYearMiss && fc.largestMiss <= MAX_FORECAST_MISS;
+console.log(`${forecastOk ? "✓" : "✗"} goal forecast  ${fc ? `€ ${fc.total.toFixed(0)} (${fc.low.toFixed(0)} to ${fc.high.toFixed(0)}) against € ${goalView.scopes[0].target.toFixed(0)}: ${fc.status}; ${fc.replays.length} replays miss ${(fc.averageMiss * 100).toFixed(1)}% on average, repeating last year ${(fc.lastYearMiss * 100).toFixed(1)}%; largest ${(fc.largestMiss * 100).toFixed(1)}% (at most ${MAX_FORECAST_MISS * 100}%)` : "no forecast"}`);
+if (!forecastOk) failed = true;
 
 const benchmarkIssues = validateBenchmarks(KESTREL_BENCHMARKS as BenchmarkFile, DEFAULT_STRATEGY, countryCodes());
 console.log(`${benchmarkIssues.length ? "✗" : "✓"} benchmarks  ${benchmarkIssues.length ? benchmarkIssues.join("; ") : `${KESTREL_BENCHMARKS.benchmarks.length} with source and date`}`);

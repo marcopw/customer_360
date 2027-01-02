@@ -1,12 +1,14 @@
 /**
  * The goal over its own period (ADR 0055). A goal has a start and an end date. Its baseline is the same
  * calendar dates one year earlier, its target is that baseline plus the growth asked for, and progress
- * compares the days so far with the same days last year. Nothing here looks ahead: no forecast.
+ * compares the days so far with the same days last year. What is still to come is in forecast.ts.
  */
 import { activeDataset, countryCodes, countryName, type DatasetConfig } from "../dataset/config";
 import type { OrderFact } from "../profile/order-facts";
+import { yearBefore } from "./dates";
+import { buildForecast, type GoalForecast } from "./forecast";
 import { nodeValue } from "./measure";
-import { measureOrders } from "./measures";
+import { isDistinct, measureOrders } from "./measures";
 import type { StrategyModel } from "./types";
 
 export type GoalStatus = "no_period" | "no_baseline" | "not_started" | "running" | "ended";
@@ -34,17 +36,15 @@ export interface GoalView {
   /** no_baseline: last year's dates are not all in the data, so there is no target to show. */
   status: GoalStatus;
   scopes: GoalScope[];
+  /** All countries together; a single country is too small. Null when the goal ended or there is too little history to replay. */
+  forecast: GoalForecast | null;
 }
 
-/** The same calendar date one year earlier; 29 February becomes 28 February. */
-export function yearBefore(d: string): string {
-  const y = Number(d.slice(0, 4)) - 1;
-  return d.slice(5) === "02-29" ? `${y}-02-28` : `${y}${d.slice(4)}`;
-}
+export { yearBefore };
 
 export function buildGoal(orders: OrderFact[], model: StrategyModel, asOf: string, ds: DatasetConfig = activeDataset()): GoalView {
   const g = model.goal;
-  const base = { label: g.label, nodeId: g.nodeId, owner: g.owner, targetPct: g.target.value, start: g.startDate ?? null, end: g.date, through: null, scopes: [] };
+  const base = { label: g.label, nodeId: g.nodeId, owner: g.owner, targetPct: g.target.value, start: g.startDate ?? null, end: g.date, through: null, scopes: [], forecast: null };
   const start = g.startDate;
   if (!start) return { ...base, status: "no_period" };
   const first = orders.reduce((min, o) => (o.orderDate < min ? o.orderDate : min), "9999-12-31");
@@ -66,5 +66,15 @@ export function buildGoal(orders: OrderFact[], model: StrategyModel, asOf: strin
       targetToDate: lastYearToDate * (1 + g.target.value),
     };
   });
-  return { ...base, through, status: !through ? "not_started" : asOf >= g.date ? "ended" : "running", scopes };
+  // Months only add up for a sum or a count of orders, not for a ratio or for distinct customers.
+  const measure = model.measures.find((m) => m.id === model.nodes.find((n) => n.id === g.nodeId)?.binding);
+  const adds = measure !== undefined && measure.agg !== "ratio" && !isDistinct(measure);
+  const memo = new Map<string, number>();
+  const all = (from: string, to: string) => {
+    const k = `${from}|${to}`;
+    if (!memo.has(k)) memo.set(k, value(from, to));
+    return memo.get(k)!;
+  };
+  const forecast = adds && asOf < g.date ? buildForecast(all, { start, end: g.date, target: scopes[0].target, growth: g.target.value }, first.slice(0, 10), asOf) : null;
+  return { ...base, forecast, through, status: !through ? "not_started" : asOf >= g.date ? "ended" : "running", scopes };
 }
