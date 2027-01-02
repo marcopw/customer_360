@@ -1,6 +1,6 @@
 /**
- * One description of the application, read by the menu, the about page, the "Answers question"
- * line on every page and the architecture page. Change it here and all four stay in step.
+ * One description of the application, read by the menu, the about page and the
+ * architecture page. Change it here and all three stay in step.
  */
 
 export type GroupId = "strategy" | "foundation" | "customer" | "ai" | "trust";
@@ -52,32 +52,78 @@ export interface Screen {
   technical: string;
 }
 
-/** Every page inside the app, in menu order. The cover at / is outside it. */
+/** Every page inside the app. The cover at / is outside it. */
 export const SCREENS: Screen[] = [
   { href: "/today", label: "Today", group: "start", answers: [], business: "Where the goal stands, what needs a decision and what the last week brought.", technical: "Goal view, decision log and weekly brief, from the same artifacts as the scorecard." },
-  { href: "/about", label: "About this project", group: "start", answers: [], business: "The problem, the eight questions and what fragmentation costs.", technical: "Server component reading pipeline artifacts." },
+  { href: "/about", label: "The story", group: "start", answers: [], business: "The problem, the eight questions and what fragmentation costs.", technical: "Server component reading pipeline artifacts." },
   { href: "/architecture", label: "How it's built", group: "start", answers: [], business: "How the parts fit together, for business and technical readers.", technical: "Generated from src/lib/architecture.ts." },
   { href: "/strategy", label: "Scorecard", group: "strategy", answers: ["Q8"], business: "The goal, how far along it is, the drivers behind it and what needs attention.", technical: "Goal over its own period (src/lib/strategy/goal.ts), driver snapshots, open incidents on the order feed." },
   { href: "/strategy/tree", label: "Driver tree", group: "strategy", answers: ["Q8", "Q5", "Q6"], business: "Where the revenue change comes from, which levers can move it, and why a number moved.", technical: "Strategy model over weekly facts: decompose shares, normal-range flags, lever scope and the why playbook." },
   { href: "/strategy/plan", label: "Plan", group: "strategy", answers: ["Q8", "Q5"], business: "Weigh the options, decide, and see what past campaigns did.", technical: "Options memo, decision log in browser storage, campaigns read against a random holdout." },
   { href: "/strategy/setup", label: "Setup", group: "strategy", answers: ["Q8"], business: "Set the goal, its dates and owner, and the levers with their limits per country.", technical: "Strategy model drafts in browser storage, same checks as the eval gate, steward approval." },
-  { href: "/sources", label: "Sources and lineage", group: "foundation", answers: ["Q1", "Q7"], business: "The six systems, their owners, and where each profile attribute comes from.", technical: "Contracts, sample rows and survivorship lineage." },
+  { href: "/sources", label: "Sources", group: "foundation", answers: ["Q1", "Q7"], business: "The six systems, their owners, and where each profile attribute comes from.", technical: "Contracts, sample rows and survivorship lineage." },
   { href: "/models", label: "Data models", group: "foundation", answers: ["Q7"], business: "What the business means, what the platform builds and what is stored.", technical: "Ontology, logical entities and the DuckDB catalogue. The revenue tree has its own screen." },
   { href: "/sql", label: "SQL console", group: "foundation", answers: ["Q7"], business: "Query the data yourself, within what your role may see.", technical: "/api/sql: SELECT-only DuckDB, AST-checked per role." },
   { href: "/quality", label: "Data quality", group: "foundation", answers: ["Q1"], business: "Which data can be trusted, which was rejected and why.", technical: "Contract checks, quarantine, robust z-score monitoring." },
-  { href: "/resolution", label: "Entity resolution", group: "foundation", answers: ["Q2"], business: "How records from different systems become one profile per person, and how accurate that is.", technical: "Fellegi-Sunter with EM, threshold sweep, guardrails." },
-  { href: "/customers", label: "Customer profiles", group: "customer", answers: ["Q3", "Q5"], business: "Every customer on one page: value, risk, consent and next best action.", technical: "/api/customers and /api/customer reading DuckDB marts." },
-  { href: "/audiences", label: "Audience builder", group: "customer", answers: ["Q4", "Q5"], business: "Build a lawful, de-duplicated audience and export it.", technical: "Client-side filters over masked profile rows, CSV export." },
-  { href: "/ontology", label: "Ontology studio", group: "ai", answers: ["Q6"], business: "Agree what words like 'active customer' mean, and version it.", technical: "Three ontology maturity levels (raw schema, glossary, governed), custom versions in localStorage." },
+  { href: "/resolution", label: "Matching", group: "foundation", answers: ["Q2"], business: "How records from different systems become one profile per person, and how accurate that is.", technical: "Fellegi-Sunter with EM, threshold sweep, guardrails." },
+  { href: "/customers", label: "Customers", group: "customer", answers: ["Q3", "Q5"], business: "Every customer on one page: value, risk, consent and next best action.", technical: "/api/customers and /api/customer reading DuckDB marts." },
+  { href: "/audiences", label: "Audiences", group: "customer", answers: ["Q4", "Q5"], business: "Build a lawful, de-duplicated audience and export it.", technical: "Client-side filters over masked profile rows, CSV export." },
+  { href: "/ontology", label: "Ontology", group: "ai", answers: ["Q6"], business: "Agree what words like 'active customer' mean, and version it.", technical: "Three ontology maturity levels (raw schema, glossary, governed), custom versions in localStorage." },
   { href: "/graph", label: "Knowledge graph", group: "ai", answers: ["Q6"], business: "See a customer and their relations the way the ontology describes them.", technical: "Graph built from ontology classes and relations, d3-force." },
   { href: "/import", label: "Your own data", group: "ai", answers: ["Q6", "Q7"], business: "Run the driver tree, brief and why playbook on another company's order export, with checks first.", technical: "Data contract, CSV import with column mapping (npm run import), consistency checks, dataset config." },
-  { href: "/ask", label: "Ask the agent", group: "ai", answers: ["Q6"], business: "Ask in plain language; get an answer with its working shown.", technical: "/api/ask: planner, validator, policy check, executor on DuckDB rows." },
+  { href: "/ask", label: "Ask", group: "ai", answers: ["Q6"], business: "Ask in plain language; get an answer with its working shown.", technical: "/api/ask: planner, validator, policy check, executor on DuckDB rows." },
   { href: "/evals", label: "Evals", group: "ai", answers: ["Q6"], business: "Proof that the agent answers correctly, measured on questions with known answers.", technical: "Golden set computed independently, CI gate at 90%." },
-  { href: "/governance", label: "Governance", group: "trust", answers: ["Q4", "Q7"], business: "Who may see and do what, and how personal data is protected.", technical: "Role matrix from ontology policies, PII catalogue, data and model cards." },
+  { href: "/governance", label: "Policies", group: "trust", answers: ["Q4", "Q7"], business: "Who may see and do what, and how personal data is protected.", technical: "Role matrix from ontology policies, PII catalogue." },
+  { href: "/about/cards", label: "Data and model cards", group: "trust", answers: ["Q7"], business: "What the data and the models are good for, and what they are not.", technical: "Data card and model card, with figures read from the pipeline." },
 ];
 
 /** The screen a path belongs to: the longest match, so /strategy/plan is the plan and not the scorecard. */
 export const screenFor = (path: string) => SCREENS.filter((s) => path === s.href || path.startsWith(`${s.href}/`)).sort((a, b) => b.href.length - a.href.length)[0];
+
+export interface MenuEntry {
+  href: string;
+  label: string;
+  /** Shown under the entry when it is open. */
+  children?: MenuChild[];
+}
+export interface MenuChild {
+  href: string;
+  label: string;
+  /** Screens that share this entry and show as tabs at the top of the page. */
+  tabs?: string[];
+}
+
+const child = (href: string): MenuChild => ({ href, label: SCREENS.find((s) => s.href === href)!.label });
+
+/** The menu follows the work, not the architecture (ADR 0060). */
+export const MENU: MenuEntry[] = [
+  child("/today"),
+  child("/customers"),
+  child("/audiences"),
+  { href: "/strategy", label: "Goal", children: [child("/strategy"), child("/strategy/tree"), child("/strategy/plan")] },
+  child("/ask"),
+  {
+    href: "/quality",
+    label: "Data",
+    children: [child("/quality"), child("/resolution"), child("/sources"), { href: "/ontology", label: "Definitions", tabs: ["/ontology", "/models", "/graph", "/governance"] }, child("/sql")],
+  },
+  { href: "/about", label: "About this project", children: [child("/about"), child("/architecture"), child("/evals"), child("/import"), child("/about/cards")] },
+];
+
+/** Screens without a place in the menu, and the entry they are opened from. */
+export const OPENED_FROM: Record<string, string> = { "/strategy/setup": "/strategy" };
+
+/** Where a path sits in the menu. `child` is null on a screen that is opened from another one. */
+export function menuAt(path: string): { entry: MenuEntry; child: MenuChild | null } | null {
+  const href = screenFor(path)?.href;
+  if (!href) return null;
+  for (const entry of MENU) {
+    const found = entry.children?.find((c) => c.href === href || c.tabs?.includes(href));
+    if (found) return { entry, child: found };
+    if (entry.href === (OPENED_FROM[href] ?? href)) return { entry, child: null };
+  }
+  return null;
+}
 
 export type Status = "built" | "phase 2" | "phase 3";
 
@@ -158,6 +204,7 @@ const SCREEN_DEPENDS: Record<string, string[]> = {
   "/import": ["wh_marts", "svc_agent"],
   "/evals": ["svc_evals"],
   "/governance": ["svc_policies", "wh_roles"],
+  "/about/cards": ["svc_matching", "svc_agent"],
 };
 
 /** Screens become components of the top layer, so the diagram is complete. */

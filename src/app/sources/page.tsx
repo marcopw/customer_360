@@ -4,7 +4,7 @@ import { Badge, Card, num, PageHeader, Table } from "@/components/ui";
 import { CONTRACTS } from "@/lib/quality/contracts";
 import { getMeta } from "@/lib/server/artifacts";
 
-export const metadata: Metadata = { title: "Sources and lineage" };
+export const metadata: Metadata = { title: "Sources" };
 
 const DEFECT_LABEL: Record<string, string> = {
   stale_address: "Stale address after a house move",

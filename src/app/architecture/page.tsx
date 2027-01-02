@@ -19,7 +19,7 @@ export default function ArchitecturePage() {
       </PageHeader>
       <ArchitectureMap />
       <p className="mt-6 max-w-3xl text-[13px] text-muted">
-        This map, the menu and the &quot;Answers&quot; line at the top of every page are generated from one file, <code>src/lib/architecture.ts</code>, so they cannot drift apart.
+        This map, the menu and the questions on <a href="/about#questions" className="font-bold text-fg underline">The story</a> are generated from one file, <code>src/lib/architecture.ts</code>.
       </p>
     </div>
   );

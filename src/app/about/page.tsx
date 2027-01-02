@@ -11,7 +11,7 @@ const INKS = ["bg-pink", "bg-teal", "bg-yellow"];
 import { getEvalRuns, getImpact, getLinkage, getMeta } from "@/lib/server/artifacts";
 import { fixed } from "@/lib/money";
 
-export const metadata: Metadata = { title: "About this project" };
+export const metadata: Metadata = { title: "The story" };
 
 export default function AboutPage() {
   const meta = getMeta();
