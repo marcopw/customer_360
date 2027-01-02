@@ -1,5 +1,5 @@
 import type { ElementKind, Ontology, OntSegment } from "./types";
-import { classView, isRows, rowsProblem, rowView } from "./rows";
+import { classView, isRows, rowsProblem, rowView, valueKey } from "./rows";
 import { relationPath } from "./path";
 import { ALL_BINDINGS, PLANNED } from "./types";
 
@@ -32,6 +32,12 @@ export function validateOntology(o: Ontology): ValidationIssue[] {
     }
     if (classIds.has(p.classId) && p.classId !== "customer" && !relationPath(o, "customer", p.classId))
       issues.push({ level: "warning", element: p.id, message: `"${p.label}" is unreachable: no relation path from Customer to ${p.classId}` });
+  }
+  const keys = new Map<string, string>();
+  for (const p of o.properties.filter(isRows)) {
+    const other = keys.get(valueKey(p));
+    if (other) issues.push({ level: "error", element: p.id, message: `The ids "${p.id}" and "${other}" differ only in underscores. Rename one` });
+    keys.set(valueKey(p), p.id);
   }
   for (const c of o.classes) if (c.view !== undefined && !rowView(c.view)) issues.push({ level: "error", element: c.id, message: `Class "${c.label}" reads "${c.view}", which is not one of the views a class can use` });
   for (const c of o.classes)

@@ -22,7 +22,7 @@ export function GraphExplorer() {
   const [sizeBy, setSizeBy] = useState<SizeBy>("customers");
   const [picked, setPicked] = useState<string | null>(null);
   const overview = useMemo(() => (rows.length ? overviewGraph(ontology, rows, sizeBy) : null), [ontology, rows, sizeBy]);
-  const members = useMemo(() => (picked ? membersOf(picked, rows).sort((a, b) => b.clv - a.clv) : []), [picked, rows]);
+  const members = useMemo(() => (picked ? membersOf(picked, rows, ontology).sort((a, b) => b.clv - a.clv) : []), [picked, rows, ontology]);
   const pickedNode = overview?.nodes.find((n) => n.id === picked);
   const openCustomer = (id: string) => {
     setFocus(id);
@@ -39,7 +39,7 @@ export function GraphExplorer() {
       // default focus: a multi-source customer in a household, the richest example
       setFocus((f) => f || (d.rows.find((r) => r.householdSize > 1 && r.records >= 4 && r.tickets > 0)?.id ?? d.rows[0]?.id ?? ""));
     });
-  }, [post, role]);
+  }, [post, role, ontology.id]);
   useEffect(() => {
     if (focus) post<Graph>(`/api/graph/${focus}`).then(setGraph);
   }, [focus, post, role, ontology.id]);

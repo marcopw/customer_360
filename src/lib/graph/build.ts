@@ -7,6 +7,7 @@ import { eur } from "../money";
 import { CATEGORIES } from "../data/reference";
 import type { Ontology } from "../ontology/types";
 import type { Profile, ProfileLite } from "../profile/types";
+import { addedProps, factsOf, ownClasses, ownCount, OWN_CLASS } from "./own-classes";
 import { benchmark, categoryLabel, similarCustomers, type Benchmark, type SimilarCustomer } from "./compare";
 
 export interface GNode {
@@ -41,8 +42,11 @@ const hasClass = (o: Ontology, id: string) => o.classes.some((c) => c.id === id)
 const hasRel = (o: Ontology, id: string) => o.relations.some((r) => r.id === id) && o.relations.find((r) => r.id === id)!.from !== undefined;
 const hasProp = (o: Ontology, id: string) => o.properties.some((p) => p.id === id);
 
-/** Ego network of one customer, two hops through households and shared attributes. */
-export function customerGraph(o: Ontology, p: Profile, all: ProfileLite[], allFull?: Map<string, Profile>): Graph {
+/**
+ * Ego network of one customer, two hops through households and shared attributes.
+ * `values` holds what the row properties of the ontology come to for this customer (ADR 0053).
+ */
+export function customerGraph(o: Ontology, p: Profile, all: ProfileLite[], allFull?: Map<string, Profile>, values: Record<string, unknown> = {}): Graph {
   const nodes = new Map<string, GNode>();
   const edges: GEdge[] = [];
   const node = (n: GNode) => (nodes.has(n.id) ? nodes.get(n.id)! : (nodes.set(n.id, n), n));
@@ -107,6 +111,17 @@ export function customerGraph(o: Ontology, p: Profile, all: ProfileLite[], allFu
       edge(m.id, hid, "lives in", "customer_in_household");
     }
   }
+  // the visitor's own classes, drawn from their definition
+  const row = { ...all.find((x) => x.id === p.id), ...values } as Record<string, unknown>;
+  const own = ownClasses(o).filter((x) => ownCount(x, row) > 0);
+  for (const x of own) {
+    const n = ownCount(x, row);
+    node({ id: `${p.id}:class:${x.c.id}`, type: OWN_CLASS, label: x.count ? `${x.c.label} · ${n}` : x.c.label, size: 9, detail: x.c.description || undefined, facts: [...(x.count ? [[x.count.label, String(n)] as [string, string]] : []), ...factsOf(x.props, row)] });
+  }
+  for (const x of own) {
+    const parent = nodes.get(`${p.id}:class:${x.parent}`) ?? (x.parent === "customer" ? me : [...nodes.values()].find((n) => n.type === x.parent)) ?? me;
+    edge(parent.id, `${p.id}:class:${x.c.id}`, x.relation.label, x.relation.id);
+  }
   // similar customers connect to the nodes they share with this one, so the picture shows why they are here
   const lite = all.find((x) => x.id === p.id);
   const bought = hasClass(o, "order") && hasRel(o, "customer_places_order") && hasClass(o, "product_category") && hasRel(o, "order_contains_category");
@@ -123,7 +138,7 @@ export function customerGraph(o: Ontology, p: Profile, all: ProfileLite[], allFu
     }
   }
   for (const n of nodes.values()) {
-    n.facts = factsFor(n, p, all, similar, allFull);
+    if (n.type !== OWN_CLASS) n.facts = [...factsFor(n, p, all, similar, allFull), ...(n.id.startsWith(`${p.id}:`) ? factsOf(addedProps(o, n.type), row) : [])];
     if (lite) n.benchmark = benchmarkFor(n, lite, all);
   }
   return { nodes: [...nodes.values()], edges, similar };
@@ -263,9 +278,9 @@ function factsFor(n: GNode, p: Profile, all: ProfileLite[], similar: SimilarCust
 }
 
 /** Whole-graph statistics under an ontology: how many nodes and edges each element produces. */
-export function graphStats(o: Ontology, profiles: Profile[]) {
-  const rows: { element: string; kind: "node" | "edge"; count: number; present: boolean }[] = [];
-  const add = (element: string, kind: "node" | "edge", count: number, present: boolean) => rows.push({ element, kind, count: present ? count : 0, present });
+export function graphStats(o: Ontology, profiles: Profile[], rows: Record<string, unknown>[] = []) {
+  const out: { element: string; kind: "node" | "edge"; count: number; present: boolean }[] = [];
+  const add = (element: string, kind: "node" | "edge", count: number, present: boolean) => out.push({ element, kind, count: present ? count : 0, present });
   add("Customer", "node", profiles.length, hasClass(o, "customer"));
   add("Source record", "node", profiles.reduce((s, p) => s + p.records.length, 0), hasClass(o, "source_record"));
   add("Order", "node", profiles.reduce((s, p) => s + p.orders.count, 0), hasClass(o, "order"));
@@ -279,5 +294,10 @@ export function graphStats(o: Ontology, profiles: Profile[]) {
   add("raises", "edge", profiles.reduce((s, p) => s + p.support.tickets, 0), hasRel(o, "customer_raises_ticket"));
   add("holds", "edge", profiles.filter((p) => p.loyalty).length, hasRel(o, "customer_holds_membership"));
   add("lives in (household)", "edge", profiles.filter((p) => p.householdSize > 1).length, hasRel(o, "customer_in_household"));
-  return rows;
+  for (const x of ownClasses(o)) {
+    const n = rows.reduce((s, r) => s + ownCount(x, r), 0);
+    add(x.c.label, "node", n, true);
+    add(x.relation.label, "edge", n, true);
+  }
+  return out;
 }

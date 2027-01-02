@@ -239,8 +239,8 @@ export function compileCustomerQuery(plan: Plan, o: Ontology, role: Role, scope:
   return { sql, params: params.values };
 }
 
-/** The values of row properties for every customer, for screens that filter customers themselves. */
-export function compileRowValues(props: OntProperty[], role: Role): CompiledQuery {
+/** The values of row properties for every customer (or one), for screens that filter customers themselves. */
+export function compileRowValues(props: OntProperty[], role: Role, customer?: string): CompiledQuery {
   const params = new Params();
-  return { sql: `SELECT c.id, ${props.map(columnOf).join(", ")} FROM ${customersFrom(role, props, params)} c`, params: params.values };
+  return { sql: `SELECT c.id, ${props.map(columnOf).join(", ")} FROM ${customersFrom(role, props, params)} c${customer ? ` WHERE c.id = ${params.add(customer)}` : ""}`, params: params.values };
 }
