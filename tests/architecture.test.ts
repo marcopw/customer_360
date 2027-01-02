@@ -31,6 +31,17 @@ describe("application description", () => {
     expect(screenFor("/customers/c-1")?.href).toBe("/customers");
   });
 
+  it("calls a part planned only while it has no code", () => {
+    for (const c of ALL_COMPONENTS) {
+      if (c.status === "built") expect(existsSync(path.resolve(c.code)), `${c.id}: ${c.code}`).toBe(true);
+      else expect(c.code, c.id).toBe("planned");
+    }
+  });
+
+  it("leaves counts that change out of the descriptions", () => {
+    for (const x of [...ALL_COMPONENTS, ...SCREENS]) expect(x.business, x.label).not.toMatch(/\d+ questions|\d records|\d people/);
+  });
+
   it("gives every component its own id", () => {
     expect(new Set(ALL_COMPONENTS.map((c) => c.id)).size).toBe(ALL_COMPONENTS.length);
   });

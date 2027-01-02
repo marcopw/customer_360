@@ -15,7 +15,7 @@ export default function ArchitecturePage() {
         lead="Five capability groups across four layers, from the source systems at the bottom to the screens at the top. Read it as a business map (which question each part answers) or as a technical map (code, tables and technology). Click a block to see what it needs and what needs it."
       >
         <Badge tone="brand">{built} parts built</Badge>
-        <Badge>{ALL_COMPONENTS.length - built} planned</Badge>
+        {built < ALL_COMPONENTS.length && <Badge>{ALL_COMPONENTS.length - built} planned</Badge>}
       </PageHeader>
       <ArchitectureMap />
       <p className="mt-6 max-w-3xl text-[13px] text-muted">

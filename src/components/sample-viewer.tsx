@@ -31,7 +31,7 @@ export function SampleViewer({ tables }: { tables: { id: string; label: string }
         ))}
         {data && (
           <span className="ml-auto">
-            {data.masked ? <Badge tone="warn">PII masked for your role. Switch to Data steward to see raw values.</Badge> : <Badge tone="violet">Steward view: raw values</Badge>}
+            {data.masked ? <Badge tone="warn" className="max-sm:whitespace-normal">PII masked for your role. Switch to Data steward to see raw values.</Badge> : <Badge tone="violet">Steward view: raw values</Badge>}
           </span>
         )}
       </div>

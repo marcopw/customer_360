@@ -49,7 +49,7 @@ export default function StoryPage() {
           <h1 className="mt-6 font-display text-[56px] leading-[0.9] tracking-[-0.03em] text-fg md:text-[104px]">
             {num(impact.identityRecords)} records.
             <br />
-            <span className="text-pink">{num(impact.goldenProfiles)}</span> humans.
+            <span className="text-pink">{num(impact.truePersons)}</span> humans.
           </h1>
           <p className="mt-8 max-w-[560px] text-[20px] font-medium leading-snug text-fg">
             Kestrel Outdoor B.V. is a fictional outdoor retailer with 12 shops and a webshop in the Netherlands, Belgium and Germany. Each channel bought its own system, and each system keeps its own version of the same customer.

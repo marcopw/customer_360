@@ -19,7 +19,7 @@ export function PageHeader({ eyebrow, title, lead, children }: { eyebrow: string
 
 export function Card({ className, children, title, subtitle, action }: { className?: string; children: ReactNode; title?: ReactNode; subtitle?: ReactNode; action?: ReactNode }) {
   return (
-    <section className={clsx("riso-card rounded-[24px] p-5", className)}>
+    <section className={clsx("riso-card min-w-0 rounded-[24px] p-5", className)}>
       {(title || action) && (
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>

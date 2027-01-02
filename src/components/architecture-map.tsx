@@ -110,9 +110,11 @@ export function ArchitectureMap() {
         <span className="inline-flex items-center gap-1.5">
           <span className="h-3 w-5 rounded border-2 border-fg bg-pink/50" aria-hidden /> what needs it
         </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-3 w-5 rounded border-2 border-dashed border-fg" aria-hidden /> planned
-        </span>
+        {ALL_COMPONENTS.some((c) => c.status !== "built") && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-3 w-5 rounded border-2 border-dashed border-fg" aria-hidden /> planned
+          </span>
+        )}
       </p>
 
       {sel && <Detail c={sel} up={rel!.up} down={rel!.down} onPick={setSelected} />}
