@@ -14,7 +14,7 @@ export interface LibraryEntry {
   country: string;
   /** The as-of date of the data it was measured on. */
   measuredOn: string;
-  /** What the measure said, in words, for the Campaigns tab and reviews. */
+  /** What the measure said, in words, for the plan board and reviews. */
   finding: string;
 }
 

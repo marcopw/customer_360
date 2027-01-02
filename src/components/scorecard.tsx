@@ -54,6 +54,8 @@ export function Scorecard({ shipped, shippedModel, incidents }: { shipped: TreeA
   const root = snap.boxes.find((b) => b.kind === "outcome")!;
   const atRisk = g.forecast !== null && g.forecast !== undefined && g.forecast.status !== "on_track";
   const proposed = s.log.decisions.filter((d) => d.status === "proposed").length;
+  const today = new Date().toISOString().slice(0, 10);
+  const due = s.log.decisions.filter((d) => d.status === "approved" && d.plan.review <= today);
   const paused = s.tree.levers.flatMap((l) => l.countries.filter((c) => c.status === "paused" && (scope === "All" || c.country === scope)).map((c) => ({ lever: l, country: c.country })));
   const scopeName = (code: string) => (code === "All" ? "All countries" : (s.tree.countries.find((c) => c.code === code)?.name ?? code));
   return (
@@ -91,6 +93,11 @@ export function Scorecard({ shipped, shippedModel, incidents }: { shipped: TreeA
               {proposed === 1 ? "One decision waits" : `${proposed} decisions wait`} for approval. <Link href="/strategy/plan?view=decisions" className={LINK}>Decide</Link>
             </li>
           )}
+          {due.map((d) => (
+            <li key={d.id} className="py-2.5">
+              {d.option.label} in {d.plan.audience.map((a) => a.country).join(" and ")} is due for review since {day(d.plan.review)}. <Link href="/strategy/plan" className={LINK}>Read the result</Link>
+            </li>
+          ))}
           {incidents.map((i) => (
             <li key={i.id} className="py-2.5">
               {i.title}. {i.resolution.replace(/^Open: (.)/, (_, c: string) => c.toUpperCase())} <Link href="/quality#incidents" className={LINK}>Open data quality</Link>
@@ -101,7 +108,7 @@ export function Scorecard({ shipped, shippedModel, incidents }: { shipped: TreeA
               {p.lever.label} is paused in {scopeName(p.country)}. <Link href={`/strategy/plan?view=options&country=${encodeURIComponent(scopeName(p.country))}`} className={LINK}>Weigh the options there</Link>
             </li>
           ))}
-          {!atRisk && proposed === 0 && incidents.length === 0 && paused.length === 0 && <li className="py-2.5 text-muted">Nothing needs a decision today.</li>}
+          {!atRisk && proposed === 0 && due.length === 0 && incidents.length === 0 && paused.length === 0 && <li className="py-2.5 text-muted">Nothing needs a decision today.</li>}
         </ul>
       </Card>
     </div>

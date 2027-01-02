@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const maxDuration = 30;
 
 /**
- * Campaigns tab (issue #56, slice 4.3): every campaign on the calendar, read against its random
+ * Campaigns on the plan board (issue #56, slice 4.3): every campaign on the calendar, read against its random
  * holdout when it has one. Stateless and read-only; the role and an approved model come with the request.
  */
 export async function POST(req: Request) {
