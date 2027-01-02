@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { SCREENS, screenFor } from "@/lib/architecture";
 import { ROUTE_PROFILE, ROUTES, stepAt, stepHref } from "@/lib/routes";
-import { getGolden, getLinkage, getProfile } from "@/lib/server/artifacts";
+import { buildGoldenSet } from "@/lib/evals/golden";
+import { runPipeline } from "@/lib/pipeline";
 
-vi.mock("server-only", () => ({}));
+const r = runPipeline();
+const golden = buildGoldenSet(r.lite, r.orderFacts, r.weeklyFacts);
 
 describe("short routes on the cover", () => {
   it("only visit screens that exist", () => {
@@ -22,12 +24,12 @@ describe("short routes on the cover", () => {
   });
 
   it("show what their text promises", () => {
-    const p = getProfile(ROUTE_PROFILE)!;
+    const p = r.profiles.find((x) => x.id === ROUTE_PROFILE)!;
     expect(p.records).toHaveLength(5);
     expect(p.truthPersons).toHaveLength(1);
     const keys = new Set(p.records.map((r) => r.key));
-    expect(new Set(getLinkage().records.filter((r) => keys.has(r.key) && r.name).map((r) => r.name)).size).toBe(2);
-    const expected = (href: string) => getGolden().find((g) => href.includes(`q=${g.question}`))?.expect.type;
+    expect(new Set(r.linkage.records.filter((x) => keys.has(x.key) && x.name).map((x) => x.name)).size).toBe(2);
+    const expected = (href: string) => golden.find((g) => href.includes(`q=${g.question}`))?.expect.type;
     const [refused, answered] = ROUTES.find((r) => r.id === "ask")!.steps;
     expect(expected(refused.href)).toBe("refuse");
     expect(expected(answered.href)).toBe("label");
