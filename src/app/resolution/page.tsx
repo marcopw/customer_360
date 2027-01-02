@@ -5,7 +5,7 @@ import { SweepChart } from "@/components/viz/sweep-chart";
 import { getLinkage } from "@/lib/server/artifacts";
 import { pct, fixed } from "@/lib/money";
 
-export const metadata: Metadata = { title: "Entity resolution" };
+export const metadata: Metadata = { title: "Matching" };
 
 export default function ResolutionPage() {
   const l = getLinkage();

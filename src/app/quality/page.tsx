@@ -26,7 +26,7 @@ export default function QualityPage() {
       <p className="mb-6 max-w-3xl rounded-2xl border-2 border-dashed border-fg/40 px-4 py-3 text-[13.5px] text-fg">
         These checks cover the source tables before matching. Looking for how records are matched into one customer, the threshold and the guardrails? They are on{" "}
         <Link href="/resolution" className="font-bold underline decoration-pink decoration-2 underline-offset-2">
-          Entity resolution
+          Matching
         </Link>
         . Column types and the contract behind each table are on{" "}
         <Link href="/models" className="font-bold underline decoration-pink decoration-2 underline-offset-2">

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { CustomerList } from "@/components/customer-list";
 import { Badge, PageHeader } from "@/components/ui";
 
-export const metadata: Metadata = { title: "Customer profiles" };
+export const metadata: Metadata = { title: "Customers" };
 
 export default function CustomersPage() {
   return (

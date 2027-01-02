@@ -1,49 +1,31 @@
 "use client";
 
 import clsx from "clsx";
-import { BookOpenCheck, Boxes, Database, FlaskConical, GitMerge, Home, Info, LayoutGrid, Layers, Menu, MessageSquareText, Network, Gauge, GitFork, ListChecks, ShieldCheck, SlidersHorizontal, Upload, Sparkles, SquareTerminal, Target, Users, X, type LucideIcon } from "lucide-react";
+import { ChevronDown, Database, Gauge, Home, Info, Menu, MessageSquareText, ShieldCheck, Target, Users, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
-import { GROUPS, SCREENS, questionById, screenFor } from "@/lib/architecture";
+import { MENU, menuAt, SCREENS, screenFor } from "@/lib/architecture";
 import type { Role } from "@/lib/ontology/types";
 import { REPO_URL } from "@/lib/site";
+import { LevelNotice, LevelPicker } from "./level-picker";
 import { useApp } from "./providers";
 import { RouteBar } from "./route-bar";
 
 const ICONS: Record<string, LucideIcon> = {
   "/today": Home,
-  "/about": Info,
-  "/architecture": LayoutGrid,
-  "/strategy": Gauge,
-  "/strategy/tree": GitFork,
-  "/strategy/plan": ListChecks,
-  "/strategy/setup": SlidersHorizontal,
-  "/import": Upload,
-  "/sources": Database,
-  "/models": Layers,
-  "/sql": SquareTerminal,
-  "/quality": BookOpenCheck,
-  "/resolution": GitMerge,
   "/customers": Users,
   "/audiences": Target,
-  "/ontology": Boxes,
-  "/graph": Network,
+  "/strategy": Gauge,
   "/ask": MessageSquareText,
-  "/evals": FlaskConical,
-  "/governance": ShieldCheck,
+  "/quality": Database,
+  "/about": Info,
 };
-
-/** The menu is generated from the application description in src/lib/architecture.ts. */
-const NAV = [
-  { group: "", items: SCREENS.filter((s) => s.group === "start") },
-  ...GROUPS.map((g) => ({ group: g.label, items: SCREENS.filter((s) => s.group === g.id) })),
-].map((g) => ({ group: g.group, items: g.items.map((s) => ({ href: s.href, label: s.label, icon: ICONS[s.href] ?? Home })) }));
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
-  const { role, setRole, ontology, versions, setActiveId } = useApp();
+  const { role, setRole } = useApp();
   const menuScroll = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
@@ -71,35 +53,47 @@ export function Shell({ children }: { children: React.ReactNode }) {
     };
   }, [open]);
 
+  const at = menuAt(path);
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const nav = (
-    <nav className="flex flex-col gap-6" aria-label="Main">
-      {NAV.map((g) => (
-        <div key={g.group || "home"}>
-          {g.group && <p className="mb-2 px-3 text-[11px] font-bold uppercase tracking-[0.16em] text-muted">{g.group}</p>}
-          <ul className="flex flex-col gap-0.5">
-            {g.items.map((it) => {
-              const active = it.href === screenFor(path)?.href;
-              const Icon = it.icon;
-              return (
-                <li key={it.href}>
-                  <Link
-                    href={it.href}
-                    onClick={() => setOpen(false)}
-                    aria-current={active ? "page" : undefined}
-                    className={clsx(
-                      "flex items-center gap-2.5 rounded-full px-3 py-2 max-lg:min-h-11 text-[14px] font-bold transition",
-                      active ? "bg-fg text-paper" : "text-fg hover:bg-yellow/60",
-                    )}
-                  >
-                    <Icon size={16} strokeWidth={2.25} className={active ? "text-pink" : ""} aria-hidden />
-                    {it.label}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
+    <nav aria-label="Main">
+      <ul className="flex flex-col gap-1">
+        {MENU.map((e) => {
+          const here = at?.entry === e;
+          const Icon = ICONS[e.href] ?? Home;
+          const expanded = toggled[e.href] ?? here;
+          const current = here && !e.children;
+          return (
+            <li key={e.href}>
+              <div className={clsx("flex items-center rounded-xl transition", current ? "bg-fg text-paper" : here && !at.child ? "bg-yellow text-fg" : "text-fg hover:bg-yellow/60")}>
+                <Link href={e.href} onClick={() => setOpen(false)} aria-current={current ? "page" : undefined} className="flex min-h-11 flex-1 items-center gap-2.5 whitespace-nowrap pl-3 text-[15px] font-bold">
+                  <Icon size={17} strokeWidth={2.25} className={current ? "text-pink" : ""} aria-hidden />
+                  {e.label}
+                </Link>
+                {e.children && (
+                  <button type="button" onClick={() => setToggled((t) => ({ ...t, [e.href]: !expanded }))} aria-expanded={expanded} aria-label={`${expanded ? "Close" : "Open"} ${e.label}`} className="flex size-11 items-center justify-center rounded-xl">
+                    <ChevronDown size={17} className={clsx("transition", expanded && "rotate-180")} aria-hidden />
+                  </button>
+                )}
+              </div>
+              {e.children && expanded && (
+                <ul className="mb-2 ml-[22px] mt-0.5 flex flex-col gap-0.5 border-l-2 border-line pl-2.5">
+                  {e.children.map((c) => {
+                    const on = here && at?.child?.href === c.href;
+                    return (
+                      <li key={c.href}>
+                        <Link href={c.href} onClick={() => setOpen(false)} aria-current={on ? "page" : undefined} className={clsx("flex min-h-9 items-center rounded-lg px-3 text-[14px] max-lg:min-h-11", on ? "bg-fg font-bold text-paper" : "font-medium text-fg hover:bg-yellow/60")}>
+                          {c.label}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </nav>
   );
 
@@ -141,18 +135,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <div className="lg:hidden">
             <Brand compact />
           </div>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 rounded-full border-2 border-fg bg-[#ffb3dc] px-3 py-1.5 text-[12.5px] font-bold text-fg">
-              <Sparkles size={14} aria-hidden />
-              <span className="hidden sm:inline">Ontology</span>
-              <select value={ontology.id} onChange={(e) => setActiveId(e.target.value)} className="bg-transparent font-bold text-fg outline-none" aria-label="Active ontology version">
-                {versions.map((v) => (
-                  <option key={v.id} value={v.id} className="bg-panel">
-                    {v.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <p className="hidden text-[14px] text-muted sm:block">Sample company: Kestrel Outdoor</p>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <LevelNotice />
             <label className="flex items-center gap-2 rounded-full border-2 border-fg bg-[#9fe6ec] px-3 py-1.5 text-[12.5px] font-bold text-fg">
               <ShieldCheck size={14} aria-hidden />
               <span className="hidden sm:inline">Viewing as</span>
@@ -165,7 +150,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
         <main className="mx-auto max-w-[1400px] px-4 py-8 md:px-8 md:py-10">
-          <AnswersLine path={path} />
+          {at?.child?.tabs && <Tabs tabs={at.child.tabs} path={path} />}
           {children}
         </main>
         <footer className="mx-auto max-w-[1400px] px-4 pb-10 text-[12px] font-medium text-muted md:px-8">
@@ -192,7 +177,7 @@ function Brand({ compact, onClick }: { compact?: boolean; onClick?: () => void }
           <span className="block font-display text-[17px] text-fg">
             one customer<span className="text-pink">.</span>
           </span>
-          <span className="block text-[11.5px] font-medium text-muted">Customer 360 Engine · Kestrel Outdoor B.V.</span>
+          <span className="block text-[11.5px] font-medium text-muted">Customer 360 Engine</span>
         </span>
       )}
     </Link>
@@ -207,19 +192,19 @@ function GithubMark() {
   );
 }
 
-/** Tells a visitor who lands on any page which business question it answers. */
-function AnswersLine({ path }: { path: string }) {
-  const screen = screenFor(path);
-  if (!screen || screen.answers.length === 0) return null;
+/** The screens that share one menu entry. */
+function Tabs({ tabs, path }: { tabs: string[]; path: string }) {
+  const here = screenFor(path)?.href;
   return (
-    <p className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-medium text-muted">
-      <span className="font-bold uppercase tracking-[0.12em] text-fg">Answers</span>
-      {screen.answers.map((id) => (
-        <Link key={id} href={`/about#${id.toLowerCase()}`} className="hover:text-fg hover:underline">
-          <span className="mr-1 rounded-full bg-yellow px-1.5 py-0.5 text-[11.5px] font-bold text-fg">{id}</span>
-          {questionById(id).question}
-        </Link>
-      ))}
-    </p>
+    <>
+      <nav aria-label="Definitions" className="mb-5 flex flex-wrap gap-1 border-b-2 border-fg">
+        {tabs.map((href) => (
+          <Link key={href} href={href} aria-current={href === here ? "page" : undefined} className={clsx("flex min-h-11 items-center rounded-t-xl px-3 sm:px-4 text-[14.5px] font-bold", href === here ? "bg-fg text-paper" : "text-fg hover:bg-yellow/60")}>
+            {SCREENS.find((x) => x.href === href)!.label}
+          </Link>
+        ))}
+      </nav>
+      <LevelPicker />
+    </>
   );
 }

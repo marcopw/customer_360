@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AgentChat } from "@/components/agent-chat";
+import { LevelPicker } from "@/components/level-picker";
 import { Badge, PageHeader } from "@/components/ui";
 
-export const metadata: Metadata = { title: "Ask the agent" };
+export const metadata: Metadata = { title: "Ask" };
 
 const SUGGESTIONS = [
   { group: "Business questions", questions: ["Show revenue by country", "Show revenue by region", "Which city has the most revenue?", "What is the average CSAT of Champion customers?", "How many customers bought tents?"] },
@@ -26,10 +27,11 @@ export default function AskPage() {
         <Badge tone="brand">Cites its sources</Badge>
         <Badge tone="warn">Policy-enforced</Badge>
       </PageHeader>
+      <LevelPicker />
       <Suspense>
         <AgentChat suggestions={SUGGESTIONS} />
       </Suspense>
-      <p className="mt-4 text-[12.5px] text-faint">Try switching the ontology to Level 1 in the top bar and asking the same question, or switch your role to Data steward and ask for an email address.</p>
+      <p className="mt-4 text-[12.5px] text-faint">Set the definitions to Level 1 and ask the same question, or switch your role to Data steward and ask for an email address.</p>
     </div>
   );
 }

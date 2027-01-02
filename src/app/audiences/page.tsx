@@ -5,7 +5,7 @@ import { Badge, PageHeader } from "@/components/ui";
 import { getStrategyTree } from "@/lib/server/artifacts";
 import { DEFAULT_STRATEGY } from "@/lib/strategy/versions";
 
-export const metadata: Metadata = { title: "Audience builder" };
+export const metadata: Metadata = { title: "Audiences" };
 
 /** /audiences?decision=D-… shows the customers of one plan on the board instead of the builder. */
 export default async function AudiencesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {

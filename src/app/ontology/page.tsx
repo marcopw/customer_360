@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { OntologyStudio } from "@/components/ontology-studio";
 import { Badge, PageHeader } from "@/components/ui";
 
-export const metadata: Metadata = { title: "Ontology studio" };
+export const metadata: Metadata = { title: "Ontology" };
 
 export default function OntologyPage() {
   return (

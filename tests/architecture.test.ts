@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { ALL_COMPONENTS, QUESTIONS, screenFor, SCREENS } from "@/lib/architecture";
+import { ALL_COMPONENTS, MENU, menuAt, OPENED_FROM, QUESTIONS, screenFor, SCREENS } from "@/lib/architecture";
 
 describe("application description", () => {
   it("only refers to components that exist", async () => {
@@ -29,6 +29,15 @@ describe("application description", () => {
     expect(screenFor("/strategy")?.label).toBe("Scorecard");
     expect(screenFor("/strategy/plan")?.label).toBe("Plan");
     expect(screenFor("/customers/c-1")?.href).toBe("/customers");
+  });
+
+  it("has seven menu entries, and every screen has one place in them", () => {
+    expect(MENU).toHaveLength(7);
+    const placed = [...MENU.flatMap((e) => e.children?.flatMap((c) => c.tabs ?? [c.href]) ?? [e.href]), ...Object.keys(OPENED_FROM)];
+    expect(placed.sort()).toEqual(SCREENS.map((s) => s.href).sort());
+    expect(menuAt("/graph")).toMatchObject({ entry: { label: "Data" }, child: { label: "Definitions" } });
+    expect(menuAt("/strategy/setup")).toMatchObject({ entry: { label: "Goal" }, child: null });
+    expect(menuAt("/customers/K-00001")?.entry.label).toBe("Customers");
   });
 
   it("calls a part planned only while it has no code", () => {

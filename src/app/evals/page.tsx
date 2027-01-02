@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { EvalsView } from "@/components/evals-view";
+import { LevelPicker } from "@/components/level-picker";
 import { Badge, Card, PageHeader } from "@/components/ui";
 import { getEvalRuns } from "@/lib/server/artifacts";
 
@@ -18,6 +19,7 @@ export default function EvalsPage() {
         <Badge tone="brand">{total} golden questions</Badge>
         <Badge>CI gate at 90%</Badge>
       </PageHeader>
+      <LevelPicker />
       <EvalsView runs={runs} />
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
         <Card title="How answers are graded">

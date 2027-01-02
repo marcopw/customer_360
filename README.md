@@ -21,19 +21,20 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 |---|---|
 | **Cover** | One screen for visitors, with three short routes into the app |
 | **Today** | Where the goal stands, what needs a decision, what was unusual last week and what was learned |
-| **About this project** | The business case, computed from the pipeline: wasted mail, overstated email reach, consent conflicts, hidden value |
-| **Sources and lineage** | Six systems with real-world export quirks, their data contracts, raw sample rows (PII masked by role) and survivorship rules |
-| **Data models** | Conceptual (ontology and revenue metric tree), logical (entities and keys) and physical (read from the DuckDB catalogue, layer by layer, with inferred versus declared types) models, linked level to level |
+| **The story** (About this project) | The eight business questions and the business case, computed from the pipeline: wasted mail, overstated email reach, consent conflicts, hidden value |
+| **Sources** | Six systems with real-world export quirks, their data contracts, raw sample rows (PII masked by role) and survivorship rules |
+| **Data models** (Definitions) | Conceptual (ontology and revenue metric tree), logical (entities and keys) and physical (read from the DuckDB catalogue, layer by layer, with inferred versus declared types) models, linked level to level |
 | **SQL console** | Read-only SQL on the DuckDB warehouse, limited to the schemas of your role |
 | **Data quality** | 34 checks across six dimensions, quarantine with reasons, a replayed month of monitoring with robust z-score alerts and four incidents |
-| **Entity resolution** | Fellegi-Sunter matching trained by EM without labels. A live threshold slider re-clusters in the browser; each pair has an evidence waterfall |
-| **Customer profiles** | Golden records with per-attribute lineage, unified timeline, RFM, CLV, churn risk, next best action (with the deterministic rule that chose it) and an ego graph |
-| **Audience builder** | Ontology-driven segments, consent resolved per person, household de-duplication, the audience listed on screen with the reason anyone was removed, the next best action rule catalogue, ID-only export |
-| **Ontology studio** | Edit synonyms, definitions, conditions, PII classes and policies; validate, diff, save a version and see which eval cases it fixes or breaks |
-| **Knowledge graph** | Ego networks and whole-graph counts that change with the ontology version, a benchmark of each customer against their segment, place, loyalty tier and categories, and similar customers with the reason |
-| **Ask the agent** | Plain-English questions answered with a plan, trace, citations and policy decisions. Deterministic engine by default, Claude optional |
+| **Matching** | Fellegi-Sunter matching trained by EM without labels. A live threshold slider re-clusters in the browser; each pair has an evidence waterfall |
+| **Customers** | Golden records with per-attribute lineage, unified timeline, RFM, CLV, churn risk, next best action (with the deterministic rule that chose it) and an ego graph |
+| **Audiences** | Ontology-driven segments, consent resolved per person, household de-duplication, the audience listed on screen with the reason anyone was removed, the next best action rule catalogue, ID-only export |
+| **Ontology** (Definitions) | Edit synonyms, definitions, conditions, PII classes and policies; validate, diff, save a version and see which eval cases it fixes or breaks |
+| **Knowledge graph** (Definitions) | Ego networks and whole-graph counts that change with the ontology version, a benchmark of each customer against their segment, place, loyalty tier and categories, and similar customers with the reason |
+| **Ask** | Plain-English questions answered with a plan, trace, citations and policy decisions. Deterministic engine by default, Claude optional |
 | **Evals** | 103 golden questions in eight capability areas, per version, with a live re-run; breakdowns are also checked for the right metric and grouping, and every answer for the expected chart (or no chart) |
-| **Governance** | Role matrix, policies, PII catalogue, data card, model card and the controls a production deployment would add |
+| **Policies** (Definitions) | Role matrix, policies and PII catalogue |
+| **Data and model cards** (About this project) | What the data and the models are good for, and the controls a production deployment would add |
 
 ## Architecture
 
