@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AgentChat } from "@/components/agent-chat";
-import { LevelPicker } from "@/components/level-picker";
-import { Badge, PageHeader } from "@/components/ui";
+import { PageHeader } from "@/components/ui";
+import { howFor } from "@/lib/server/how";
 
 export const metadata: Metadata = { title: "Ask" };
 
@@ -19,19 +19,10 @@ const SUGGESTIONS = [
 export default function AskPage() {
   return (
     <div>
-      <PageHeader
-        eyebrow="Grounded AI"
-        title="An agent that shows its working"
-        lead="Questions are linked to ontology elements, turned into a plan, validated, run against governed golden profiles and orders and checked against policy. It answers over customers and over orders (last month, by channel, by store, by product category), names the window and the grouping it used, and says which word it could not use instead of answering a smaller question. The default engine is a deterministic ontology parser that needs no API key. Add a server-side key and Claude or Mistral plan through the very same tool and policies, so the ontology governs every engine. Visitors get a small shared daily allowance; when it runs out, the parser answers."
-      >
-        <Badge tone="brand">Cites its sources</Badge>
-        <Badge tone="warn">Policy-enforced</Badge>
-      </PageHeader>
-      <LevelPicker />
+      <PageHeader title="Ask a question about customers, orders or the goal" how={howFor("/ask")} />
       <Suspense>
         <AgentChat suggestions={SUGGESTIONS} />
       </Suspense>
-      <p className="mt-4 text-[12.5px] text-faint">Set the definitions to Level 1 and ask the same question, or switch your role to Data steward and ask for an email address.</p>
     </div>
   );
 }

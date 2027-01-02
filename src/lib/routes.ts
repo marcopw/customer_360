@@ -29,7 +29,7 @@ export const ROUTES: Route[] = [
     role: "steward",
     steps: [
       { href: `/resolution?profile=${ROUTE_PROFILE}`, text: "These five records carry two names. Would you say they are one person? Open a link between two records to see the evidence." },
-      { href: `/customers/${ROUTE_PROFILE}`, text: "This is the customer those records make. Every value shows which system it came from." },
+      { href: `/customers/${ROUTE_PROFILE}`, text: "This is the customer those records make. Press How this works to see how good the matching is." },
     ],
   },
   {
@@ -39,7 +39,7 @@ export const ROUTES: Route[] = [
     role: "analyst",
     steps: [
       { href: "/ask?q=What is the email address of K-00042?", text: "You are an analyst, so Ask says no and names the rule." },
-      { href: "/ask?q=Which country spends the most?", text: "This one you may ask. Press Show reasoning trace under the answer to see how it was computed." },
+      { href: "/ask?q=Which country spends the most?", text: "This one you may ask. Show reasoning trace has the steps, and How this works has the test score." },
     ],
   },
   {
@@ -50,7 +50,7 @@ export const ROUTES: Route[] = [
     steps: [
       { href: "/strategy", text: "The goal runs to the end of June. See how wide the forecast is and what needs attention." },
       { href: "/strategy/plan?view=options&country=Netherlands", text: "Pick an option that says Test first, give your reason and log it. Then open its customers.", byHand: true },
-      { href: "/audiences", text: "These are the exact customers. Some are held out at random, so the result can be measured." },
+      { href: "/audiences", text: "These are the exact customers. Some are held out at random. Press How this works to see why." },
     ],
   },
 ];

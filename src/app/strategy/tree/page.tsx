@@ -7,6 +7,7 @@ import { Badge, PageHeader } from "@/components/ui";
 import { getImportTree, getStrategyTree, listImports, strategyIncidents } from "@/lib/server/artifacts";
 import { TREE_PERIODS, type TreeScope } from "@/lib/strategy/tree";
 import { DEFAULT_STRATEGY } from "@/lib/strategy/versions";
+import { howFor } from "@/lib/server/how";
 
 export const metadata: Metadata = { title: "Driver tree" };
 
@@ -26,9 +27,9 @@ export default async function DriverTreePage({ searchParams }: { searchParams: P
   return (
     <div>
       <PageHeader
-        eyebrow="Strategy"
-        title="What moved the goal"
+        title="Driver tree"
         lead="Solid boxes multiply back to the one on their left. Dashed boxes explain a number without being part of the sum. Pink blocks are the levers a team can pull."
+        how={howFor("/strategy/tree")}
       >
         {imported && <Badge tone="warn">{tree.dataset.label}</Badge>}
       </PageHeader>

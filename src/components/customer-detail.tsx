@@ -4,6 +4,8 @@ import { ArrowLeft, Lightbulb } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Graph } from "@/lib/graph/build";
+import type { How } from "@/lib/how";
+import { HowPanel } from "./how-panel";
 import { NBA_RULES } from "@/lib/profile/nba-rules";
 import type { Profile } from "@/lib/profile/types";
 import type { AttributeLineage } from "@/lib/resolution/survivorship";
@@ -28,7 +30,7 @@ interface Payload {
   threshold: number;
 }
 
-export function CustomerDetail({ id, model }: { id: string; model: StrategyModel }) {
+export function CustomerDetail({ id, model, how }: { id: string; model: StrategyModel; how: How }) {
   const { post, role, ontology } = useApp();
   const [data, setData] = useState<Payload | null>(null);
   const [graph, setGraph] = useState<Graph | null>(null);
@@ -59,9 +61,12 @@ export function CustomerDetail({ id, model }: { id: string; model: StrategyModel
 
   return (
     <div className="flex flex-col gap-6">
-      <Link href="/customers" className="inline-flex items-center gap-1.5 text-[13px] text-muted hover:text-fg">
-        <ArrowLeft size={15} aria-hidden /> All profiles
-      </Link>
+      <div className="flex items-center justify-between gap-4">
+        <Link href="/customers" className="inline-flex min-h-11 items-center gap-1.5 text-[14px] text-muted hover:text-fg">
+          <ArrowLeft size={15} aria-hidden /> All customers
+        </Link>
+        <HowPanel how={how} />
+      </div>
 
       <header className="flex flex-col gap-4 riso-card rounded-[22px] p-6 md:flex-row md:items-start md:justify-between">
         <div>

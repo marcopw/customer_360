@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Badge, Card, PageHeader, Table } from "@/components/ui";
 import { DEFAULT_ONTOLOGY } from "@/lib/ontology/versions";
 import { CONTRACTS } from "@/lib/quality/contracts";
+import { howFor } from "@/lib/server/how";
 
 export const metadata: Metadata = { title: "Policies" };
 
@@ -23,14 +24,7 @@ export default function GovernancePage() {
 
   return (
     <div>
-      <PageHeader
-        eyebrow="Trust"
-        title="Governance designed in, not bolted on"
-        lead="Personal data is classified at the contract, masked at the server according to the ontology's policies, minimised in every export and never sent to a language model unmasked. The same rules govern the screens, the API, the audience builder and both agent engines."
-      >
-        <Badge tone="good">GDPR (AVG) and ePrivacy aware</Badge>
-        <Badge>Synthetic data only</Badge>
-      </PageHeader>
+      <PageHeader title="Policies" lead="What each role may see and do, and how personal data is protected." how={howFor("/governance")} />
 
       <div className="grid gap-6 xl:grid-cols-2">
         <Card title="Who can see and do what" subtitle={`Derived from the policies of ${o.label}. Switch role in the top bar to experience each column.`}>

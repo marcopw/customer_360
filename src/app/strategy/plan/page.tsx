@@ -4,6 +4,7 @@ import { PlanBoard } from "@/components/plan-board";
 import { PageHeader } from "@/components/ui";
 import { getStrategyTree, strategyIncidents } from "@/lib/server/artifacts";
 import { DEFAULT_STRATEGY } from "@/lib/strategy/versions";
+import { howFor } from "@/lib/server/how";
 
 export const metadata: Metadata = { title: "Plan" };
 
@@ -17,7 +18,7 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
   const country = tree.countries.find((c) => c.name === q.country)?.name;
   return (
     <div>
-      <PageHeader eyebrow="Strategy" title="From option to result" lead="Each card names the driver it has to move. Pick an option, have it approved, open its customers, and read the result against the people held out." />
+      <PageHeader title="Plan" lead="Pick an option, have it approved, open its customers and read the result." how={howFor("/strategy/plan")} />
       <IncidentNote incidents={strategyIncidents()} />
       <PlanBoard key={`${view}-${country}`} shipped={tree} shippedModel={DEFAULT_STRATEGY} focus={view} country={country} />
     </div>

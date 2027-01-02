@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { Scorecard } from "@/components/scorecard";
 import { getStrategyTree, strategyIncidents } from "@/lib/server/artifacts";
 import { DEFAULT_STRATEGY } from "@/lib/strategy/versions";
+import { howFor } from "@/lib/server/how";
 
 export const metadata: Metadata = { title: "Scorecard" };
 
@@ -11,5 +12,5 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
   const q = await searchParams;
   const old = ["node", "scope", "weeks", "dataset"].flatMap((k) => (typeof q[k] === "string" ? [[k, q[k]] as [string, string]] : []));
   if (old.length) redirect(`/strategy/tree?${new URLSearchParams(old)}`);
-  return <Scorecard shipped={getStrategyTree()} shippedModel={DEFAULT_STRATEGY} incidents={strategyIncidents()} />;
+  return <Scorecard shipped={getStrategyTree()} shippedModel={DEFAULT_STRATEGY} incidents={strategyIncidents()} how={howFor("/strategy")} />;
 }

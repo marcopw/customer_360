@@ -3,6 +3,7 @@
 /** The app's start page (ADR 0059): where the goal stands, what needs a decision and what the last week brought. */
 import Link from "next/link";
 import { eur, num } from "@/lib/money";
+import type { How } from "@/lib/how";
 import type { Incident } from "@/lib/quality/monitor";
 import type { WeeklyBrief } from "@/lib/strategy/brief";
 import type { GoalForecast } from "@/lib/strategy/forecast";
@@ -10,11 +11,11 @@ import { day, goalHeadline, STATUS } from "@/lib/strategy/goal-words";
 import type { StrategyModel } from "@/lib/strategy/types";
 import { Attention, type GoalTree } from "./attention";
 import { LINK, Loading } from "./strategy-parts";
-import { Badge } from "./ui";
+import { Badge, PageHeader } from "./ui";
 import { useStrategy } from "./use-strategy";
 import { Learned, UnusualWeek } from "./weekly-brief";
 
-export function Today({ shipped, model, brief, incidents }: { shipped: GoalTree; model: StrategyModel; brief: WeeklyBrief; incidents: Incident[] }) {
+export function Today({ shipped, model, brief, incidents, how }: { how: How; shipped: GoalTree; model: StrategyModel; brief: WeeklyBrief; incidents: Incident[] }) {
   const s = useStrategy(shipped, model);
   if (!s.ready) return <Loading label="Reading your goal" />;
   const g = s.tree.goal;
@@ -26,7 +27,9 @@ export function Today({ shipped, model, brief, incidents }: { shipped: GoalTree;
   return (
     <div className="flex flex-col gap-10">
       <section>
-        <h1 className="font-display text-[34px] leading-[1] text-fg md:text-[46px]">{goalHeadline(g)}</h1>
+        <div className="-mb-3">
+          <PageHeader title={goalHeadline(g)} how={how} />
+        </div>
         {s.active && !s.failed && <p className="mt-3"><Badge>Your model {s.active.version}</Badge></p>}
         {all && (
           <div className="mt-6 grid items-end gap-6 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">

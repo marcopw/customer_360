@@ -4,6 +4,7 @@ import { Badge, Card, PageHeader, Table } from "@/components/ui";
 import { CONTRACT } from "@/lib/dataset/contract";
 import { getImportReport, listImports } from "@/lib/server/artifacts";
 import { num } from "@/lib/money";
+import { howFor } from "@/lib/server/how";
 
 export const metadata: Metadata = { title: "Your own data" };
 
@@ -26,13 +27,7 @@ export default function ImportPage() {
   const reports = listImports().map((id) => getImportReport(id)!).filter(Boolean);
   return (
     <div className="flex flex-col gap-8">
-      <PageHeader
-        eyebrow="Generic core · data contract"
-        title="Run the co-pilot on your own data"
-        lead="The driver tree, the weekly brief and the why playbook don't depend on Kestrel. Any company with an order export can use them: map your column names to the contract below, run the import, and the checks tell you what to fix before a number is shown."
-      >
-        <Badge tone="brand">{reports.length} example imports</Badge>
-      </PageHeader>
+      <PageHeader title="Your own data" lead="Map another company's order export, run the import and fix what the checks find." how={howFor("/import")} />
 
       <Card title="Imports" subtitle="Each import is checked first. A failed error check stops the import, so a bad file never turns into a confident chart.">
         <div className="grid gap-5 lg:grid-cols-2">

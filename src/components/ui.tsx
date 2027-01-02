@@ -1,18 +1,22 @@
+import type { How } from "@/lib/how";
 import clsx from "clsx";
 import type { ReactNode } from "react";
+import { HowPanel } from "./how-panel";
 
-export function PageHeader({ eyebrow, title, lead, children }: { eyebrow: string; title: ReactNode; lead: ReactNode; children?: ReactNode }) {
+/** The title names the page or today's finding. What explains the screen goes in `how` (ADR 0061). */
+export function PageHeader({ title, lead, how, children }: { title: ReactNode; lead?: ReactNode; how?: How; children?: ReactNode }) {
   return (
-    <header className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-      <div className="max-w-3xl">
-        <p className="mb-4 inline-block -rotate-2 rounded-full bg-fg px-3 py-1 text-[12px] font-bold uppercase tracking-[0.16em] text-paper">{eyebrow}</p>
-        <h1 className="font-display text-4xl leading-[0.95] text-fg md:text-[56px]">
-          {title}
-          <span className="text-pink">.</span>
-        </h1>
-        <p className="mt-4 text-[17px] font-medium leading-snug text-muted">{lead}</p>
+    <header className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0 max-w-3xl">
+        <h1 className="font-display text-[32px] leading-[1.02] text-fg md:text-[44px]">{title}</h1>
+        {lead && <p className="mt-2.5 text-[16px] leading-snug text-muted">{lead}</p>}
       </div>
-      {children && <div className="flex shrink-0 flex-wrap gap-2">{children}</div>}
+      {(children || how) && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {children}
+          {how && <HowPanel how={how} />}
+        </div>
+      )}
     </header>
   );
 }

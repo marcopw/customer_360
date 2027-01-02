@@ -3,6 +3,7 @@ import { SampleViewer } from "@/components/sample-viewer";
 import { Badge, Card, num, PageHeader, Table } from "@/components/ui";
 import { CONTRACTS } from "@/lib/quality/contracts";
 import { getMeta } from "@/lib/server/artifacts";
+import { howFor } from "@/lib/server/how";
 
 export const metadata: Metadata = { title: "Sources" };
 
@@ -42,14 +43,7 @@ export default function SourcesPage() {
 
   return (
     <div>
-      <PageHeader
-        eyebrow="Data foundation"
-        title="Six systems, six versions of the truth"
-        lead="Each source mimics the export conventions of a real SaaS product: different ID schemes, date formats, name orders and phone formats. The generator plants realistic defects at known rates, and keeps an answer key, so every downstream step can be measured instead of eyeballed."
-      >
-        <Badge tone="brand">Seed {meta.seed}</Badge>
-        <Badge>As of {meta.asOf.slice(0, 10)}</Badge>
-      </PageHeader>
+      <PageHeader title="Sources" lead={`Six systems, their owners and their raw rows, as of ${meta.asOf.slice(0, 10)}.`} how={howFor("/sources")} />
 
       <Card title="Lineage" subtitle="How a raw row becomes an answer. Every arrow is a pure, tested function in the repository.">
         <Lineage />

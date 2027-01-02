@@ -3,13 +3,14 @@ import { StrategySetup } from "@/components/strategy-studio";
 import { PageHeader } from "@/components/ui";
 import { getStrategyTree } from "@/lib/server/artifacts";
 import { DEFAULT_STRATEGY } from "@/lib/strategy/versions";
+import { howFor } from "@/lib/server/how";
 
 export const metadata: Metadata = { title: "Strategy setup" };
 
 export default function SetupPage() {
   return (
     <div>
-      <PageHeader eyebrow="Strategy" title="Set the goal and the levers" lead="The scorecard, the driver tree, the options and strategy questions on Ask all read from here. A data steward approves a change before it counts." />
+      <PageHeader title="Goal setup" lead="A data steward approves a change before it counts." how={howFor("/strategy/setup")} />
       <StrategySetup shipped={getStrategyTree()} shippedModel={DEFAULT_STRATEGY} />
     </div>
   );
