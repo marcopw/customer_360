@@ -66,7 +66,7 @@ export function DataModels({ schema, catalog }: { schema: TableProfile[]; catalo
   return (
     <div className="flex flex-col gap-6">
       <Card title="Revenue driver tree" subtitle="The strategy model says how net revenue breaks into orders, customers and order value, and which levers may move those drivers.">
-        <Link href="/strategy" className="text-[14px] font-bold underline">
+        <Link href="/strategy/tree" className="text-[14px] font-bold underline">
           Open the driver tree, with values, changes and a why check per box
         </Link>
       </Card>

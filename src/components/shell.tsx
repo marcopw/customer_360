@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { BookOpenCheck, Boxes, Database, FlaskConical, GitMerge, Home, LayoutGrid, Layers, Menu, MessageSquareText, Network, ShieldCheck, Sparkles, SquareTerminal, Target, Users, X, type LucideIcon } from "lucide-react";
+import { BookOpenCheck, Boxes, Database, FlaskConical, GitMerge, Home, LayoutGrid, Layers, Menu, MessageSquareText, Network, Gauge, GitFork, ListChecks, ShieldCheck, SlidersHorizontal, Upload, Sparkles, SquareTerminal, Target, Users, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -13,6 +13,11 @@ import { useApp } from "./providers";
 const ICONS: Record<string, LucideIcon> = {
   "/": Home,
   "/architecture": LayoutGrid,
+  "/strategy": Gauge,
+  "/strategy/tree": GitFork,
+  "/strategy/plan": ListChecks,
+  "/strategy/setup": SlidersHorizontal,
+  "/import": Upload,
   "/sources": Database,
   "/models": Layers,
   "/sql": SquareTerminal,
@@ -71,7 +76,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           {g.group && <p className="mb-2 px-3 text-[11px] font-bold uppercase tracking-[0.16em] text-muted">{g.group}</p>}
           <ul className="flex flex-col gap-0.5">
             {g.items.map((it) => {
-              const active = it.href === "/" ? path === "/" : path.startsWith(it.href);
+              const active = it.href === (path === "/" ? "/" : screenFor(path)?.href);
               const Icon = it.icon;
               return (
                 <li key={it.href}>

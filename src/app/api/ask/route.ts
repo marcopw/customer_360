@@ -31,6 +31,8 @@ export async function POST(req: Request) {
     const role = parseRole(body.role);
     const strategy = parseStrategy(body.strategy);
     const edited = strategy ? ` From your edited strategy model v${strategy.version}.` : "";
+    // The plan screen shows an analyst the options another role may propose. Data is still read as `role` (ADR 0036, 0055).
+    const proposer = body.proposer === undefined ? undefined : parseRole(body.proposer);
     const db = getAgentDb();
     const fallback = async (notice: string): Promise<AgentAnswer> => ({ ...(await answerDeterministic(question, ontology, db, role)), notice });
 
@@ -39,7 +41,7 @@ export async function POST(req: Request) {
 
     const engine = String(body.engine ?? "deterministic");
     if (engine === "deterministic") {
-      const a = await answerDeterministic(question, ontology, db, role, strategy);
+      const a = await answerDeterministic(question, ontology, db, role, strategy, proposer);
       if (previous && a.status === "abstained") return reply({ ...a, notice: "The ontology parser answers each question on its own. Pick Claude or Mistral to ask follow-up questions." });
       return reply(strategy && isStrategyQuestion(question, strategy) ? { ...a, notice: edited.trim() } : a);
     }

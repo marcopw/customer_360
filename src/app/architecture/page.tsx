@@ -12,7 +12,7 @@ export default function ArchitecturePage() {
       <PageHeader
         eyebrow="Architecture"
         title="How it's built"
-        lead="Four capability groups across four layers, from the source systems at the bottom to the screens at the top. Read it as a business map (which question each part answers) or as a technical map (code, tables and technology). Click a block to see what it needs and what needs it."
+        lead="Five capability groups across four layers, from the source systems at the bottom to the screens at the top. Read it as a business map (which question each part answers) or as a technical map (code, tables and technology). Click a block to see what it needs and what needs it."
       >
         <Badge tone="brand">{built} parts built</Badge>
         <Badge>{ALL_COMPONENTS.length - built} planned</Badge>

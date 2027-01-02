@@ -16,7 +16,7 @@ function chain(id: string): { up: Set<string>; down: Set<string> } {
   return { up: new Set(byId.get(id)?.dependsOn ?? []), down: new Set(dependents(id)) };
 }
 
-const INK: Record<string, string> = { foundation: "bg-pink", customer: "bg-teal", ai: "bg-yellow", trust: "bg-[#b8a9ff]" };
+const INK: Record<string, string> = { strategy: "bg-s2", foundation: "bg-pink", customer: "bg-teal", ai: "bg-yellow", trust: "bg-[#b8a9ff]" };
 
 export function ArchitectureMap() {
   const [view, setView] = useState<View>("business");
@@ -74,7 +74,7 @@ export function ArchitectureMap() {
       </Card>
 
       <div className="scrollbar-thin overflow-x-auto">
-        <div className="grid min-w-[980px] grid-cols-[130px_repeat(4,minmax(0,1fr))] gap-3">
+        <div className="grid min-w-[1120px] grid-cols-[130px_repeat(5,minmax(0,1fr))] gap-3">
           <div />
           {GROUPS.map((g) => (
             <div key={g.id} className="rounded-[18px] border-2 border-fg bg-panel p-3">

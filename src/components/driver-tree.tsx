@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { AgentAnswer } from "@/lib/agent/types";
 import { eur, num, pct } from "@/lib/money";
 import type { CountrySplit, LeverView, NodeSeries, TreeArtifact, TreeBox, TreeCompare, TreeScope, TreeSnapshot } from "@/lib/strategy/tree";
+import { goalPctLabel } from "@/lib/strategy/types";
 import { useApp } from "./providers";
 
 const BOX_W = 186;
@@ -378,8 +379,8 @@ export function DriverTree({ artifact, initial }: { artifact: TreeArtifact; init
 
       <section aria-label="Goal" className="grid items-center gap-6 rounded-[18px] border-2 border-fg bg-panel p-6 shadow-[5px_5px_0_#1d1b4b] lg:grid-cols-[280px_minmax(0,1fr)_250px]">
         <div className="flex flex-col gap-1">
-          <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-muted">Goal · {scopeName(artifact, scope)}</span>
-          <span className="font-display text-[22px] leading-tight">{goal.label} +{Math.round(goal.targetPct * 100)}% on the same weeks last year</span>
+          <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-muted">Recent pace · {scopeName(artifact, scope)}</span>
+          <span className="font-display text-[22px] leading-tight">{goal.label} {goalPctLabel(goal.targetPct)} on the same weeks last year</span>
         </div>
         <div className="flex flex-col gap-2">
           <div className="relative h-[34px]" aria-hidden>
@@ -392,7 +393,7 @@ export function DriverTree({ artifact, initial }: { artifact: TreeArtifact; init
             <span className="font-bold text-fg">
               Now {goal.growthPct == null ? "–" : `${goal.growthPct >= 0 ? "+" : "−"}${pct(Math.abs(goal.growthPct))}`} ({eur(goal.actual)} on {eur(goal.lastYear)})
             </span>
-            <span className="font-bold text-fg">Goal +{Math.round(goal.targetPct * 100)}%</span>
+            <span className="font-bold text-fg">Goal {goalPctLabel(goal.targetPct)}</span>
           </div>
         </div>
         <div className="flex flex-col gap-1 border-fg lg:border-l-2 lg:pl-6">
@@ -400,7 +401,7 @@ export function DriverTree({ artifact, initial }: { artifact: TreeArtifact; init
             {goal.gapEur >= 0 ? "+" : "−"}{eur(Math.abs(goal.gapEur))}
           </span>
           <span className="text-[13px] leading-snug">
-            {goal.gapEur >= 0 ? "ahead of" : "behind"} goal pace over these {weeks} weeks.{" "}
+            {goal.gapEur >= 0 ? "ahead of" : "behind"} the goal&apos;s growth over these {weeks} weeks.{" "}
             {goal.drag ? <>Biggest drag: <b>{goal.drag.label.toLowerCase()}</b> ({eur(goal.drag.euro)}).</> : "No part of the tree is dragging."}
           </span>
         </div>

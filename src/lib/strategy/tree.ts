@@ -16,6 +16,7 @@ import type { OrderFact } from "../profile/order-facts";
 import { activeDataset, countryCodes, countryName, DATASET, type DatasetConfig, type DatasetCountry } from "../dataset/config";
 import type { MeasureFact } from "./measures";
 import { isAdditive, nodeValue, periodCounts, sumFacts } from "./measure";
+import { buildGoal, type GoalView } from "./goal";
 import type { Lever, LeverConstraint, StrategyCountry, StrategyModel, TreeNode } from "./types";
 import { STRATEGY_COUNTRIES } from "./types";
 
@@ -138,6 +139,8 @@ export interface TreeArtifact {
   splits: CountrySplit[];
   events: TreeEvent[];
   levers: LeverView[];
+  /** The goal over its own period, per country. */
+  goal: GoalView;
   /** Countries of the dataset the tree was built from: the screen's country buttons. */
   countries: DatasetCountry[];
   /** The dataset the tree was built from. The live why check runs only on the app's own dataset. */
@@ -420,6 +423,7 @@ export function buildTreeArtifact(facts: MeasureFact[], orders: OrderFact[], mod
     splits,
     events,
     levers: leverViews(model, events, asOf, dataset),
+    goal: buildGoal(orders, model, asOf, dataset),
     countries: dataset.countries,
     dataset: { id: dataset.id, label: dataset.label },
   };

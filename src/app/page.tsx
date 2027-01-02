@@ -29,6 +29,7 @@ export default function StoryPage() {
     Q5: `Duplicate catalogues cost ${eur(impact.annualMailWaste)} a year, and each channel picks actions without the full picture.`,
     Q6: `Every question is a ticket for the data team, and teams define "active customer" differently. With only the warehouse schema, the agent gets ${pct(v1.score, 0)} right.`,
     Q7: "Logic sits in spreadsheets and scripts nobody can trace back to a source.",
+    Q8: "The target sits in a slide deck and the results in reports, so a gap shows when it is too late to act.",
   };
 
   return (
@@ -77,8 +78,8 @@ export default function StoryPage() {
       <section id="questions" className="scroll-mt-24">
         <SectionTitle
           eyebrow="The problem"
-          title="Seven questions Kestrel cannot answer today"
-          lead="Every part of this app exists to answer one of these questions. They run in the order the work has to happen: data you can trust, then one customer, then decisions, then self-service with AI."
+          title="Eight questions Kestrel cannot answer today"
+          lead="Every part of this app exists to answer one of these questions. They run in the order the work has to happen: data you can trust, then one customer, then decisions, then self-service with AI, and a goal to steer by."
         />
         <ol className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {QUESTIONS.map((q, i) => (

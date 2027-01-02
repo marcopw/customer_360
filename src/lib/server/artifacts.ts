@@ -28,6 +28,10 @@ function load<T>(name: string): T {
 export const getMeta = () => load<PipelineOutput["meta"]>("meta");
 export const getQuality = () => load<PipelineOutput["quality"]>("quality");
 export const getMonitor = () => load<MonitorResult>("monitor");
+/** Source tables the strategy figures are computed from: every measure reads order facts. */
+const STRATEGY_TABLES = ["shop_orders"];
+/** Open incidents that make the strategy figures provisional. */
+export const strategyIncidents = () => getMonitor().incidents.filter((i) => i.status === "open" && STRATEGY_TABLES.includes(i.table));
 export const getLinkage = () => load<LinkageArtifact>("linkage");
 export const getProfiles = () => load<Profile[]>("profiles");
 export const getLite = () => load<ProfileLite[]>("lite");

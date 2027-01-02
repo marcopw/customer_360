@@ -88,7 +88,7 @@ export default function ImportPage() {
                 </div>
               )}
               {r.ok && (
-                <Link href={`/strategy?dataset=${r.id}`} className="mt-auto text-[14px] font-bold underline decoration-2 underline-offset-4 hover:text-pink">
+                <Link href={`/strategy/tree?dataset=${r.id}`} className="mt-auto text-[14px] font-bold underline decoration-2 underline-offset-4 hover:text-pink">
                   Open its driver tree →
                 </Link>
               )}

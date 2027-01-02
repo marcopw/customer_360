@@ -1014,7 +1014,7 @@ export function describePlan(p: Plan, o: Ontology): string {
   return parts.join(" · ");
 }
 
-export async function answerDeterministic(question: string, o: Ontology, source: AgentSource, role: Role, strategy?: StrategyModel): Promise<AgentAnswer> {
+export async function answerDeterministic(question: string, o: Ontology, source: AgentSource, role: Role, strategy?: StrategyModel, proposer?: Role): Promise<AgentAnswer> {
   const t0 = Date.now();
   const res = planQuestion(question, o, strategy);
   const citations: ElementRef[] = res.links
@@ -1035,7 +1035,7 @@ export async function answerDeterministic(question: string, o: Ontology, source:
       latencyMs: Date.now() - t0,
     };
   }
-  const { personal: _personal, ...ans } = await execute(res.plan, { ontology: o, ...sourceCtx(source), role, engine: "deterministic", trace: res.trace, citations, ...(strategy ? { strategy } : {}) });
+  const { personal: _personal, ...ans } = await execute(res.plan, { ontology: o, ...sourceCtx(source), role, engine: "deterministic", trace: res.trace, citations, ...(strategy ? { strategy } : {}), ...(proposer ? { proposer } : {}) });
   void _personal;
   return { ...ans, latencyMs: Date.now() - t0 };
 }
