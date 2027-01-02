@@ -157,7 +157,7 @@ export async function runMeasure(db: AgentDb, role: Role, plan: Plan, trace: Tra
   };
 }
 
-/** A calendar campaign for the Campaigns tab: measured when it has a random holdout, otherwise why not. */
+/** A calendar campaign for the plan board: measured when it has a random holdout, otherwise why not. */
 export interface CampaignRow {
   id: string;
   name: string;

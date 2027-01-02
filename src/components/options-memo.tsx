@@ -5,19 +5,17 @@
  * role. It asks the same governed operator as Ask ("What should we do to grow net revenue in …?"), from
  * this browser's approved model when there is one.
  */
-import clsx from "clsx";
 import { useEffect, useState } from "react";
 import type { AgentAnswer, OptionLine } from "@/lib/agent/types";
-import type { DatasetCountry } from "@/lib/dataset/config";
-import { campaignPlan, proposerFor, type CampaignPlan, type DecisionLog, loadLog, logDecision, roleProblem } from "@/lib/strategy/decisions";
+import { campaignPlan, type CampaignPlan, type DecisionLog, loadLog, logDecision, roleProblem } from "@/lib/strategy/decisions";
 import type { Role } from "@/lib/ontology/types";
 import type { StrategyModel } from "@/lib/strategy/types";
 import { Badge } from "./ui";
 import { useApp } from "./providers";
 
 const eur = (v: number) =>
-  `${v < 0 ? "−" : ""}€ ${Math.abs(Math.round(v)).toLocaleString("nl-NL")}`;
-const VERDICT: Record<
+  `${v < 0 ? "−\u2060" : ""}€ ${Math.abs(Math.round(v)).toLocaleString("nl-NL")}`;
+export const VERDICT: Record<
   OptionLine["verdict"],
   { label: string; tone: "brand" | "warn" | "neutral" }
 > = {
@@ -26,148 +24,60 @@ const VERDICT: Record<
   dont: { label: "Don't do it", tone: "neutral" },
 };
 
-export function OptionsMemo({ countries, model, asOf, onLogged, initialCountry }: { countries: DatasetCountry[]; model: StrategyModel; asOf: string; onLogged: (log: DecisionLog) => void; initialCountry?: string }) {
-  const { post, role } = useApp();
-  const [country, setCountry] = useState(initialCountry ?? countries[0]?.name ?? "");
-  const [answer, setAnswer] = useState<AgentAnswer | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const proposer = proposerFor(model, role);
-  const question = `What should we do to grow net revenue in ${country}?`;
-
+/** The options memo for one country, asked as Ask would: again when the country, role or model changes. */
+export function useOptions(country: string, proposer: Role) {
+  const { post } = useApp();
+  const [state, setState] = useState<{ country: string; answer: AgentAnswer | null; error: string | null } | null>(null);
   useEffect(() => {
     let live = true;
-    setBusy(true);
-    setError(null);
-    post<AgentAnswer>("/api/ask", { question, engine: "deterministic", proposer })
-      .then((a) => live && setAnswer(a))
-      .catch(
-        (e) =>
-          live && setError(e instanceof Error ? e.message : "Request failed"),
-      )
-      .finally(() => live && setBusy(false));
+    setState(null);
+    post<AgentAnswer>("/api/ask", { question: `What should we do to grow net revenue in ${country}?`, engine: "deterministic", proposer })
+      .then((answer) => live && setState({ country, answer, error: null }))
+      .catch((e) => live && setState({ country, answer: null, error: e instanceof Error ? e.message : "Request failed" }));
     return () => {
       live = false;
     };
     // post changes identity with the role and model, which should rerun the memo
-  }, [question, post, role, proposer]);
+  }, [country, post, proposer]);
+  return { busy: state === null, answer: state?.answer ?? null, error: state?.error ?? null, lines: state?.answer?.options ?? [] };
+}
 
-  const lines = answer?.options ?? [];
-  const pick = lines[0] && lines[0].verdict !== "dont" ? lines[0] : null;
+export function OptionDetail({ line: l, ...rest }: Parameters<typeof PickOption>[0]) {
   return (
-    <div className="riso-card min-w-0 rounded-[22px] p-5">
+    <div>
       <div className="flex flex-wrap items-center gap-2">
-        {countries.map((c) => (
-          <button
-            key={c.code}
-            type="button"
-            onClick={() => setCountry(c.name)}
-            className={clsx(
-              "rounded-xl border-[1.5px] px-3 py-1.5 text-[13px]",
-              c.name === country
-                ? "border-fg bg-[#ffb3dc] font-bold text-fg"
-                : "border-line text-muted",
-            )}
-          >
-            {c.name}
-          </button>
-        ))}
-        <span className="text-[12.5px] text-faint">
-          {proposer === role
-            ? `As ${role}, the next 3 months. Switch role in the top bar: each role may propose other levers.`
-            : `The ${proposer}'s options for the next 3 months. As ${role} you can read them and the tests; only a ${proposer} can propose one.`}
-        </span>
+        <Badge tone={VERDICT[l.verdict].tone}>{VERDICT[l.verdict].label}</Badge>
+        {l.size && <span className="text-[13px] text-muted">{l.size}</span>}
+        {l.grade && <Badge>{l.grade}</Badge>}
       </div>
-
-      {busy && (
-        <div
-          className="mt-5 h-24 animate-pulse rounded-2xl bg-panel-2/60"
-          aria-label="Sizing the options"
-        />
+      {l.net && (
+        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[13.5px] sm:grid-cols-4">
+          {[
+            ["Net, low to high", `${eur(l.net.low)} to ${eur(l.net.high)}`],
+            ["Central", eur(l.net.point)],
+            ["Cost", eur(l.cost ?? 0)],
+            ["Reach", l.reach ? `${l.reach.toLocaleString("nl-NL")} customers` : "every order"],
+          ].map(([k, v]) => (
+            <div key={k}>
+              <dt className="text-faint">{k}</dt>
+              <dd className="font-bold text-fg">{v}</dd>
+            </div>
+          ))}
+        </dl>
       )}
-      {error && <p className="mt-5 text-[14px] text-[#b4235f]">{error}</p>}
-      {!busy && answer && (
-        <div className="mt-5 space-y-4">
-          <p className="font-display text-[20px] leading-snug text-fg">
-            {pick
-              ? `${pick.verdict === "roll_out" ? "Roll out" : "Test"} ${pick.label.toLowerCase()}`
-              : answer.status === "answered"
-                ? "No option pays on the evidence there is"
-                : "Nothing to weigh"}
-          </p>
-          {!lines.length && (
-            <p className="text-[14px] text-muted">{answer.text}</p>
-          )}
-          <ol className="space-y-3">
-            {lines.map((l, i) => (
-              <li
-                key={l.leverId}
-                className={clsx(
-                  "rounded-2xl border-2 p-4",
-                  i === 0 && pick ? "border-fg" : "border-line",
-                )}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone={VERDICT[l.verdict].tone}>
-                    {VERDICT[l.verdict].label}
-                  </Badge>
-                  <span className="font-bold text-fg">{l.label}</span>
-                  {l.size && (
-                    <span className="text-[12.5px] text-muted">{l.size}</span>
-                  )}
-                  {l.grade && <Badge>{l.grade}</Badge>}
-                </div>
-                {l.net && (
-                  <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[13px] sm:grid-cols-4">
-                    <div>
-                      <dt className="text-faint">Net, low to high</dt>
-                      <dd className="font-bold text-fg">
-                        {eur(l.net.low)} to {eur(l.net.high)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-faint">Central</dt>
-                      <dd className="font-bold text-fg">{eur(l.net.point)}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-faint">Cost</dt>
-                      <dd className="text-fg">{eur(l.cost ?? 0)}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-faint">Reach</dt>
-                      <dd className="text-fg">
-                        {l.reach
-                          ? `${l.reach.toLocaleString("nl-NL")} customers`
-                          : "every order"}
-                      </dd>
-                    </div>
-                  </dl>
-                )}
-                <p className="mt-3 text-[13.5px] leading-relaxed text-fg/90">
-                  {l.reason}
-                </p>
-                {l.verdict !== "dont" && <PickOption line={l} others={lines} country={country} model={model} asOf={asOf} onLogged={onLogged} proposer={proposer} />}
-              </li>
-            ))}
-          </ol>
-          {answer.status === "answered" && (
-            <p className="text-[12.5px] text-faint">
-              Net value is contribution at the model&apos;s gross margin less
-              the lever&apos;s cost. Ranges come from past uses and are
-              estimates, not forecasts. A test needs enough customers to tell
-              its effect from zero (80% power, 5% significance); evidence that
-              overlapped another event in the same country does not count.
-            </p>
-          )}
-        </div>
-      )}
+      <p className="mt-3 text-[14px] leading-relaxed text-fg/90">{l.reason}</p>
+      {l.verdict !== "dont" && <PickOption line={l} {...rest} />}
+      <p className="mt-3 text-[12.5px] text-faint">
+        Over the next 3 months. Net value is contribution at the model&apos;s gross margin less the lever&apos;s cost. Ranges come from past uses and are estimates. A test needs enough customers to tell its effect from zero (80% power, 5%
+        significance); evidence that overlapped another event in the same country does not count.
+      </p>
     </div>
   );
 }
 
 /**
  * Under an option: its full test design (slice 3.3), and picking it (slice 3.5): the campaign plan and
- * the reason, logged as a proposed decision for an approver under Decisions.
+ * the reason, logged as a proposed decision that waits for an approver on the board.
  */
 function PickOption({ line, others, country, model, asOf, onLogged, proposer }: { proposer: Role; line: OptionLine; others: OptionLine[]; country: string; model: StrategyModel; asOf: string; onLogged: (log: DecisionLog) => void }) {
   const { post, role } = useApp();
@@ -222,8 +132,7 @@ function PickOption({ line, others, country, model, asOf, onLogged, proposer }: 
               if (r.error) return setMessage(r.error);
               onLogged(r.log);
               setPicking(false);
-              setMessage("Logged as proposed. An approver decides under Decisions. Nothing is sent.");
-            }}
+                    }}
           >
             Log the decision
           </button>

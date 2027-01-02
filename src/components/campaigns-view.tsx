@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Campaigns tab of /strategy (issue #56, slice 4.3): past and running campaigns on the calendar. Each
+ * Campaigns on /strategy/plan (issue #56, slice 4.3): past and running campaigns on the calendar. Each
  * one with a random holdout is read against it (the measure operator, ADR 0039); the others are listed
  * with the reason no uplift is claimed.
  */
@@ -17,7 +17,7 @@ const pct = (v: number) => `${v < 0 ? "−" : ""}${Math.abs(Math.round(v * 100))
 const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const daysLeft = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
-const VERDICT: Record<CampaignMeasure["verdict"], { label: string; tone: "good" | "bad" | "warn" | "neutral" }> = {
+export const MEASURED: Record<CampaignMeasure["verdict"], { label: string; tone: "good" | "bad" | "warn" | "neutral" }> = {
   worked: { label: "Worked", tone: "good" },
   no_effect: { label: "No effect", tone: "neutral" },
   inconclusive: { label: "Inconclusive", tone: "warn" },
@@ -25,7 +25,7 @@ const VERDICT: Record<CampaignMeasure["verdict"], { label: string; tone: "good" 
 };
 
 function Measured({ m }: { m: CampaignMeasure }) {
-  const v = VERDICT[m.verdict];
+  const v = MEASURED[m.verdict];
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -67,53 +67,29 @@ function Measured({ m }: { m: CampaignMeasure }) {
   );
 }
 
-export function CampaignsView() {
-  const { post, role } = useApp();
-  const [rows, setRows] = useState<CampaignRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+/** The campaigns on the calendar, each read against its holdout when it has one. Null while loading. */
+export function useCampaigns() {
+  const { post } = useApp();
+  const [state, setState] = useState<{ rows: CampaignRow[] | null; error: string | null }>({ rows: null, error: null });
   useEffect(() => {
     let live = true;
-    setError(null);
     post<{ campaigns: CampaignRow[] }>("/api/strategy/campaigns", {})
-      .then((r) => live && setRows(r.campaigns))
-      .catch((e) => live && setError(e instanceof Error ? e.message : "Request failed"));
+      .then((r) => live && setState({ rows: r.campaigns, error: null }))
+      .catch((e) => live && setState({ rows: null, error: e instanceof Error ? e.message : "Request failed" }));
     return () => {
       live = false;
     };
-  }, [post, role]);
+  }, [post]);
+  return state;
+}
 
-  const measured = rows?.filter((r) => r.measured) ?? [];
-  const others = rows?.filter((r) => !r.measured) ?? [];
+export function CampaignDetail({ row }: { row: CampaignRow }) {
   return (
-    <div className="riso-card min-w-0 rounded-[22px] p-5">
-      <p className="text-[13px] text-muted">Every campaign is read against customers held out at random, never before and after. Return is on margin: extra margin less the cost, divided by the cost.</p>
-      {error && <p className="mt-3 text-[13px] text-s8">{error}</p>}
-      {!rows && !error && <p className="mt-3 text-[13px] text-muted">Reading campaigns…</p>}
-      <ul className="mt-4 flex flex-col gap-4">
-        {measured.map((r) => (
-          <li key={r.id} className="grid gap-2 border-t border-line pt-3 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
-            <div>
-              <p className="font-bold">{r.name}</p>
-              <p className="text-[12.5px] text-muted">
-                {r.country ?? "All countries"} · sent {day(r.start)}
-              </p>
-            </div>
-            <Measured m={r.measured!} />
-          </li>
-        ))}
-      </ul>
-      {others.length > 0 && (
-        <div className="mt-5 border-t border-line pt-3">
-          <h4 className="text-[13px] font-bold uppercase tracking-[0.08em] text-muted">Without a random holdout: no uplift claimed</h4>
-          <ul className="mt-2 flex flex-col gap-1 text-[13px]">
-            {others.map((r) => (
-              <li key={r.id}>
-                <b>{r.name}</b> <span className="text-muted">· {r.country ?? "all countries"} · sent {day(r.start)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+    <div>
+      <Measured m={row.measured!} />
+      <p className="mt-3 text-[13px] text-muted">
+        Sent {day(row.start)}. Read against customers held out at random, never before and after. Return is on margin: extra margin less the cost, divided by the cost.
+      </p>
     </div>
   );
 }
