@@ -42,18 +42,29 @@ export interface GoalView {
 
 export { yearBefore };
 
+/** The goal node's value over a range of dates, for one country or all of them, and the first day with data. */
+export interface GoalSource {
+  first: string;
+  value(from: string, to: string, country?: string): number;
+}
+
 export function buildGoal(orders: OrderFact[], model: StrategyModel, asOf: string, ds: DatasetConfig = activeDataset()): GoalView {
+  const first = orders.reduce((min, o) => (o.orderDate < min ? o.orderDate : min), "9999-12-31").slice(0, 10);
+  const value = (from: string, to: string, country?: string) =>
+    nodeValue(model.goal.nodeId, measureOrders(orders.filter((o) => o.orderDate.slice(0, 10) >= from && o.orderDate.slice(0, 10) <= to && (!country || o.country === country)), model.measures), model);
+  return goalFrom({ first, value }, model, asOf, countryCodes(ds), ds);
+}
+
+/** The same goal view from any source of values: the scorecard reads order facts, Ask reads the role's own view in DuckDB. */
+export function goalFrom({ first, value }: GoalSource, model: StrategyModel, asOf: string, countries: string[] = [], ds: DatasetConfig = activeDataset()): GoalView {
   const g = model.goal;
   const base = { label: g.label, nodeId: g.nodeId, owner: g.owner, targetPct: g.target.value, start: g.startDate ?? null, end: g.date, through: null, scopes: [], forecast: null };
   const start = g.startDate;
   if (!start) return { ...base, status: "no_period" };
-  const first = orders.reduce((min, o) => (o.orderDate < min ? o.orderDate : min), "9999-12-31");
-  if (yearBefore(g.date) > asOf || yearBefore(start) < first.slice(0, 10)) return { ...base, status: "no_baseline" };
+  if (yearBefore(g.date) > asOf || yearBefore(start) < first) return { ...base, status: "no_baseline" };
 
   const through = asOf < start ? null : asOf < g.date ? asOf : g.date;
-  const value = (from: string, to: string, country?: string) =>
-    nodeValue(g.nodeId, measureOrders(orders.filter((o) => o.orderDate.slice(0, 10) >= from && o.orderDate.slice(0, 10) <= to && (!country || o.country === country)), model.measures), model);
-  const scopes = ["All", ...countryCodes(ds)].map((scope): GoalScope => {
+  const scopes = ["All", ...countries].map((scope): GoalScope => {
     const country = scope === "All" ? undefined : countryName(scope, ds);
     const baseline = value(yearBefore(start), yearBefore(g.date), country);
     const lastYearToDate = through ? value(yearBefore(start), yearBefore(through), country) : 0;
@@ -75,6 +86,6 @@ export function buildGoal(orders: OrderFact[], model: StrategyModel, asOf: strin
     if (!memo.has(k)) memo.set(k, value(from, to));
     return memo.get(k)!;
   };
-  const forecast = adds && asOf < g.date ? buildForecast(all, { start, end: g.date, target: scopes[0].target, growth: g.target.value }, first.slice(0, 10), asOf) : null;
+  const forecast = adds && asOf < g.date ? buildForecast(all, { start, end: g.date, target: scopes[0].target, growth: g.target.value }, first, asOf) : null;
   return { ...base, forecast, through, status: !through ? "not_started" : asOf >= g.date ? "ended" : "running", scopes };
 }

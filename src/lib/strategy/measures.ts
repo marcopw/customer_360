@@ -5,8 +5,10 @@
  * definition is evaluated in TypeScript for the tree and the brief, and compiled to DuckDB SQL
  * for the agent, so there is no per-node code anywhere. A test checks the two agree.
  */
+import { DEFAULT_ONTOLOGY } from "../ontology/versions";
 import type { OrderFact } from "../profile/order-facts";
 import { weekStart } from "../profile/weekly-facts";
+import { sumFromOntology } from "./shared-metrics";
 
 /** 0/1 columns on order facts that a measure can filter on. */
 export const ORDER_FLAGS = ["isPlaced", "isFulfilled", "isReturned", "isRepeat", "isReactivation"] as const;
@@ -21,7 +23,8 @@ export type MeasureDef =
   | { id: string; label: string; unit: "eur" | "count" | "ratio"; agg: "ratio"; num: string; den: string };
 
 export const DEFAULT_MEASURES: MeasureDef[] = [
-  { id: "revenue_eur", label: "Net revenue (fulfilled orders, after discount)", unit: "eur", agg: "sum", column: "netEur", where: ["isPlaced"] },
+  // Revenue is read from the ontology metric (ADR 0058); the other shared numbers are checked against theirs.
+  sumFromOntology("revenue_eur", "Net revenue (fulfilled orders, after discount)", DEFAULT_ONTOLOGY),
   { id: "orders", label: "Placed orders", unit: "count", agg: "count", where: ["isPlaced"] },
   { id: "customers", label: "Ordering customers", unit: "count", agg: "count_distinct", column: "profileId", where: ["isPlaced"] },
   { id: "repeat_orders", label: "Orders from customers who ordered before", unit: "count", agg: "count", where: ["isPlaced", "isRepeat"] },

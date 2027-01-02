@@ -3,6 +3,8 @@ import Link from "next/link";
 import { eur, fixed, num } from "@/lib/money";
 import type { BriefItem, WeeklyBrief } from "@/lib/strategy/brief";
 import type { LearnedItem } from "@/lib/strategy/learned";
+import { DEFAULT_STRATEGY } from "@/lib/strategy/versions";
+import { GoalLine } from "./goal-line";
 import { DATASET, countrySentence } from "@/lib/dataset/config";
 
 const fmt = (unit: BriefItem["unit"], v: number) => (unit === "eur" ? (Math.abs(v) >= 10000 ? eur(v) : eur(v, 2)) : unit === "ratio" ? fixed(v, 2) : num(v, 0));
@@ -39,6 +41,7 @@ export function WeeklyBriefCard({ brief }: { brief: WeeklyBrief }) {
             : `${brief.outside} of ${brief.checks} checks are outside their normal range. ${brief.outside > brief.items.length ? `The ${brief.items.length} largest are shown.` : ""}`}
         </p>
       </div>
+      {brief.goal && <GoalLine goal={brief.goal} model={DEFAULT_STRATEGY} />}
       {brief.items.length > 0 && (
         <ol className="mt-6 grid gap-4 md:grid-cols-3">
           {brief.items.map((i, k) => {

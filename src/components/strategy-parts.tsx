@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { Incident } from "@/lib/quality/monitor";
 import { Badge } from "./ui";
-import type { useStrategy } from "./use-strategy";
+import type { StrategyState } from "./use-strategy";
 
 export const LINK = "font-bold text-fg underline decoration-pink decoration-2 underline-offset-4 hover:text-brand";
 
@@ -22,7 +22,7 @@ export function IncidentNote({ incidents }: { incidents: Incident[] }) {
 }
 
 /** Which model the figures come from. */
-export function ModelBadges({ s }: { s: ReturnType<typeof useStrategy> }) {
+export function ModelBadges({ s }: { s: StrategyState }) {
   return (
     <>
       <Badge tone="brand">{s.failed ? "Shipped model: yours could not be computed" : s.active ? `Your model ${s.active.version}` : `Model ${s.model.version}`}</Badge>

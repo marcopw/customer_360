@@ -369,6 +369,35 @@ function planMeasure(question: string): PlannerResult | null {
   return { plan: { intent: "measure", segments: [], filters: [], fields: [], purpose: "analysis", cause: hit.event_id }, links: [], unknown: [], trace };
 }
 
+const GOAL = /\b(goals?|on (track|course))\b|\b(make|reach|hit|meet|miss|beat|achieve|get to)\b.*\btarget\b/;
+const GOAL_HOW = /\bhow (can|could|should|do|would) (we|i) (still )?(make|reach|hit|meet|beat|achieve|get)\b/;
+const GOAL_WORDS = new Set("will would make made reach reached hit meet miss missed beat achieve get to goal goals target on track course still going not far close near doing standing stand away against progress what's strategy strategic company kestrel forecast expected expect".split(" "));
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/** "Will we make the June goal?": the goal of the strategy model against its forecast (ADR 0058). */
+function planGoal(question: string, model: StrategyModel): PlannerResult | null {
+  const q = question.toLowerCase();
+  if (!GOAL.test(q) || WHY.test(q)) return null;
+  const trace: TraceStep[] = [{ step: "Strategy operator", detail: "goal" }];
+  const no = (reason: string, unknown: string[] = []): PlannerResult => ({ plan: null, links: [], unknown, trace, reason });
+  if (GOAL_HOW.test(q)) return no("The levers that can move the goal are weighed per country. Ask \"What should we do to grow net revenue in Belgium?\", or open Plan under Strategy.");
+  if (countryWords().some(([w]) => hasWord(q, w))) return no("The goal has a forecast for all countries together only: one country has too few orders for a range that says anything. The scorecard shows the target per country.");
+  const end = new Date(`${model.goal.date}T00:00:00Z`);
+  const ends = end.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  const tokens = tokenize(question);
+  // "the June goal" names the goal by the month it ends in. Any other date is a different question.
+  const other = tokens.filter((t) => (MONTHS.includes(t) && t !== MONTHS[end.getUTCMonth()]) || (/^20\d\d$/.test(t) && t !== model.goal.date.slice(0, 4)));
+  if (other.length) return no(`The goal runs to ${ends}, so I can't judge it for ${other.join(" ")}.`);
+  const label = new Set(tokenize(`${model.goal.label} ${model.nodes.find((n) => n.id === model.goal.nodeId)?.label ?? ""}`));
+  const unknown = tokens.filter((t) => !GOAL_WORDS.has(t) && !STRUCTURAL.has(t) && !label.has(t) && !MONTHS.includes(t) && !/^20\d\d$/.test(t) && t !== String(end.getUTCDate()));
+  if (unknown.length) {
+    trace.push({ step: "Check coverage", detail: `Unrecognised: ${unknown.join(", ")}` });
+    return no(`There is one goal in the strategy model (${model.goal.label.toLowerCase()} to ${ends}). I can't apply ${unknown.map((u) => `"${u}"`).join(", ")} to it, so I won't guess.`, unknown);
+  }
+  trace.push({ step: "Check coverage", detail: "Every word is represented in the plan" }, { step: "Plan", detail: "the goal against its forecast" });
+  return { plan: { intent: "goal", segments: [], filters: [], fields: [], purpose: "analysis" }, links: [], unknown: [], trace };
+}
+
 const TEST_DESIGN = /\b((design|plan|set up|run) (a |an )?(randomi[sz]ed )?(test|experiment)|how (should|could|would|do|can) (we|i) test|test (design|plan))\b/;
 const TEST_WORDS = new Set(["design", "plan", "set", "up", "run", "a", "an", "test", "experiment", "randomised", "randomized", "how", "should", "could", "would", "do", "can", "we", "i", "for", "of", "the", "in", "our", "with", "holdout", "email", "emails", "mail", "mailing", "campaign", "promotion", "programme", "change"]);
 
@@ -410,6 +439,8 @@ function planStrategy(question: string, model: StrategyModel): PlannerResult | n
   if (options) return options;
   const headroom = planHeadroom(question, model);
   if (headroom) return headroom;
+  const goal = planGoal(question, model);
+  if (goal) return goal;
   const q = question.toLowerCase();
   const detect = /\b(outside|normal range|detect)\b/.test(q);
   const decompose = /\b(decompose|mix or rate|mix versus rate)\b/.test(q);

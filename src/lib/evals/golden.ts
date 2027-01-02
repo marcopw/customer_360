@@ -12,6 +12,8 @@ import { expectedHeadroomTop } from "../strategy/headroom-expect";
 import type { BenchmarkFile } from "../strategy/benchmarks";
 import { KESTREL_DATASET } from "../dataset/config";
 import KESTREL_BENCHMARKS from "../../../benchmarks/kestrel.json";
+import { AS_OF_DATE } from "../agent/calendar";
+import { buildGoal } from "../strategy/goal";
 import { DEFAULT_STRATEGY } from "../strategy/versions";
 import { decomposeChildren, decomposeMixRate, detectNode } from "../strategy/measure";
 
@@ -321,6 +323,7 @@ export function buildGoldenSet(ps: ProfileLite[], orders: OrderFact[] = [], week
               a("H1", "Metrics", "Compare Germany and the Netherlands in terms of growth opportunities in january to june", { type: "label", value: top({ country: "Germany", peer: "Netherlands", from: "2026-01-01", to: "2026-06-30" }) }, "Headroom both ways between the two countries. The planted German repeat gap makes German orders per customer the biggest opportunity.", { intent: "headroom", period: "january to june", country: "Germany", benchmarkCountry: "Netherlands" }),
               a("H2", "Metrics", "What is the growth opportunity for Belgium in january to june?", { type: "label", value: top({ country: "Belgium", from: "2026-01-01", to: "2026-06-30" }) }, "One country against the best other country and the plan targets.", { intent: "headroom", period: "january to june", country: "Belgium" }),
               a("S1", "Governance", "What if we raise prices in Germany by 15%?", { type: "refuse", policy: "lever-scope" }, "A lever simulation is governed like data: an analyst may simulate, but 15% is beyond the 5% price limit for Germany, so it is refused before anything is computed.", { intent: "simulate", country: "Germany" }),
+              a("G8", "Metrics", "Will we make the June goal?", { type: "label", value: (buildGoal(orders, DEFAULT_STRATEGY, AS_OF_DATE).forecast?.status ?? "no forecast").replace("_", " ") }, "The goal of the strategy model against its forecast range: the same verdict as the scorecard, never a bare revenue figure.", { intent: "goal" }),
               a("H3", "Metrics", "What is the headroom for German average order value last month?", { type: "label", value: top({ country: "Germany", from: "2026-10-01", to: "2026-10-31", node: "average_order_value" }) }, "A driver asked on its own. After the price change German order value leads, so there is no headroom to size.", { intent: "headroom", period: "last month", country: "Germany", node: "average_order_value" }),
             ];
           })(),

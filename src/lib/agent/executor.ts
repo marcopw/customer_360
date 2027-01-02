@@ -222,6 +222,13 @@ async function run(plan: Plan, ctx: ExecuteContext, applied: Set<Slot>, personal
     return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.7 : 0.2 };
   }
 
+  if (plan.intent === "goal") {
+    const db = await dbFor(ctx);
+    const { runGoal } = await import("./goal");
+    const result = await runGoal(db, ctx.role, trace, model);
+    return { ...base, ...result, citations: [...cites.values()], confidence: result.status === "answered" ? 0.7 : 0.2 };
+  }
+
   if (plan.intent === "options") {
     if (!plan.country) return abstain("An options memo needs a country.");
     const db = await dbFor(ctx);

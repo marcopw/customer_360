@@ -8,7 +8,9 @@ import { NBA_RULES } from "@/lib/profile/nba-rules";
 import type { Profile } from "@/lib/profile/types";
 import type { AttributeLineage } from "@/lib/resolution/survivorship";
 import { CATEGORIES } from "@/lib/data/reference";
+import type { StrategyModel } from "@/lib/strategy/types";
 import { SimpleBars } from "./charts";
+import { CustomerPlans } from "./customer-plans";
 import { useApp } from "./providers";
 import { SimilarCustomers } from "./similar-customers";
 import { Timeline } from "./timeline";
@@ -26,7 +28,7 @@ interface Payload {
   threshold: number;
 }
 
-export function CustomerDetail({ id }: { id: string }) {
+export function CustomerDetail({ id, model }: { id: string; model: StrategyModel }) {
   const { post, role, ontology } = useApp();
   const [data, setData] = useState<Payload | null>(null);
   const [graph, setGraph] = useState<Graph | null>(null);
@@ -98,6 +100,8 @@ export function CustomerDetail({ id }: { id: string }) {
           </ul>
         </div>
       </header>
+
+      <CustomerPlans id={p.id} shippedModel={model} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Net revenue" value={eur(p.orders.revenue)} sub={`${p.orders.count} orders · AOV ${eur(p.orders.aov)}`} />

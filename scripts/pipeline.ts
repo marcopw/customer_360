@@ -44,6 +44,7 @@ for (const view of tree.levers) {
 }
 // What we learned (issue #56, slice 4.5): campaigns that reached their review date, and what changed.
 brief.learned = await whatWeLearned(agentDb, DEFAULT_STRATEGY, brief.weekEnd);
+brief.goal = tree.goal;
 agent.close();
 
 const write = (name: string, data: unknown) => {

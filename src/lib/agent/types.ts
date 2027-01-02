@@ -2,7 +2,7 @@ import type { RecallKind } from "./recall";
 import type { Condition, ElementRef, Role } from "../ontology/types";
 
 export interface Plan {
-  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose" | "diagnose" | "refute" | "headroom" | "simulate" | "options" | "test_design" | "measure";
+  intent: "aggregate" | "group" | "top_group" | "rank" | "top_per_group" | "pareto" | "list" | "lookup" | "detect" | "decompose" | "diagnose" | "refute" | "headroom" | "simulate" | "options" | "test_design" | "measure" | "goal";
   metric?: string;
   segments: string[];
   filters: Condition[];

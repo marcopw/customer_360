@@ -19,7 +19,7 @@ export function TreeView({ shipped, shippedModel, initial }: { shipped: TreeArti
         <Link href="/strategy/setup" className={clsx(LINK, "ml-2")}>Edit the model</Link>
         <Link href="/strategy/plan" className={clsx(LINK, "ml-2")}>Weigh the levers</Link>
       </div>
-      <DriverTree key={`${s.tree.modelId}-${s.tree.modelVersion}`} artifact={s.tree} initial={initial} />
+      <DriverTree key={`${s.tree.modelId}-${s.tree.modelVersion}`} artifact={s.tree} model={s.failed ? shippedModel : s.model} initial={initial} />
     </div>
   );
 }

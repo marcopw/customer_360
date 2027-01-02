@@ -446,6 +446,11 @@ function AnswerCard({ a, ontologyLabel, question, unverified }: { a: AgentAnswer
       <p className="whitespace-pre-line text-[14px] leading-relaxed text-fg/90">
         <Rich text={a.text} />
       </p>
+      {a.plan?.intent === "goal" && (
+        <p className="mt-1.5 text-[14px]">
+          <Link href="/strategy" className="font-bold text-fg underline decoration-pink decoration-2 underline-offset-4 hover:text-brand">Open the scorecard</Link>
+        </p>
+      )}
       {a.fixedText && (
         <details className="mt-1.5 text-[12.5px] text-muted">
           <summary className="cursor-pointer underline">Show the operators&apos; own words</summary>
