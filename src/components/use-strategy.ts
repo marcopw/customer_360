@@ -12,7 +12,7 @@ export async function fetchPreview(model: StrategyModel): Promise<{ tree?: TreeA
 }
 
 /** What every strategy screen reads: this browser's approved model when there is one, else the shipped one, and the decision log. */
-export function useStrategy(shipped: TreeArtifact, shippedModel: StrategyModel) {
+export function useStrategy<T extends Pick<TreeArtifact, "goal">>(shipped: T, shippedModel: StrategyModel) {
   const [drafts, setDrafts] = useState<DraftStore>({ drafts: [], activeId: null });
   const [log, setLog] = useState<DecisionLog>({ decisions: [] });
   const [loaded, setLoaded] = useState(false);
@@ -45,10 +45,13 @@ export function useStrategy(shipped: TreeArtifact, shippedModel: StrategyModel) 
     setLog,
     active,
     model: active ?? shippedModel,
-    tree: current?.tree ?? shipped,
+    tree: ((current?.tree as unknown as T | null | undefined) ?? shipped) as T,
     /** False while this browser's own model is read and computed, so no screen shows the shipped goal as if it were yours. */
     ready: loaded && (!active || current !== null),
     /** The approved model could not be computed: the figures shown are the shipped model's. */
     failed: !!active && current !== null && current.tree === null,
   };
 }
+
+/** The strategy of a screen that has the whole tree. */
+export type StrategyState = ReturnType<typeof useStrategy<TreeArtifact>>;

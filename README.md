@@ -12,7 +12,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 | Identity records → golden profiles | 5,058 → 1,614 (1,500 real people in the answer key) |
 | Matching quality | F1 96.7%, precision 99.7%, unsupervised, on Dutch, Flemish and German names |
 | Warehouse | One DuckDB file: raw, staging, core, marts and masked role views (33 tables, 30 views) |
-| Agent eval score | 43% → 83% → 99% as the ontology matures (same agent, same data, 102 golden questions) |
+| Agent eval score | 44% → 83% → 99% as the ontology matures (same agent, same data, 103 golden questions) |
 | Full rebuild | about 3 seconds, including the DuckDB file |
 
 ## What's inside
@@ -30,7 +30,7 @@ Everything runs on synthetic data for **Kestrel Outdoor B.V.**, a fictional outd
 | **Ontology studio** | Edit synonyms, definitions, conditions, PII classes and policies; validate, diff, save a version and see which eval cases it fixes or breaks |
 | **Knowledge graph** | Ego networks and whole-graph counts that change with the ontology version, a benchmark of each customer against their segment, place, loyalty tier and categories, and similar customers with the reason |
 | **Ask the agent** | Plain-English questions answered with a plan, trace, citations and policy decisions. Deterministic engine by default, Claude optional |
-| **Evals** | 102 golden questions in eight capability areas, per version, with a live re-run; breakdowns are also checked for the right metric and grouping, and every answer for the expected chart (or no chart) |
+| **Evals** | 103 golden questions in eight capability areas, per version, with a live re-run; breakdowns are also checked for the right metric and grouping, and every answer for the expected chart (or no chart) |
 | **Governance** | Role matrix, policies, PII catalogue, data card, model card and the controls a production deployment would add |
 
 ## Architecture

@@ -6,7 +6,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { AgentAnswer } from "@/lib/agent/types";
 import { eur, num, pct } from "@/lib/money";
 import type { CountrySplit, LeverView, NodeSeries, TreeArtifact, TreeBox, TreeCompare, TreeScope, TreeSnapshot } from "@/lib/strategy/tree";
-import { goalPctLabel } from "@/lib/strategy/types";
+import { sharedDefinition } from "@/lib/strategy/shared-metrics";
+import { goalPctLabel, type StrategyModel } from "@/lib/strategy/types";
 import { useApp } from "./providers";
 
 const BOX_W = 186;
@@ -246,7 +247,21 @@ function Why({ question, label }: { question: string; label: string }) {
   );
 }
 
-function Detail({ artifact, snapshot, box }: { artifact: TreeArtifact; snapshot: TreeSnapshot; box: TreeBox }) {
+/** Where the box's number is defined: the ontology owns the numbers it shares with the tree (ADR 0058). */
+function Definition({ box, model }: { box: TreeBox; model: StrategyModel }) {
+  const { ontology } = useApp();
+  const binding = model.nodes.find((n) => n.id === box.id)?.binding;
+  const d = binding ? sharedDefinition(binding, model.measures, ontology) : null;
+  if (!d) return null;
+  return (
+    <p className="text-[14px] text-fg">
+      {d.same ? <>Same definition as <b>{d.metric.label}</b> in the ontology, so Ask gives the same number.</> : <><b>Careful:</b> the ontology you use defines <b>{d.metric.label}</b> differently from this tree, so Ask can give another number.</>}{" "}
+      <Link href="/ontology" className="font-bold underline decoration-pink decoration-2 underline-offset-4">Open the ontology</Link>
+    </p>
+  );
+}
+
+function Detail({ artifact, snapshot, box, model }: { artifact: TreeArtifact; snapshot: TreeSnapshot; box: TreeBox; model?: StrategyModel }) {
   const series = artifact.series.find((s) => s.nodeId === box.id && s.scope === snapshot.scope);
   const split: CountrySplit | undefined = artifact.splits.find((s) => s.nodeId === box.id && s.weeks === snapshot.weeks && s.compare === snapshot.compare);
   const events = artifact.events.filter((e) => snapshot.scope === "All" || !e.country || e.country === snapshot.scope);
@@ -257,6 +272,7 @@ function Detail({ artifact, snapshot, box }: { artifact: TreeArtifact; snapshot:
         <h2 className="font-display text-[28px] leading-none">{box.label}</h2>
         <span className="text-[14px] text-muted">{scopeName(artifact, snapshot.scope)} · {day(snapshot.from)} to {day(snapshot.to)} against {compareLabel}</span>
       </div>
+      {model && <Definition box={box} model={model} />}
       <div className="grid gap-5 lg:grid-cols-3">
         <div className="flex flex-col gap-2 rounded-[16px] border-2 border-fg bg-panel p-5">
           <span className="text-[15px] font-bold">52-week trend</span>
@@ -313,7 +329,7 @@ function Detail({ artifact, snapshot, box }: { artifact: TreeArtifact; snapshot:
   );
 }
 
-export function DriverTree({ artifact, initial }: { artifact: TreeArtifact; initial?: { scope?: TreeScope; node?: string; weeks?: number } }) {
+export function DriverTree({ artifact, initial, model }: { artifact: TreeArtifact; model?: StrategyModel; initial?: { scope?: TreeScope; node?: string; weeks?: number } }) {
   const [weeks, setWeeks] = useState(initial?.weeks ?? 8);
   const [compare, setCompare] = useState<TreeCompare>("last_year");
   const [scope, setScope] = useState<TreeScope>(initial?.scope ?? "All");
@@ -480,7 +496,7 @@ export function DriverTree({ artifact, initial }: { artifact: TreeArtifact; init
 
       {box && (
         <div id="box-detail" className="scroll-mt-6">
-          <Detail artifact={artifact} snapshot={snapshot} box={box} />
+          <Detail artifact={artifact} snapshot={snapshot} box={box} model={model} />
         </div>
       )}
     </div>

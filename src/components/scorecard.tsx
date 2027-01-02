@@ -11,9 +11,10 @@ import { useEffect, useState } from "react";
 import { eur, num, pct } from "@/lib/money";
 import type { Incident } from "@/lib/quality/monitor";
 import { APPROVER_ROLES } from "@/lib/strategy/drafts";
-import type { ForecastStatus, GoalForecast } from "@/lib/strategy/forecast";
+import type { GoalForecast } from "@/lib/strategy/forecast";
 import { acceptGap, type GoalReview, loadReviews, reviewFor } from "@/lib/strategy/goal-review";
 import type { GoalScope, GoalView } from "@/lib/strategy/goal";
+import { day, goalHeadline, STATUS } from "@/lib/strategy/goal-words";
 import type { LeverView, TreeArtifact, TreeBox } from "@/lib/strategy/tree";
 import { goalPctLabel, type StrategyModel } from "@/lib/strategy/types";
 import { useApp } from "./providers";
@@ -23,27 +24,10 @@ import { useStrategy } from "./use-strategy";
 
 const GoalForecastChart = dynamic(() => import("./viz/goal-forecast").then((m) => m.GoalForecastChart), { ssr: false, loading: () => <div className="h-80" /> });
 
-const STATUS: Record<ForecastStatus, { label: string; tone: "good" | "warn" | "bad"; why: string }> = {
-  on_track: { label: "On track", tone: "good", why: "the whole range clears the goal" },
-  at_risk: { label: "At risk", tone: "warn", why: "the goal falls inside the range" },
-  off_track: { label: "Off track", tone: "bad", why: "the whole range falls short of the goal" },
-};
 const WEEKS = 13;
-const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const fmt = (unit: TreeBox["unit"], v: number) => (unit === "eur" ? (Math.abs(v) >= 10000 ? eur(v) : eur(v, 2)) : unit === "ratio" ? num(v, 2) : num(v, 0));
 const whole = (unit: TreeBox["unit"], v: number) => (unit === "eur" ? eur(v) : num(v, 0));
 const signed = (v: number | null) => (v === null ? "–" : `${v >= 0 ? "+" : "−"}${pct(Math.abs(v), 0)}`);
-
-export function goalHeadline(g: GoalView): string {
-  const all = g.scopes[0];
-  if (g.status === "no_period") return "The goal needs a start date";
-  if (g.status === "no_baseline" || !all) return "No baseline for this goal yet";
-  const end = g.forecast && new Date(`${g.end}T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", timeZone: "UTC" });
-  if (g.forecast) return g.forecast.status === "on_track" ? `On track for ${end}` : g.forecast.status === "off_track" ? `Off track for ${end}` : `Too close to call for ${end}`;
-  if (g.status === "not_started") return `The goal starts on ${day(g.start!).replace(/ \d{4}$/, "")}`;
-  if (g.status === "ended") return all.actual >= all.target ? "Goal reached" : "Goal missed";
-  return all.actual >= all.targetToDate ? "Ahead of the goal so far" : "Behind the goal so far";
-}
 
 export function Scorecard({ shipped, shippedModel, incidents }: { shipped: TreeArtifact; shippedModel: StrategyModel; incidents: Incident[] }) {
   const s = useStrategy(shipped, shippedModel);

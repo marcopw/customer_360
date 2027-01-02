@@ -16,7 +16,7 @@ import { OptionDetail, useOptions, VERDICT } from "./options-memo";
 import { useApp } from "./providers";
 import { Loading } from "./strategy-parts";
 import { Badge } from "./ui";
-import { useStrategy } from "./use-strategy";
+import { type StrategyState, useStrategy } from "./use-strategy";
 
 const eur = (v: number) => `${v < 0 ? "−\u2060" : ""}€ ${Math.abs(Math.round(v)).toLocaleString("nl-NL")}`;
 const day = (d: string) => new Date(`${d.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -27,7 +27,7 @@ export function PlanBoard({ shipped, shippedModel, focus, country: initial }: { 
   return <Board s={s} focus={focus} initial={initial} />;
 }
 
-function Board({ s, focus, initial }: { s: ReturnType<typeof useStrategy>; focus?: string; initial?: string }) {
+function Board({ s, focus, initial }: { s: StrategyState; focus?: string; initial?: string }) {
   const { role } = useApp();
   const [country, setCountry] = useState(initial ?? s.tree.countries[0]?.name ?? "");
   const proposer = proposerFor(s.model, role);

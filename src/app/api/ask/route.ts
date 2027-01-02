@@ -6,6 +6,7 @@ import { answerDeterministic, isStrategyQuestion } from "@/lib/agent/planner";
 import type { AgentAnswer } from "@/lib/agent/types";
 import { reserve, verifyRequest } from "@/lib/server/ai-guard";
 import { logQuestion } from "@/lib/server/question-log";
+import { strategyIncidents } from "@/lib/server/artifacts";
 import { getAgentDb } from "@/lib/server/db";
 import { parseOntology, parseRole, parseStrategy } from "@/lib/server/governance";
 
@@ -22,7 +23,10 @@ export async function POST(req: Request) {
     // "Yes" after an unanswered question means: answer that question. The browser sends it back; nothing is stored here.
     const pending = String(body.pending ?? "").slice(0, 500).trim();
     const question = pending && isGoAhead(typed) ? pending : typed;
-    const reply = (a: AgentAnswer) => {
+    const reply = (answer: AgentAnswer) => {
+      // The scorecard says so too: an open incident on the order feed makes the goal's figures provisional (ADR 0055, 0058).
+      const open = answer.plan?.intent === "goal" && answer.status === "answered" ? strategyIncidents()[0] : undefined;
+      const a = open ? { ...answer, notice: [answer.notice, `These figures are provisional: ${open.title}, open since ${open.start}.`].filter(Boolean).join(" ") } : answer;
       logQuestion({ name: "ask", question, role: a.role, engine: String(body.engine ?? "deterministic"), followUp: !!previous, session: body.session, startedAt, answer: a, meter, failure });
       return NextResponse.json(question === typed ? a : { ...a, notice: [`Answering your earlier question: “${question}”.`, a.notice].filter(Boolean).join(" ") });
     };
