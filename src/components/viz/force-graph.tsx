@@ -18,8 +18,11 @@ const GROUPS: { id: string; label: string; types: string[] }[] = [
   { id: "place", label: "Place", types: ["city", "region"] },
   { id: "segment", label: "Segment", types: ["segment"] },
   { id: "household", label: "Household", types: ["household"] },
+  { id: "own", label: "Your classes", types: ["own_class"] },
 ];
-const colorOf = (type: string) => SERIES[Math.max(0, GROUPS.findIndex((g) => g.types.includes(type)))];
+/** The palette has eight colours; the visitor's own classes are the ninth group, in ink. */
+const COLORS = [...SERIES, INK.fg];
+const colorOf = (type: string) => COLORS[Math.max(0, GROUPS.findIndex((g) => g.types.includes(type)))];
 
 interface N extends SimulationNodeDatum {
   id: string;
@@ -178,7 +181,7 @@ export function ForceGraph({
         {hover && <HoverCard node={hover} focusId={focusId} links={layout.links} W={W} H={H} hint={onSelect ? "Click to list these customers" : undefined} />}
       </div>
       <div className="mt-3">
-        <Legend items={present.map((g) => ({ label: g.label, color: SERIES[GROUPS.indexOf(g)] }))} />
+        <Legend items={present.map((g) => ({ label: g.label, color: COLORS[GROUPS.indexOf(g)] }))} />
       </div>
     </div>
   );
