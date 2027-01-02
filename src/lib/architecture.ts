@@ -3,9 +3,9 @@
  * line on every page and the architecture page. Change it here and all four stay in step.
  */
 
-export type GroupId = "foundation" | "customer" | "ai" | "trust";
+export type GroupId = "strategy" | "foundation" | "customer" | "ai" | "trust";
 export type LayerId = "sources" | "warehouse" | "services" | "screens";
-export type QuestionId = "Q1" | "Q2" | "Q3" | "Q4" | "Q5" | "Q6" | "Q7";
+export type QuestionId = "Q1" | "Q2" | "Q3" | "Q4" | "Q5" | "Q6" | "Q7" | "Q8";
 
 export interface CapabilityGroup {
   id: GroupId;
@@ -15,6 +15,7 @@ export interface CapabilityGroup {
 }
 
 export const GROUPS: CapabilityGroup[] = [
+  { id: "strategy", label: "Strategy", business: "Set a goal, see where you stand and choose what to do about it.", technical: "Strategy model next to the ontology, deterministic operators, browser-held drafts and decisions." },
   { id: "foundation", label: "Data foundation", business: "Get trustworthy data about one customer out of many systems.", technical: "Contracts, quality checks, standardisation, probabilistic matching, layered warehouse." },
   { id: "customer", label: "Customer 360", business: "Know each customer and decide what to do next.", technical: "Survivorship, RFM segments, CLV and churn heuristics, rule-based next best action." },
   { id: "ai", label: "Grounded AI", business: "Ask questions in plain language and get answers you can check.", technical: "Versioned ontology, deterministic planner, optional Claude engine, golden-question evals." },
@@ -37,6 +38,7 @@ export const QUESTIONS: BusinessQuestion[] = [
   { id: "Q5", question: "What should we do next for each customer, and why?", asker: "Campaign manager", answer: "A next best action per customer with the rule and data behind it, and audiences without duplicates." },
   { id: "Q6", question: "Can I ask a question in plain language and trust the answer?", asker: "Managers, business analysts", answer: "Shared definitions in an ontology, an agent that shows its working, and evals that score it." },
   { id: "Q7", question: "Where does this number come from, and who owns it?", asker: "Auditor, data steward", answer: "Lineage per attribute, data models at three levels, a layered warehouse and a read-only SQL console." },
+  { id: "Q8", question: "Are we on course for our goal, and what can we do about it?", asker: "Commercial director, owner", answer: "One goal with a date and an owner, the drivers behind it, and options that are tested before they are rolled out." },
 ];
 
 export const questionById = (id: QuestionId) => QUESTIONS.find((q) => q.id === id)!;
@@ -52,8 +54,12 @@ export interface Screen {
 
 /** Every page, in menu order. */
 export const SCREENS: Screen[] = [
-  { href: "/", label: "The story", group: "start", answers: [], business: "The problem, the seven questions and what fragmentation costs.", technical: "Server component reading pipeline artifacts." },
+  { href: "/", label: "The story", group: "start", answers: [], business: "The problem, the eight questions and what fragmentation costs.", technical: "Server component reading pipeline artifacts." },
   { href: "/architecture", label: "How it's built", group: "start", answers: [], business: "How the parts fit together, for business and technical readers.", technical: "Generated from src/lib/architecture.ts." },
+  { href: "/strategy", label: "Scorecard", group: "strategy", answers: ["Q8"], business: "The goal, how far along it is, the drivers behind it and what needs attention.", technical: "Goal over its own period (src/lib/strategy/goal.ts), driver snapshots, open incidents on the order feed." },
+  { href: "/strategy/tree", label: "Driver tree", group: "strategy", answers: ["Q8", "Q5", "Q6"], business: "Where the revenue change comes from, which levers can move it, and why a number moved.", technical: "Strategy model over weekly facts: decompose shares, normal-range flags, lever scope and the why playbook." },
+  { href: "/strategy/plan", label: "Plan", group: "strategy", answers: ["Q8", "Q5"], business: "Weigh the options, decide, and see what past campaigns did.", technical: "Options memo, decision log in browser storage, campaigns read against a random holdout." },
+  { href: "/strategy/setup", label: "Setup", group: "strategy", answers: ["Q8"], business: "Set the goal, its dates and owner, and the levers with their limits per country.", technical: "Strategy model drafts in browser storage, same checks as the eval gate, steward approval." },
   { href: "/sources", label: "Sources and lineage", group: "foundation", answers: ["Q1", "Q7"], business: "The six systems, their owners, and where each profile attribute comes from.", technical: "Contracts, sample rows and survivorship lineage." },
   { href: "/models", label: "Data models", group: "foundation", answers: ["Q7"], business: "What the business means, what the platform builds and what is stored.", technical: "Ontology, logical entities and the DuckDB catalogue. The revenue tree has its own screen." },
   { href: "/sql", label: "SQL console", group: "foundation", answers: ["Q7"], business: "Query the data yourself, within what your role may see.", technical: "/api/sql: SELECT-only DuckDB, AST-checked per role." },
@@ -63,14 +69,14 @@ export const SCREENS: Screen[] = [
   { href: "/audiences", label: "Audience builder", group: "customer", answers: ["Q4", "Q5"], business: "Build a lawful, de-duplicated audience and export it.", technical: "Client-side filters over masked profile rows, CSV export." },
   { href: "/ontology", label: "Ontology studio", group: "ai", answers: ["Q6"], business: "Agree what words like 'active customer' mean, and version it.", technical: "Three ontology maturity levels (raw schema, glossary, governed), custom versions in localStorage." },
   { href: "/graph", label: "Knowledge graph", group: "ai", answers: ["Q6"], business: "See a customer and their relations the way the ontology describes them.", technical: "Graph built from ontology classes and relations, d3-force." },
-  { href: "/strategy", label: "Driver tree", group: "ai", answers: ["Q5", "Q6"], business: "Where the revenue change comes from, which levers can move it, and why a number moved.", technical: "Strategy model over weekly facts: decompose shares, normal-range flags, lever scope and the why playbook." },
   { href: "/import", label: "Your own data", group: "ai", answers: ["Q6", "Q7"], business: "Run the driver tree, brief and why playbook on another company's order export, with checks first.", technical: "Data contract, CSV import with column mapping (npm run import), consistency checks, dataset config." },
   { href: "/ask", label: "Ask the agent", group: "ai", answers: ["Q6"], business: "Ask in plain language; get an answer with its working shown.", technical: "/api/ask: planner, validator, policy check, executor on DuckDB rows." },
   { href: "/evals", label: "Evals", group: "ai", answers: ["Q6"], business: "Proof that the agent answers correctly, measured on 43 questions.", technical: "Golden set computed independently, CI gate at 90%." },
   { href: "/governance", label: "Governance", group: "trust", answers: ["Q4", "Q7"], business: "Who may see and do what, and how personal data is protected.", technical: "Role matrix from ontology policies, PII catalogue, data and model cards." },
 ];
 
-export const screenFor = (path: string) => SCREENS.filter((s) => s.href !== "/").find((s) => path === s.href || path.startsWith(`${s.href}/`));
+/** The screen a path belongs to: the longest match, so /strategy/plan is the plan and not the scorecard. */
+export const screenFor = (path: string) => SCREENS.filter((s) => s.href !== "/" && (path === s.href || path.startsWith(`${s.href}/`))).sort((a, b) => b.href.length - a.href.length)[0];
 
 export type Status = "built" | "phase 2" | "phase 3";
 
@@ -124,6 +130,7 @@ export const COMPONENTS: Component[] = [
   c({ id: "svc_nba", label: "Next best action", layer: "services", group: "customer", answers: ["Q5"], business: "Suggests one action per customer, with the rule and the data that triggered it.", tech: "Rules R1 to R11, deterministic", code: "src/lib/profile/nba-rules.ts", reads: ["core.golden_profiles"], writes: ["marts.profile_summary.nba"], dependsOn: ["svc_scoring"], href: "/customers" }),
   c({ id: "svc_campaigns", label: "Campaign planning and results", layer: "services", group: "customer", status: "phase 3", answers: ["Q5"], business: "Plan and approve campaigns, and measure past ones against a holdout group.", tech: "Campaign plans in browser memory, uplift and ROI from synthetic results", code: "planned", reads: ["marts.profile_summary"], dependsOn: ["svc_nba"] }),
   c({ id: "svc_ontology", label: "Ontology", layer: "services", group: "ai", answers: ["Q6", "Q7"], business: "The shared business vocabulary: what a customer, an order or 'active' means.", tech: "Versioned classes, properties, metrics, segments, policies", code: "src/lib/ontology", reads: ["marts.profile_summary columns"], dependsOn: ["wh_marts"], href: "/ontology" }),
+  c({ id: "svc_strategy", label: "Goal and driver model", layer: "services", group: "strategy", answers: ["Q8"], business: "One approved definition of the goal, its drivers and the levers, which every strategy screen and answer reads.", tech: "Typed model with validation, goal progress, driver snapshots, browser drafts", code: "src/lib/strategy", reads: ["marts"], dependsOn: ["wh_marts"], href: "/strategy/setup" }),
   c({ id: "svc_agent", label: "Agent", layer: "services", group: "ai", answers: ["Q6"], business: "Turns a question into a checked plan, runs it and shows its working.", tech: "Deterministic planner or Claude, one validator and executor", code: "src/lib/agent", reads: ["marts.profile_summary (DuckDB)"], dependsOn: ["svc_ontology", "svc_policies"], href: "/ask" }),
   c({ id: "svc_mcp", label: "MCP server", layer: "services", group: "ai", answers: ["Q6", "Q7"], business: "Lets other AI assistants use the same definitions and checked numbers, without personal data.", tech: "/api/mcp: list_concepts, run_plan, explain_change, find_headroom, simulate_lever, draft_options, design_test and measure_campaign over Streamable HTTP, analyst role, placeholders for personal values", code: "src/lib/mcp/server.ts", reads: ["analyst.* (DuckDB)"], dependsOn: ["svc_agent", "svc_ontology", "svc_policies"] }),
   c({ id: "svc_evals", label: "Evals", layer: "services", group: "ai", answers: ["Q6"], business: "Scores the agent on 43 questions with known answers, before any change ships.", tech: "Golden set, runner, CI gate at 90%", code: "src/lib/evals", reads: ["marts.profile_summary", "answer_key"], dependsOn: ["svc_agent", "wh_answer"], href: "/evals" }),
@@ -143,7 +150,10 @@ const SCREEN_DEPENDS: Record<string, string[]> = {
   "/ontology": ["svc_ontology", "svc_evals"],
   "/graph": ["svc_ontology", "svc_profiles"],
   "/ask": ["svc_agent"],
-  "/strategy": ["wh_marts", "svc_agent"],
+  "/strategy": ["svc_strategy", "svc_quality"],
+  "/strategy/tree": ["svc_strategy", "svc_agent"],
+  "/strategy/plan": ["svc_strategy", "svc_agent"],
+  "/strategy/setup": ["svc_strategy"],
   "/import": ["wh_marts", "svc_agent"],
   "/evals": ["svc_evals"],
   "/governance": ["svc_policies", "wh_roles"],
@@ -151,7 +161,7 @@ const SCREEN_DEPENDS: Record<string, string[]> = {
 
 /** Screens become components of the top layer, so the diagram is complete. */
 export const SCREEN_COMPONENTS: Component[] = SCREENS.filter((s) => s.group !== "start").map((s) => ({
-  id: `ui_${s.href.slice(1)}`,
+  id: `ui_${s.href.slice(1).replace("/", "_")}`,
   label: s.label,
   layer: "screens",
   group: s.group as GroupId,

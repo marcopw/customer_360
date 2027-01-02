@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import clsx from "clsx";
 import { ArrowRight, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -219,7 +220,7 @@ export function QualityWorkbench({ report, contracts, incidents }: { report: Qua
         </Card>
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-5">
+      <div id="incidents" className="grid scroll-mt-24 gap-6 xl:grid-cols-5">
         <Card className="xl:col-span-3" title="Incidents" subtitle="Each one was detected automatically, linked to its alerts and closed with a root cause. Open the checks on the affected system to review the rows.">
           <ul className="flex flex-col gap-3">
             {incidents.map((i) => (
@@ -236,6 +237,11 @@ export function QualityWorkbench({ report, contracts, incidents }: { report: Qua
                   </button>
                 </div>
                 <p className="mt-2 text-[14.5px] font-medium text-fg">{i.title}</p>
+                {i.status === "open" && i.table === "shop_orders" && (
+                  <p className="mt-1 text-[13px] text-fg">
+                    The revenue goal is built on this feed, so its figures are provisional. <Link href="/strategy" className="font-bold underline decoration-pink decoration-2 underline-offset-2">Open the scorecard</Link>
+                  </p>
+                )}
                 <dl className="mt-2 grid gap-1 text-[13px] sm:grid-cols-[120px_1fr]">
                   <dt className="text-faint">Detected by</dt>
                   <dd className="text-muted">{i.detectedBy}</dd>

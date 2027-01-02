@@ -94,6 +94,7 @@ const goal: Goal = {
   label: "Grow net revenue",
   nodeId: "net_revenue",
   target: { kind: "relative", value: 0.1, baseline: "same_weeks_prior_year" },
+  startDate: "2026-12-01",
   date: "2027-06-30",
   owner: "Commercial lead",
 };

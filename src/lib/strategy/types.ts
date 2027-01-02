@@ -107,11 +107,15 @@ export interface Goal {
   label: string;
   nodeId: string;
   target: GoalTarget;
+  /** First day of the goal period. Models saved before ADR 0055 have none. */
+  startDate?: string;
+  /** Last day of the goal period. */
   date: string;
   owner: string;
 }
 
-export const goalTargetLabel = (t: GoalTarget) => `+${Math.round(t.value * 100)}% versus the same weeks of the prior year`;
+/** "+10%", or "+7,5%" when the target is not a whole percent. */
+export const goalPctLabel = (v: number) => `+${(Math.round(v * 1000) / 10).toLocaleString("nl-NL")}%`;
 
 export interface StrategyModel {
   id: string;

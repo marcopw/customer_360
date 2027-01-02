@@ -85,6 +85,12 @@ export function campaignPlan(line: OptionLine, country: string, design: TestPlan
   return { ...base, audience: [{ country, reached: n - heldOut, heldOut }], holdoutPct: DEFAULT_HOLDOUT_PCT, metric: "net revenue per customer", start: addDays(asOf, 1), review: addDays(asOf, 91) };
 }
 
+/** Whose options to show: the role's own, or for a role that may propose nothing, those of the first role that may. */
+export function proposerFor(model: StrategyModel, role: Role): Role {
+  const proposers = model.levers.flatMap((l) => l.scope.roles.propose);
+  return proposers.includes(role) ? role : (proposers[0] ?? role);
+}
+
 /** Why this role may not log or decide on this lever, or null. */
 export function roleProblem(model: StrategyModel, leverId: string, role: Role, action: "propose" | "approve"): string | null {
   const lever = model.levers.find((l) => l.id === leverId);

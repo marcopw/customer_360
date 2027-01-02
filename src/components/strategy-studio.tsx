@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Strategy studio (issue #30, slice 2.4): the edit mode of the driver tree. Boxes, formulas, drivers,
+ * Strategy setup (issue #30, slice 2.4; the goal since ADR 0055). The goal, boxes, formulas, drivers,
  * levers, limits per country and roles are edited in place; the same checks as the eval gate run on
  * every change; a valid draft is previewed on the real data at once. Drafts live in localStorage, a
  * simulated steward approves them, and JSON goes out and comes back in. No database, no sign-in.
@@ -9,15 +9,14 @@
 import clsx from "clsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Role } from "@/lib/ontology/types";
-import { activeModel, approveDraft, APPROVER_ROLES, deleteDraft, type DraftStore, exportModel, importModel, loadStore, modelIssues, saveDraft, setActive } from "@/lib/strategy/drafts";
+import { activeModel, approveDraft, APPROVER_ROLES, deleteDraft, type DraftStore, exportModel, importModel, modelIssues, saveDraft, setActive } from "@/lib/strategy/drafts";
 import type { TreeArtifact } from "@/lib/strategy/tree";
 import type { Lever, LeverConstraint, StrategyModel, TreeNode } from "@/lib/strategy/types";
 import { DriverTree } from "./driver-tree";
-import { OptionsMemo } from "./options-memo";
-import { DecisionLog } from "./decision-log";
-import { CampaignsView } from "./campaigns-view";
-import { type DecisionLog as Log, loadLog } from "@/lib/strategy/decisions";
+import { GoalEditor } from "./goal-editor";
 import { useApp } from "./providers";
+import { Loading } from "./strategy-parts";
+import { fetchPreview, useStrategy } from "./use-strategy";
 
 const INPUT = "rounded-xl border-2 border-fg/30 bg-panel px-2.5 py-1.5 text-[13px] text-fg outline-none focus:border-fg";
 const BTN = "rounded-xl border border-line px-3.5 py-2 text-[13.5px] text-muted hover:text-fg disabled:opacity-40 disabled:hover:text-muted";
@@ -26,80 +25,37 @@ const LABEL = "text-[11.5px] uppercase tracking-wider text-faint";
 const ROLES: Role[] = ["analyst", "marketer", "steward"];
 const store = () => (typeof window === "undefined" ? null : window.localStorage);
 
-async function fetchPreview(model: StrategyModel): Promise<{ tree?: TreeArtifact; issues?: string[]; error?: string }> {
-  const res = await fetch("/api/strategy/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) });
-  return res.json().catch(() => ({ error: "Preview failed" }));
-}
-
-/** The /strategy page: the shipped tree, or this browser's approved model, and the studio to edit it. */
-export function StrategyWorkspace({ shipped, shippedModel, initial }: { shipped: TreeArtifact; shippedModel: StrategyModel; initial?: { scope?: string; node?: string; weeks?: number } }) {
+/** The /strategy/setup page: the goal first, then levers and boxes, with the draft and approval steps around them. */
+export function StrategySetup({ shipped, shippedModel }: { shipped: TreeArtifact; shippedModel: StrategyModel }) {
   const { role } = useApp();
-  const [drafts, setDrafts] = useState<DraftStore>({ drafts: [], activeId: null });
-  const [editing, setEditing] = useState(false);
-  const [tab, setTab] = useState<"tree" | "options" | "decisions" | "campaigns">("tree");
-  const [log, setLog] = useState<Log>({ decisions: [] });
-  const [activeTree, setActiveTree] = useState<TreeArtifact | null>(null);
-  useEffect(() => {
-    const kv = store();
-    if (kv) {
-      setDrafts(loadStore(kv));
-      setLog(loadLog(kv));
-    }
-  }, []);
-  const active = activeModel(drafts);
-  useEffect(() => {
-    if (!active) return setActiveTree(null);
-    let live = true;
-    fetchPreview(active).then((r) => live && setActiveTree(r.tree ?? null));
-    return () => {
-      live = false;
-    };
-  }, [active]);
-
-  const tree = active && activeTree ? activeTree : shipped;
+  const s = useStrategy(shipped, shippedModel);
+  if (!s.ready) return <Loading label="Reading your strategy model" />;
   return (
     <div className="flex flex-col gap-5">
-      <div role="tablist" aria-label="Strategy views" className="flex gap-1.5 border-b-2 border-fg/15">
-        {(["tree", "options", "decisions", "campaigns"] as const).map((t) => (
-          <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={clsx("-mb-[2px] border-b-[3px] px-3 py-2 text-[14px]", tab === t ? "border-fg font-bold text-fg" : "border-transparent text-muted hover:text-fg")}>
-            {t === "tree" ? "Tree" : t === "options" ? "Options" : t === "campaigns" ? "Campaigns" : `Decisions${log.decisions.some((d) => d.status === "proposed") ? ` (${log.decisions.filter((d) => d.status === "proposed").length})` : ""}`}
-          </button>
-        ))}
-      </div>
-      {tab === "options" && <OptionsMemo countries={tree.countries} model={active ?? shippedModel} asOf={tree.asOf} onLogged={setLog} />}
-      {tab === "campaigns" && <CampaignsView />}
-      {tab === "decisions" && <DecisionLog log={log} model={active ?? shippedModel} onChange={setLog} />}
-      {tab === "tree" && (
-        <>
-      <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
-        <button type="button" className={editing ? PRIMARY : BTN} onClick={() => setEditing((e) => !e)}>
-          {editing ? "Close the studio" : "Edit the model"}
-        </button>
-        {active ? (
+      <div className="flex flex-wrap items-center gap-2 text-[13.5px] text-muted">
+        {s.active ? (
           <>
-            <span className="text-muted">
-              Showing your approved model <b className="text-fg">{active.label}</b> v{active.version}, kept in this browser. Strategy questions on Ask are answered from it too.
+            <span>
+              In use: your approved model <b className="text-fg">{s.active.label}</b> v{s.active.version}, kept in this browser.
             </span>
-            <button type="button" className={BTN} onClick={() => setDrafts(setActive(store()!, null))}>
+            <button type="button" className={BTN} onClick={() => s.setDrafts(setActive(store()!, null))}>
               Use the shipped model
             </button>
           </>
         ) : (
-          <span className="text-muted">Showing the shipped model v{shippedModel.version}. Approve an edited model and strategy questions on Ask are answered from it, in this browser only.</span>
+          <span>In use: the shipped model v{shippedModel.version}. An approved change applies in this browser only.</span>
         )}
       </div>
-      {editing && <Studio base={active ?? shippedModel} shippedModel={shippedModel} role={role} drafts={drafts} onDrafts={setDrafts} />}
-      {!editing && <DriverTree key={`${tree.modelId}-${tree.modelVersion}`} artifact={tree} initial={initial as never} />}
-        </>
-      )}
+      <Studio key={s.active?.id ?? "shipped"} base={s.model} baseTree={s.tree} shippedModel={shippedModel} role={role} drafts={s.drafts} onDrafts={s.setDrafts} />
     </div>
   );
 }
 
-function Studio({ base, shippedModel, role, drafts, onDrafts }: { base: StrategyModel; shippedModel: StrategyModel; role: Role; drafts: DraftStore; onDrafts: (s: DraftStore) => void }) {
+function Studio({ base, baseTree, shippedModel, role, drafts, onDrafts }: { base: StrategyModel; baseTree: TreeArtifact; shippedModel: StrategyModel; role: Role; drafts: DraftStore; onDrafts: (s: DraftStore) => void }) {
   const saved = drafts.drafts.find((d) => d.status === "draft");
   const [model, setModel] = useState<StrategyModel>(() => saved?.model ?? base);
   const [preview, setPreview] = useState<TreeArtifact | null>(null);
+  const [showTree, setShowTree] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -137,7 +93,7 @@ function Studio({ base, shippedModel, role, drafts, onDrafts }: { base: Strategy
   const onApprove = () => {
     const r = approveDraft(store()!, model.id, role);
     onDrafts(r.store);
-    setNote(r.error ?? "Approved. The tree now shows this version in this browser.");
+    setNote(r.error ?? "Approved.");
     if (!r.error) setModel(activeModel(r.store) ?? model);
   };
   const onExport = () => {
@@ -196,10 +152,11 @@ function Studio({ base, shippedModel, role, drafts, onDrafts }: { base: Strategy
         )}
       </section>
 
-      <section aria-label="Preview" className="flex flex-col gap-2">
-        <h2 className="text-[12px] font-bold uppercase tracking-wider text-fg">Preview on the Kestrel data {busy && <span className="font-normal normal-case text-faint">· updating…</span>}</h2>
-        {issues.length > 0 && <p className="text-[13px] text-muted">Fix the problems above to see the tree.</p>}
-        {preview && issues.length === 0 && <DriverTree key={JSON.stringify(model.nodes.map((n) => [n.id, n.binding, n.formula, n.driverOf]))} artifact={preview} />}
+      <GoalEditor goal={model.goal} rootLabel={model.nodes.find((n) => n.id === model.goal.nodeId)?.label ?? model.goal.nodeId} view={issues.length === 0 && !busy ? (preview?.goal ?? baseTree.goal) : null} onChange={(goal) => setModel((m) => ({ ...m, goal: { ...m.goal, ...goal } }))} />
+
+      <section aria-label="Levers" className="flex flex-col gap-3">
+        <h2 className="text-[12px] font-bold uppercase tracking-wider text-fg">Levers, limits per country and roles</h2>
+        {model.levers.map((l) => <LeverEditor key={l.id} lever={l} nodes={model.nodes} countries={preview?.countries ?? []} onChange={(p) => patchLever(l.id, p)} />)}
       </section>
 
       <section aria-label="Boxes" className="flex flex-col gap-3">
@@ -208,7 +165,7 @@ function Studio({ base, shippedModel, role, drafts, onDrafts }: { base: Strategy
           <button type="button" className={BTN} onClick={addBox}>Add a driver</button>
         </div>
         {model.nodes.map((n) => (
-          <div key={n.id} className="grid grid-cols-1 gap-2 rounded-xl border border-line bg-panel-2/30 p-3.5 md:grid-cols-[1.2fr_0.7fr_1fr_1.4fr_1fr_auto]">
+          <div key={n.id} className="grid grid-cols-1 gap-2 rounded-xl border border-line bg-panel-2/30 p-3.5 md:grid-cols-[1.2fr_0.7fr_1fr_1.4fr_1fr_auto] [&>*]:min-w-0 [&_select]:min-w-0 [&_select]:max-w-full">
             <label className="flex flex-col gap-1"><span className={LABEL}>{n.id}</span>
               <input className={INPUT} value={n.label} onChange={(e) => patchNode(n.id, { label: e.target.value })} />
             </label>
@@ -235,10 +192,15 @@ function Studio({ base, shippedModel, role, drafts, onDrafts }: { base: Strategy
         ))}
       </section>
 
-      <section aria-label="Levers" className="flex flex-col gap-3">
-        <h2 className="text-[12px] font-bold uppercase tracking-wider text-fg">Levers, limits per country and roles</h2>
-        {model.levers.map((l) => <LeverEditor key={l.id} lever={l} nodes={model.nodes} countries={preview?.countries ?? []} onChange={(p) => patchLever(l.id, p)} />)}
+      <section aria-label="Preview" className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+        <h2 className="text-[12px] font-bold uppercase tracking-wider text-fg">Preview on the Kestrel data {busy && <span className="font-normal normal-case text-faint">· updating…</span>}</h2>
+        <button type="button" className={BTN} aria-expanded={showTree} onClick={() => setShowTree((v) => !v)}>{showTree ? "Hide the tree" : "Show the tree"}</button>
+        </div>
+        {issues.length > 0 && <p className="text-[13px] text-muted">Fix the problems above to see the tree.</p>}
+        {showTree && preview && issues.length === 0 && <DriverTree key={JSON.stringify(model.nodes.map((n) => [n.id, n.binding, n.formula, n.driverOf]))} artifact={preview} />}
       </section>
+
 
     </div>
   );

@@ -12,6 +12,16 @@ export function validateStrategy(model: StrategyModel, dataset: DatasetConfig = 
   if (ids.size !== model.nodes.length) issues.push("duplicate tree node id");
   if (!ids.has(model.goal.nodeId)) issues.push(`goal ${model.goal.id} points at missing node ${model.goal.nodeId}`);
   if (model.goal.target.kind !== "relative" || !(model.goal.target.value > 0) || model.goal.target.baseline !== "same_weeks_prior_year") issues.push(`goal ${model.goal.id} target is not structured`);
+  if (model.goal.target.value > 5) issues.push("the goal target is above 500%");
+  if (!model.goal.label?.trim()) issues.push("the goal needs a name");
+  if (!model.goal.owner?.trim()) issues.push("the goal needs an owner");
+  if (!isDate(model.goal.date)) issues.push("the goal needs an end date");
+  // Models saved before the goal had a start date stay valid; the screen asks for one.
+  if (model.goal.startDate !== undefined) {
+    if (!isDate(model.goal.startDate)) issues.push("the goal needs a start date");
+    else if (isDate(model.goal.date) && model.goal.startDate >= model.goal.date) issues.push("the goal must end after it starts");
+    else if (isDate(model.goal.date) && Date.parse(model.goal.date) - Date.parse(model.goal.startDate) > 366 * 86_400_000) issues.push("a goal runs for at most one year, so it never overlaps its own baseline");
+  }
 
   issues.push(...validateMeasures(model.measures ?? []));
   const measureIds = new Set((model.measures ?? []).map((m) => m.id));
@@ -87,6 +97,9 @@ export function validateStrategy(model: StrategyModel, dataset: DatasetConfig = 
   }
   return issues;
 }
+
+/** A real calendar date in ISO form ("2027-02-30" is not one). */
+const isDate = (d: string | undefined) => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d;
 
 /** A figure's source: a name and an ISO date, like benchmarks. */
 const sourced = (s: { name?: string; date?: string } | undefined) => !!s?.name?.trim() && /^\d{4}-\d{2}-\d{2}$/.test(s?.date ?? "");

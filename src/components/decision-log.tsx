@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Decisions tab of /strategy (issue #41, slice 3.5): the options people picked, with the reason they
+ * Decisions on /strategy/plan (issue #41, slice 3.5): the options people picked, with the reason they
  * typed, the alternatives, the evidence, the prediction and the campaign plan. An approver (by the
  * lever's roles) approves or rejects. Kept in this browser, with JSON export and import. Nothing is sent.
  */
@@ -71,7 +71,7 @@ export function DecisionLog({ log, model, onChange }: { log: Log; model: Strateg
         <span className="text-[12.5px] text-faint">Plan and approve only: nothing is sent. The log lives in this browser. You are {role}.</span>
       </div>
       {message && <p className="text-[13px] text-fg">{message}</p>}
-      {!log.decisions.length && <p className="text-[14px] text-muted">No decisions yet. Pick an option on the Options tab to log one.</p>}
+      {!log.decisions.length && <p className="text-[14px] text-muted">No decisions yet. Pick one under Options to log it.</p>}
       <ol className="space-y-3">
         {log.decisions.map((d) => {
           const blocked = roleProblem(model, d.option.leverId, role, "approve");

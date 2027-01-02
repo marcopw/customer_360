@@ -42,7 +42,7 @@ export function WeeklyBriefCard({ brief }: { brief: WeeklyBrief }) {
       {brief.items.length > 0 && (
         <ol className="mt-6 grid gap-4 md:grid-cols-3">
           {brief.items.map((i, k) => {
-            const href = i.nodeId ? `/strategy?node=${i.nodeId}&scope=${i.scope}&weeks=4` : "/quality";
+            const href = i.nodeId ? `/strategy/tree?node=${i.nodeId}&scope=${i.scope}&weeks=4` : "/quality";
             return (
               <li key={`${i.kind}-${i.nodeId}-${i.scope}`} className="flex flex-col rounded-[16px] border-2 border-fg bg-paper p-5">
                 <div className="flex items-center gap-2">
@@ -86,7 +86,7 @@ function Learned({ items }: { items: LearnedItem[] }) {
                 {i.change.before.verdict === i.change.after.verdict
                   ? `The options memo still says ${VERDICT[i.change.after.verdict]} for the ${i.change.label.toLowerCase()}${i.country ? ` in ${i.country}` : ""}.`
                   : `The options memo for ${i.country ?? "every country"} moved the ${i.change.label.toLowerCase()} from ${VERDICT[i.change.before.verdict]}${i.change.before.net ? ` (central ${eur(i.change.before.net.point)}, from past uses elsewhere)` : ""} to ${VERDICT[i.change.after.verdict]}${i.change.after.net ? ` (central ${eur(i.change.after.net.point)}, from this test)` : ""}.`}{" "}
-                <Link href="/strategy" className="font-bold text-fg underline decoration-2 underline-offset-4 hover:text-pink">Open the options</Link>
+                <Link href={`/strategy/plan?view=options${i.country ? `&country=${encodeURIComponent(i.country)}` : ""}`} className="font-bold text-fg underline decoration-2 underline-offset-4 hover:text-pink">Open the options</Link>
               </p>
             )}
           </li>

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Options tab of /strategy (issue #41, slice 3.2): the options memo for one country, as the signed-in
+ * Options on /strategy/plan (issue #41, slice 3.2): the options memo for one country, as the signed-in
  * role. It asks the same governed operator as Ask ("What should we do to grow net revenue in …?"), from
  * this browser's approved model when there is one.
  */
@@ -9,7 +9,8 @@ import clsx from "clsx";
 import { useEffect, useState } from "react";
 import type { AgentAnswer, OptionLine } from "@/lib/agent/types";
 import type { DatasetCountry } from "@/lib/dataset/config";
-import { campaignPlan, type CampaignPlan, type DecisionLog, loadLog, logDecision, roleProblem } from "@/lib/strategy/decisions";
+import { campaignPlan, proposerFor, type CampaignPlan, type DecisionLog, loadLog, logDecision, roleProblem } from "@/lib/strategy/decisions";
+import type { Role } from "@/lib/ontology/types";
 import type { StrategyModel } from "@/lib/strategy/types";
 import { Badge } from "./ui";
 import { useApp } from "./providers";
@@ -25,19 +26,20 @@ const VERDICT: Record<
   dont: { label: "Don't do it", tone: "neutral" },
 };
 
-export function OptionsMemo({ countries, model, asOf, onLogged }: { countries: DatasetCountry[]; model: StrategyModel; asOf: string; onLogged: (log: DecisionLog) => void }) {
+export function OptionsMemo({ countries, model, asOf, onLogged, initialCountry }: { countries: DatasetCountry[]; model: StrategyModel; asOf: string; onLogged: (log: DecisionLog) => void; initialCountry?: string }) {
   const { post, role } = useApp();
-  const [country, setCountry] = useState(countries[0]?.name ?? "");
+  const [country, setCountry] = useState(initialCountry ?? countries[0]?.name ?? "");
   const [answer, setAnswer] = useState<AgentAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const proposer = proposerFor(model, role);
   const question = `What should we do to grow net revenue in ${country}?`;
 
   useEffect(() => {
     let live = true;
     setBusy(true);
     setError(null);
-    post<AgentAnswer>("/api/ask", { question, engine: "deterministic" })
+    post<AgentAnswer>("/api/ask", { question, engine: "deterministic", proposer })
       .then((a) => live && setAnswer(a))
       .catch(
         (e) =>
@@ -48,7 +50,7 @@ export function OptionsMemo({ countries, model, asOf, onLogged }: { countries: D
       live = false;
     };
     // post changes identity with the role and model, which should rerun the memo
-  }, [question, post, role]);
+  }, [question, post, role, proposer]);
 
   const lines = answer?.options ?? [];
   const pick = lines[0] && lines[0].verdict !== "dont" ? lines[0] : null;
@@ -71,8 +73,9 @@ export function OptionsMemo({ countries, model, asOf, onLogged }: { countries: D
           </button>
         ))}
         <span className="text-[12.5px] text-faint">
-          As {role}, the next 3 months. Switch role in the top bar: each role
-          may propose other levers.
+          {proposer === role
+            ? `As ${role}, the next 3 months. Switch role in the top bar: each role may propose other levers.`
+            : `The ${proposer}'s options for the next 3 months. As ${role} you can read them and the tests; only a ${proposer} can propose one.`}
         </span>
       </div>
 
@@ -143,7 +146,7 @@ export function OptionsMemo({ countries, model, asOf, onLogged }: { countries: D
                 <p className="mt-3 text-[13.5px] leading-relaxed text-fg/90">
                   {l.reason}
                 </p>
-                {l.verdict !== "dont" && <PickOption line={l} others={lines} country={country} model={model} asOf={asOf} onLogged={onLogged} />}
+                {l.verdict !== "dont" && <PickOption line={l} others={lines} country={country} model={model} asOf={asOf} onLogged={onLogged} proposer={proposer} />}
               </li>
             ))}
           </ol>
@@ -164,9 +167,9 @@ export function OptionsMemo({ countries, model, asOf, onLogged }: { countries: D
 
 /**
  * Under an option: its full test design (slice 3.3), and picking it (slice 3.5): the campaign plan and
- * the reason, logged as a proposed decision for an approver on the Decisions tab.
+ * the reason, logged as a proposed decision for an approver under Decisions.
  */
-function PickOption({ line, others, country, model, asOf, onLogged }: { line: OptionLine; others: OptionLine[]; country: string; model: StrategyModel; asOf: string; onLogged: (log: DecisionLog) => void }) {
+function PickOption({ line, others, country, model, asOf, onLogged, proposer }: { proposer: Role; line: OptionLine; others: OptionLine[]; country: string; model: StrategyModel; asOf: string; onLogged: (log: DecisionLog) => void }) {
   const { post, role } = useApp();
   const [design, setDesign] = useState<AgentAnswer | null>(null);
   const [busy, setBusy] = useState(false);
@@ -177,7 +180,7 @@ function PickOption({ line, others, country, model, asOf, onLogged }: { line: Op
     if (design) return design;
     setBusy(true);
     try {
-      const a = await post<AgentAnswer>("/api/ask", { question: `Design a test for the ${line.label.toLowerCase()} in ${country}`, engine: "deterministic" });
+      const a = await post<AgentAnswer>("/api/ask", { question: `Design a test for the ${line.label.toLowerCase()} in ${country}`, engine: "deterministic", proposer });
       setDesign(a);
       return a;
     } finally {
@@ -194,7 +197,7 @@ function PickOption({ line, others, country, model, asOf, onLogged }: { line: Op
           {busy ? "Designing the test…" : "Design the test"}
         </button>
       )}
-      {!picking && (
+      {!picking && !blocked && (
         <button type="button" disabled={busy} className={btn} onClick={() => void loadDesign().then(() => setPicking(true))}>
           Pick this option
         </button>
@@ -219,7 +222,7 @@ function PickOption({ line, others, country, model, asOf, onLogged }: { line: Op
               if (r.error) return setMessage(r.error);
               onLogged(r.log);
               setPicking(false);
-              setMessage("Logged as proposed. An approver decides on the Decisions tab. Nothing is sent.");
+              setMessage("Logged as proposed. An approver decides under Decisions. Nothing is sent.");
             }}
           >
             Log the decision
